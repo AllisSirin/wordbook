@@ -71,3 +71,7 @@ nav button.on { color: var(--accent); font-weight: 700; }
 .grades button small { display: block; color: var(--muted); }
 .pv { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pv span { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 2px 10px; font-size: 14px; }
+
+.modes { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.pvw { margin-top: 8px; font-size: 13px; }
+.pvw pre { white-space: pre-wrap; background: var(--bg); border-radius: 8px; padding: 8px; max-height: 160px; overflow: auto; }

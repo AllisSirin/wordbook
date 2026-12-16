@@ -1,7 +1,7 @@
 import { createStore, idbBackend, toCsv, toAnkiTsv } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, wordCounts, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, naverUrl, aiPrompt } from './dict.js';
+import { lookup, naverUrl, aiPrompt, ASK_MODES } from './dict.js';
 import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
@@ -174,13 +174,14 @@ function handleSelection(e) {
     const reader = $('reader');
     if (sel && !sel.isCollapsed && reader.contains(sel.anchorNode) && reader.contains(sel.focusNode)) {
       const phrase = sel.toString().replace(/\s+/g, ' ').trim();
-      if (!phrase || phrase.length > 120) return;
+      if (!phrase || phrase.length > 4000) return;
       const first = (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode).closest?.('.w');
       const last = (sel.focusNode.nodeType === 3 ? sel.focusNode.parentElement : sel.focusNode).closest?.('.w');
       const starts = [first, last].filter(Boolean).map((n) => Number(n.dataset.start));
       const index = starts.length ? Math.min(...starts) : 0;
       sel.removeAllRanges();
-      openLookup({ phrase, index });
+      if (isPassage(phrase)) openAsk({ text: phrase, index });
+      else openLookup({ phrase, index });
     }
   }, 250);
 }
@@ -201,12 +202,43 @@ async function openLookup({ phrase, index, single }) {
   const context = body.slice(Math.max(0, s - 200), Math.min(body.length, e + 200)).replace(/\s+/g, ' ').trim();
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, lang: 'en', textId: state.text.id, textTitle: state.text.title };
+  const ctx = { phrase, sentence, context, index, lang: 'en', textId: state.text.id, textTitle: state.text.title };
   renderLookupSheet(ctx, { loading: true });
   if (multi) return renderLookupSheet(ctx, { result: { ok: false, error: 'phrase' } });
   const result = await lookup(phrase, 'en');
   if (seq !== state.lookupSeq) return;
   renderLookupSheet(ctx, { result });
+}
+
+async function sendToAi(prompt) {
+  try { await navigator.clipboard.writeText(prompt); toast('질문을 복사했어요. 열린 창에 붙여 넣으세요.'); }
+  catch { toast('복사하지 못했어요. 창이 열리면 직접 적어 주세요.'); }
+  window.open(state.settings.ai, '_blank', 'noopener');
+}
+
+function openAsk({ text, index, mode = 'explain' }) {
+  const body = state.text.body;
+  const at = Math.min(index, body.length - 1);
+  const context = paragraphAt(body, at);
+  const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
+  openSheet(`<div class="row between"><b>AI에게 묻기</b><button data-close>닫기</button></div>
+    <div class="sent">${esc(shown)}</div>
+    <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
+    <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
+    <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
+    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button></div>`);
+  let cur = mode;
+  let sel = text;
+  const build = () => aiPrompt({ text: sel, context, mode: cur, question: $('ask-q').value });
+  const refresh = () => {
+    $('ask-pre').textContent = build();
+    document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
+  };
+  document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
+  $('ask-q').oninput = refresh;
+  $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('문단 전체를 질문에 담았어요.'); };
+  $('ask-go').onclick = () => sendToAi(build());
+  refresh();
 }
 
 function senseHtml(senses, n = 3) {
@@ -236,6 +268,7 @@ function renderLookupSheet(ctx, { loading, result }) {
       <button class="primary" id="btn-save">단어장에 저장</button>
       <a class="btn" href="${naverUrl(result?.lemma || phrase, lang)}" target="_blank" rel="noopener">네이버 사전</a>
       <button id="btn-ai">AI에게 묻기</button>
+      ${sentence ? '<button id="btn-ask-s">문장 통째로 묻기</button>' : ''}
     </div>`);
   $('btn-save').onclick = async () => {
     const my = $('my-meaning').value.trim();
@@ -253,12 +286,8 @@ function renderLookupSheet(ctx, { loading, result }) {
     refreshBadge();
     closeSheet();
   };
-  $('btn-ai').onclick = async () => {
-    const prompt = aiPrompt({ word: phrase, sentence, context: ctx.context });
-    try { await navigator.clipboard.writeText(prompt); toast('질문을 복사했어요. 열린 창에 붙여 넣으세요.'); }
-    catch { toast('복사하지 못했어요. 창이 열리면 직접 적어 주세요.'); }
-    window.open(state.settings.ai, '_blank', 'noopener');
-  };
+  $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
+  if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'explain' });
 }
 
 /* ---------- korean quick tab ---------- */

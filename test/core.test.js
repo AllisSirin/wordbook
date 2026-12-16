@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
-import { tokenize, sentenceAt, wordCounts } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
@@ -216,5 +216,29 @@ describe('store', () => {
     const csv = toCsv(w);
     expect(csv).toContain('"a,b","say ""hi""\nnow"');
     expect(toAnkiTsv(w)).toBe('a,b\tsay "hi" now<br><i>S.</i>');
+  });
+});
+
+describe('passage ask', () => {
+  test('isPassage: 한두 단어는 사전, 네 단어부터 AI', () => {
+    expect(isPassage('run')).toBe(false);
+    expect(isPassage('give up')).toBe(false);
+    expect(isPassage('it was a dark night')).toBe(true);
+  });
+  test('paragraphAt 는 문단만, 길면 선택 주변만', () => {
+    const t = 'One para.\nStill one.\n\nSecond para here.';
+    expect(paragraphAt(t, t.indexOf('Still'))).toBe('One para. Still one.');
+    expect(paragraphAt(t, t.indexOf('Second'))).toBe('Second para here.');
+    expect(paragraphAt('x'.repeat(5000), 2500, 1000).length).toBe(1000);
+  });
+  test('문장/문단 질문에 선택 부분·문맥·질문이 들어간다', () => {
+    const p = aiPrompt({ mode: 'explain', text: 'It was bitter cold.', context: 'Before. It was bitter cold. After.', question: 'bitter 가 왜 쓰였나요?' });
+    expect(p).toContain('[선택한 부분]\nIt was bitter cold.');
+    expect(p).toContain('[앞뒤 문맥]');
+    expect(p).toContain('특히 궁금한 점: bitter 가 왜 쓰였나요?');
+    const f = aiPrompt({ mode: 'free', text: 'X y z w.', question: '이 비유가 무슨 뜻이죠?' });
+    expect(f.startsWith('이 비유가 무슨 뜻이죠?')).toBe(true);
+    expect(f).not.toContain('[앞뒤 문맥]');
+    expect(aiPrompt({ mode: 'translate', text: 'Hi there you all.' })).not.toContain('특히 궁금한 점');
   });
 });

@@ -59,6 +59,24 @@ export function sentenceAt(text, index) {
   return text.slice(s, e).replace(/\s+/g, ' ').trim();
 }
 
+export function paragraphAt(text, index, max = 1800) {
+  let s = text.lastIndexOf('\n\n', index);
+  s = s < 0 ? 0 : s + 2;
+  let e = text.indexOf('\n\n', index);
+  if (e < 0) e = text.length;
+  let para = text.slice(s, e);
+  if (para.length > max) {
+    const from = Math.max(0, index - s - Math.floor(max / 2));
+    para = text.slice(s + from, s + from + max);
+  }
+  return para.replace(/\s+/g, ' ').trim();
+}
+
+export function isPassage(phrase) {
+  const words = phrase.trim().split(/\s+/).length;
+  return words >= 4 || phrase.length > 40;
+}
+
 export function wordCounts(text) {
   const map = new Map();
   for (const t of tokenize(text)) {

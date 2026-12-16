@@ -5,23 +5,29 @@ export function naverUrl(word, lang) {
   return `https://${host}/#/search?query=${encodeURIComponent(word)}`;
 }
 
-export function aiPrompt({ word, sentence, context }) {
-  const lines = [
-    '아래 글에서 선택한 영어 표현이 이 문맥에서 무슨 뜻인지 한국어로 설명해 주세요.',
-    '',
-    `선택한 표현: ${word}`,
-  ];
-  if (sentence) lines.push(`문장: ${sentence}`);
-  if (context && context !== sentence) lines.push(`앞뒤 문맥: ${context}`);
-  lines.push(
-    '',
-    '다음 순서로 답해 주세요.',
-    '1. 이 문맥에서의 뜻',
-    '2. 다른 뜻과의 차이',
-    '3. 비슷한 표현',
-    '4. 쉬운 예문 1개와 번역',
-  );
-  return lines.join('\n');
+export const ASK_MODES = {
+  explain: { label: '문맥으로 설명', intro: '글의 흐름 속에서 무슨 뜻인지 한국어로 설명해 주세요.', ask: ['1. 글 전체 흐름에서 이 부분이 말하려는 것', '2. 어려운 표현이나 숨은 뜻, 뉘앙스', '3. 쉬운 말로 다시 쓰기'] },
+  translate: { label: '자연스럽게 번역', intro: '자연스러운 한국어로 번역해 주세요.', ask: ['1. 자연스러운 한국어 번역', '2. 직역하면 어색해지는 부분과 이유'] },
+  grammar: { label: '문장 구조 분석', intro: '문장 구조를 한국어로 분석해 주세요.', ask: ['1. 주어, 동사, 수식 관계를 나눠서 보여 주기', '2. 헷갈리기 쉬운 문법 포인트', '3. 구조를 살린 해석'] },
+  free: { label: '직접 질문', ask: [] },
+};
+
+export function aiPrompt({ word, sentence, context, text, mode = 'word', question = '' }) {
+  if (mode === 'word') {
+    const lines = ['아래 글에서 선택한 영어 표현이 이 문맥에서 무슨 뜻인지 한국어로 설명해 주세요.', '', `선택한 표현: ${word}`];
+    if (sentence) lines.push(`문장: ${sentence}`);
+    if (context && context !== sentence) lines.push(`앞뒤 문맥: ${context}`);
+    lines.push('', '다음 순서로 답해 주세요.', '1. 이 문맥에서의 뜻', '2. 다른 뜻과의 차이', '3. 비슷한 표현', '4. 쉬운 예문 1개와 번역');
+    return lines.join('\n');
+  }
+  const m = ASK_MODES[mode] || ASK_MODES.explain;
+  const lines = [];
+  if (mode === 'free') lines.push(question.trim() || '아래 영어 글의 선택 부분에 대해 설명해 주세요.');
+  else lines.push(`아래 영어 글에서 선택한 부분을 ${m.intro}`, question.trim() ? `특히 궁금한 점: ${question.trim()}` : '');
+  lines.push('', '[선택한 부분]', text);
+  if (context && context !== text) lines.push('', '[앞뒤 문맥]', context);
+  if (m.ask.length) lines.push('', '다음 순서로 답해 주세요.', ...m.ask);
+  return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
 
 export function parseEnglish(json) {
