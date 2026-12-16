@@ -1,0 +1,74 @@
+const WORD = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g;
+
+export function tokenize(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(WORD)) {
+    if (m.index > last) out.push({ type: 'other', text: text.slice(last, m.index), start: last });
+    out.push({ type: 'word', text: m[0], start: m.index });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ type: 'other', text: text.slice(last), start: last });
+  return out;
+}
+
+const ABBR = /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e|U\.S|No)\.$/;
+
+export function sentenceRanges(text) {
+  const ranges = [];
+  let start = 0;
+  let i = 0;
+  const push = (end) => {
+    let s = start;
+    while (s < end && /\s/.test(text[s])) s++;
+    if (end > s) ranges.push([s, end]);
+  };
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\n' && text[i + 1] === '\n') {
+      push(i);
+      while (i < text.length && /\s/.test(text[i])) i++;
+      start = i;
+      continue;
+    }
+    if (/[.!?…]/.test(ch)) {
+      let j = i + 1;
+      while (j < text.length && /[.!?…"'”’)]/.test(text[j])) j++;
+      if ((j >= text.length || /\s/.test(text[j])) && !ABBR.test(text.slice(Math.max(0, i - 7), i + 1))) {
+        push(j);
+        start = j;
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+  push(text.length);
+  return ranges;
+}
+
+export function sentenceBounds(text, index) {
+  const ranges = sentenceRanges(text);
+  for (const [s, e] of ranges) if (index >= s && index < e) return [s, e];
+  const prev = ranges.filter(([, e]) => e <= index).pop();
+  return prev || [0, text.length];
+}
+
+export function sentenceAt(text, index) {
+  const [s, e] = sentenceBounds(text, index);
+  return text.slice(s, e).replace(/\s+/g, ' ').trim();
+}
+
+export function wordCounts(text) {
+  const map = new Map();
+  for (const t of tokenize(text)) {
+    if (t.type !== 'word') continue;
+    const k = t.text.toLowerCase().replace(/’/g, "'");
+    map.set(k, (map.get(k) || 0) + 1);
+  }
+  return map;
+}
+
+export function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}

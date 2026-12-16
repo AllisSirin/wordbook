@@ -1,0 +1,220 @@
+import { describe, expect, test } from 'bun:test';
+import { review, newCard, dueWords, streak, dayKey, previewIntervals } from '../src/srs.js';
+import { candidates } from '../src/lemma.js';
+import { tokenize, sentenceAt, wordCounts } from '../src/text.js';
+import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
+import { parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
+
+const DAY = 86400000;
+
+describe('srs', () => {
+  test('good 흐름은 1일, 3일, 이후 배수로 늘어난다', () => {
+    let c = newCard(0);
+    c = review(c, 'good', 0);
+    expect(c.interval).toBe(1);
+    c = review(c, 'good', DAY);
+    expect(c.interval).toBe(3);
+    c = review(c, 'good', 4 * DAY);
+    expect(c.interval).toBe(Math.round(3 * 2.5));
+    expect(c.due).toBe(4 * DAY + c.interval * DAY);
+  });
+  test('again 은 10분 뒤 다시, 횟수 초기화, lapses 증가', () => {
+    let c = review(review(newCard(0), 'good', 0), 'good', 0);
+    c = review(c, 'again', 1000);
+    expect(c.interval).toBe(0);
+    expect(c.reps).toBe(0);
+    expect(c.lapses).toBe(1);
+    expect(c.due).toBe(1000 + 600000);
+  });
+  test('ease 는 1.3 아래로 내려가지 않는다', () => {
+    let c = newCard(0);
+    for (let i = 0; i < 20; i++) c = review(c, 'again', 0);
+    expect(c.ease).toBe(1.3);
+  });
+  test('잘못된 등급은 에러', () => {
+    expect(() => review(newCard(0), 'nope', 0)).toThrow();
+  });
+  test('dueWords 는 기한 순, 한도 적용', () => {
+    const mk = (id, due) => ({ id, srs: { due } });
+    const r = dueWords([mk('a', 50), mk('b', 10), mk('c', 999)], 100, 1);
+    expect(r.map((w) => w.id)).toEqual(['b']);
+  });
+  test('previewIntervals 표시', () => {
+    expect(previewIntervals(newCard(0), 0)).toEqual({ again: '10분', hard: '1일', good: '1일', easy: '4일' });
+  });
+  test('streak: 오늘 안 했어도 어제까지 이어졌으면 유지', () => {
+    const now = new Date(2026, 11, 16, 12).getTime();
+    const log = { [dayKey(now - DAY)]: 3, [dayKey(now - 2 * DAY)]: 1 };
+    expect(streak(log, now)).toBe(2);
+    log[dayKey(now)] = 1;
+    expect(streak(log, now)).toBe(3);
+    expect(streak({}, now)).toBe(0);
+  });
+});
+
+describe('lemma', () => {
+  test.each([
+    ['running', 'run'], ['studies', 'study'], ['wolves', 'wolf'], ['stopped', 'stop'],
+    ['made', 'make'], ['children', 'child'], ['hoping', 'hope'], ['boxes', 'box'],
+    ['happier', 'happy'], ['dying', 'die'], ["Tom's", 'tom'], ['carried', 'carry'],
+  ])('%s -> %s 후보에 포함', (raw, want) => {
+    expect(candidates(raw)).toContain(want);
+  });
+  test('원형이 항상 첫 후보', () => {
+    expect(candidates('Running')[0]).toBe('running');
+    expect(candidates('...')).toEqual([]);
+  });
+});
+
+describe('text', () => {
+  test('tokenize 는 원문을 그대로 이어 붙인다', () => {
+    const t = "Hello, world! It's well-known — isn't it?\n\nNew para.";
+    const toks = tokenize(t);
+    expect(toks.map((x) => x.text).join('')).toBe(t);
+    expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['Hello', 'world', "It's", 'well-known', "isn't", 'it', 'New', 'para']);
+    for (const x of toks) expect(t.slice(x.start, x.start + x.text.length)).toBe(x.text);
+  });
+  test('sentenceAt 는 해당 문장만', () => {
+    const t = 'First one. Dr. Smith said hello! Is this "a quote?" Yes it is.\n\nNext paragraph here.';
+    expect(sentenceAt(t, t.indexOf('hello'))).toBe('Dr. Smith said hello!');
+    expect(sentenceAt(t, t.indexOf('First'))).toBe('First one.');
+    expect(sentenceAt(t, t.indexOf('quote'))).toBe('Is this "a quote?"');
+    expect(sentenceAt(t, t.indexOf('Next'))).toBe('Next paragraph here.');
+    expect(sentenceAt(t, t.indexOf('Yes'))).toBe('Yes it is.');
+  });
+  test('마침표 없는 글도 통째로', () => {
+    expect(sentenceAt('no punctuation here', 5)).toBe('no punctuation here');
+  });
+  test('wordCounts', () => {
+    const m = wordCounts('The cat and the Cat');
+    expect(m.get('the')).toBe(2);
+    expect(m.get('cat')).toBe(2);
+  });
+});
+
+const mkWord = (id, word, meaning, sentence = '') => ({ id, lang: 'en', word, surface: word, meaning, sentence });
+
+describe('quiz', () => {
+  test('makeCloze 는 활용형도 가린다', () => {
+    expect(makeCloze('She was running fast.', ['running', 'run'])).toEqual({ text: 'She was _____ fast.', answer: 'running' });
+    expect(makeCloze('Rundown place.', ['run'])).toBeNull();
+    expect(makeCloze('', ['run'])).toBeNull();
+  });
+  test('보기에 정답이 정확히 하나, 중복 없음', () => {
+    const all = [mkWord('1', 'apple', 'a fruit'), mkWord('2', 'bake', 'cook in oven'), mkWord('3', 'cargo', 'goods'), mkWord('4', 'dwell', 'live'), mkWord('5', 'eager', 'keen')];
+    for (const type of ['def2word', 'word2def']) {
+      const q = buildQuestion(all[0], all, type, () => 0.3);
+      expect(new Set(q.options).size).toBe(q.options.length);
+      expect(q.options.filter((o) => o === q.answer).length).toBe(1);
+      expect(q.options.length).toBe(4);
+      expect(isCorrect(q, q.answer)).toBe(true);
+    }
+  });
+  test('단어가 적으면 객관식을 빼고 직접 입력만', () => {
+    const all = [mkWord('1', 'apple', 'a fruit'), mkWord('2', 'bake', 'oven')];
+    expect(availableTypes(all[0], all)).toEqual(['typing']);
+    const q = buildQuestion(all[0], all, 'def2word');
+    expect(q.type).toBe('typing');
+    expect(isCorrect(q, '  APPLE ')).toBe(true);
+    expect(isCorrect(q, 'apples')).toBe(false);
+  });
+  test('빈칸 문제는 원문 문장이 있을 때만', () => {
+    const w = mkWord('1', 'run', 'to move fast', 'They run every day.');
+    const all = [w, mkWord('2', 'b', 'x'), mkWord('3', 'c', 'y'), mkWord('4', 'd', 'z')];
+    const q = buildQuestion(w, all, 'cloze', () => 0.1);
+    expect(q.type).toBe('cloze');
+    expect(q.prompt).toBe('They _____ every day.');
+    expect(isCorrect(q, 'run')).toBe(true);
+  });
+  test('다른 언어 단어는 보기에 섞이지 않는다', () => {
+    const ko = { ...mkWord('9', '사과', 'apple'), lang: 'ko' };
+    const all = [mkWord('1', 'a', 'x'), mkWord('2', 'b', 'y'), mkWord('3', 'c', 'z'), mkWord('4', 'd', 'w'), ko];
+    const q = buildQuestion(all[0], all, 'def2word', () => 0.5);
+    expect(q.options).not.toContain('사과');
+  });
+});
+
+describe('dict', () => {
+  const enJson = [{ word: 'run', phonetic: '/rʌn/', phonetics: [{ text: '/rʌn/', audio: 'a.mp3' }], meanings: [{ partOfSpeech: 'verb', definitions: [{ definition: 'To move fast.', example: 'I run.' }, { definition: 'To operate.' }] }] }];
+  test('parseEnglish', () => {
+    const p = parseEnglish(enJson);
+    expect(p.phonetic).toBe('/rʌn/');
+    expect(p.senses.length).toBe(2);
+    expect(p.senses[0]).toEqual({ pos: 'verb', def: 'To move fast.', example: 'I run.' });
+    expect(parseEnglish({ title: 'No Definitions Found' })).toBeNull();
+    expect(parseEnglish([])).toBeNull();
+  });
+  test('lookupEnglish 는 활용형 실패 시 기본형을 시도', async () => {
+    const calls = [];
+    const fake = async (url) => {
+      calls.push(url);
+      return url.endsWith('/run') ? { ok: true, json: async () => enJson } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const r = await lookupEnglish('Running', fake);
+    expect(r.ok).toBe(true);
+    expect(r.lemma).toBe('run');
+    expect(calls[0].endsWith('/running')).toBe(true);
+  });
+  test('네트워크 실패와 없는 단어를 구분', async () => {
+    const boom = async () => { throw new Error('x'); };
+    expect((await lookupEnglish('zzz', boom)).error).toBe('network');
+    const nf = async () => ({ ok: false, json: async () => ({}) });
+    expect((await lookupEnglish('zzz', nf)).error).toBe('notfound');
+  });
+  test('parseKoWiktionary 는 HTML 제거', () => {
+    const p = parseKoWiktionary({ ko: [{ partOfSpeech: '명사', definitions: [{ definition: '<a href="x">사과</a>나무의 <b>열매</b>.' }] }] });
+    expect(p.senses[0].def).toBe('사과나무의 열매.');
+    expect(parseKoWiktionary({ en: [] })).toBeNull();
+  });
+  test('lookupKorean 빈 입력/실패', async () => {
+    expect((await lookupKorean('  ')).error).toBe('empty');
+    const nf = async () => ({ ok: false, json: async () => ({}) });
+    expect((await lookupKorean('사과', nf)).error).toBe('notfound');
+  });
+  test('링크와 AI 질문', () => {
+    expect(naverUrl('a b', 'en')).toBe('https://en.dict.naver.com/#/search?query=a%20b');
+    expect(naverUrl('사과', 'ko')).toContain('ko.dict.naver.com');
+    const p = aiPrompt({ word: 'run', sentence: 'They run it.', context: 'Before. They run it. After.' });
+    expect(p).toContain('선택한 표현: run');
+    expect(p).toContain('앞뒤 문맥: Before.');
+  });
+});
+
+describe('store', () => {
+  const mk = () => createStore(memoryBackend(), () => 1000);
+  test('같은 단어를 다시 저장하면 합쳐진다(문장만 추가)', async () => {
+    const s = mk();
+    const a = await s.saveWord({ lang: 'en', word: 'Run', meaning: 'move', sentence: 'I run.' });
+    expect(a.created).toBe(true);
+    const b = await s.saveWord({ lang: 'en', word: 'run', meaning: '', sentence: 'We run.' });
+    expect(b.created).toBe(false);
+    expect(b.word.meaning).toBe('move');
+    expect(b.word.sentences.length).toBe(2);
+    expect((await s.words()).length).toBe(1);
+  });
+  test('언어가 다르면 다른 단어', async () => {
+    const s = mk();
+    await s.saveWord({ lang: 'en', word: 'a', meaning: 'x' });
+    await s.saveWord({ lang: 'ko', word: 'a', meaning: 'x' });
+    expect((await s.words()).length).toBe(2);
+  });
+  test('내보내기-불러오기 왕복, 중복은 건너뜀', async () => {
+    const s = mk();
+    await s.saveWord({ lang: 'en', word: 'a', meaning: 'x' });
+    await s.saveText({ title: 't', body: 'hello' });
+    await s.logReview(Date.now());
+    const json = await s.exportJson();
+    const s2 = mk();
+    expect(await s2.importJson(json)).toEqual({ added: 1, skipped: 0 });
+    expect(await s2.importJson(json)).toEqual({ added: 0, skipped: 1 });
+    expect((await s2.texts()).length).toBe(1);
+    await expect(s2.importJson('{"x":1}')).rejects.toThrow();
+  });
+  test('CSV 는 따옴표·쉼표 이스케이프, Anki 는 탭 제거', () => {
+    const w = [{ word: 'a,b', meaning: 'say "hi"\nnow', pos: '', phonetic: '', sentence: 'S.', lang: 'en', createdAt: 0 }];
+    const csv = toCsv(w);
+    expect(csv).toContain('"a,b","say ""hi""\nnow"');
+    expect(toAnkiTsv(w)).toBe('a,b\tsay "hi" now<br><i>S.</i>');
+  });
+});

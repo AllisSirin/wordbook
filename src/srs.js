@@ -1,0 +1,61 @@
+const MIN = 60 * 1000;
+const DAY = 24 * 60 * MIN;
+
+export const GRADES = ['again', 'hard', 'good', 'easy'];
+
+export function newCard(now = Date.now()) {
+  return { ease: 2.5, interval: 0, reps: 0, lapses: 0, due: now };
+}
+
+export function review(card, grade, now = Date.now()) {
+  if (!GRADES.includes(grade)) throw new Error('unknown grade: ' + grade);
+  let { ease, interval, reps, lapses } = card;
+  if (grade === 'again') {
+    return { ease: Math.max(1.3, ease - 0.2), interval: 0, reps: 0, lapses: lapses + 1, due: now + 10 * MIN };
+  }
+  if (reps === 0) interval = grade === 'easy' ? 4 : 1;
+  else if (reps === 1) interval = grade === 'hard' ? 2 : grade === 'easy' ? 7 : 3;
+  else if (grade === 'hard') interval = Math.max(interval + 1, Math.round(interval * 1.2));
+  else if (grade === 'good') interval = Math.round(interval * ease);
+  else interval = Math.round(interval * ease * 1.3);
+  if (grade === 'hard') ease = Math.max(1.3, ease - 0.15);
+  if (grade === 'easy') ease = ease + 0.15;
+  return { ease, interval, reps: reps + 1, lapses, due: now + interval * DAY };
+}
+
+export function previewIntervals(card, now = Date.now()) {
+  const out = {};
+  for (const g of GRADES) {
+    const next = review(card, g, now);
+    out[g] = next.interval === 0 ? '10분' : next.interval + '일';
+  }
+  return out;
+}
+
+export function isDue(card, now = Date.now()) {
+  return card.due <= now;
+}
+
+export function dueWords(words, now = Date.now(), limit = Infinity) {
+  return words
+    .filter((w) => w.srs && isDue(w.srs, now))
+    .sort((a, b) => a.srs.due - b.srs.due)
+    .slice(0, limit);
+}
+
+export function dayKey(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function streak(log, now = Date.now()) {
+  let n = 0;
+  let t = now;
+  if (!log[dayKey(t)]) t -= DAY;
+  while (log[dayKey(t)]) {
+    n++;
+    t -= DAY;
+  }
+  return n;
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3b5bdb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>단어장</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main>
+  <section id="tab-read" class="tab">
+    <div id="read-input">
+      <h1>읽을 글</h1>
+      <textarea id="text-body" placeholder="기사나 책의 영어 글을 붙여 넣으세요." rows="10"></textarea>
+      <div class="row">
+        <input id="text-title" placeholder="제목 (선택)">
+        <button id="btn-start" class="primary">읽기 시작</button>
+      </div>
+      <h2>저장한 글</h2>
+      <ul id="text-list" class="list"></ul>
+    </div>
+    <div id="read-view" hidden>
+      <div class="row between">
+        <button id="btn-back">← 글 목록</button>
+        <div class="row">
+          <button id="btn-preview">모르는 단어 미리 보기</button>
+          <button id="btn-edit">글 고치기</button>
+        </div>
+      </div>
+      <h1 id="read-title"></h1>
+      <article id="reader" lang="en"></article>
+    </div>
+  </section>
+
+  <section id="tab-ko" class="tab" hidden>
+    <h1>한국어 단어</h1>
+    <input id="ko-word" class="big" placeholder="단어를 입력하고 Enter" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+    <div id="ko-result" class="card" hidden></div>
+    <h2>최근에 저장한 단어</h2>
+    <ul id="ko-recent" class="list"></ul>
+  </section>
+
+  <section id="tab-words" class="tab" hidden>
+    <h1>단어장</h1>
+    <div class="row">
+      <input id="w-search" placeholder="단어나 뜻 검색" type="search">
+      <select id="w-lang"><option value="">전체</option><option value="en">영어</option><option value="ko">한국어</option></select>
+    </div>
+    <p id="w-count" class="muted"></p>
+    <ul id="w-list" class="list"></ul>
+    <h2>학습 기록</h2>
+    <p id="stats" class="muted"></p>
+    <h2>설정</h2>
+    <div class="settings">
+      <label>하루 복습 한도 <input id="set-limit" type="number" min="5" max="200" step="5"></label>
+      <label>AI 질문을 열 곳
+        <select id="set-ai">
+          <option value="https://chatgpt.com/">ChatGPT</option>
+          <option value="https://claude.ai/new">Claude</option>
+          <option value="https://gemini.google.com/app">Gemini</option>
+        </select>
+      </label>
+    </div>
+    <h2>내보내기와 불러오기</h2>
+    <div class="row wrap">
+      <button id="x-json">백업 (JSON)</button>
+      <button id="x-csv">표 (CSV)</button>
+      <button id="x-anki">Anki용 (TSV)</button>
+      <button id="x-import">백업 불러오기</button>
+      <input id="x-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+
+  <section id="tab-review" class="tab" hidden>
+    <div id="review-home">
+      <h1>복습</h1>
+      <p id="due-line" class="big-num"></p>
+      <button id="btn-review" class="primary">복습 시작</button>
+      <p id="review-note" class="muted"></p>
+    </div>
+    <div id="review-run" hidden>
+      <div class="row between"><span id="r-progress" class="muted"></span><button id="r-quit">그만하기</button></div>
+      <div id="r-card" class="card"></div>
+    </div>
+  </section>
+</main>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-body" id="sheet-body"></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<nav id="nav">
+  <button data-tab="read" class="on">읽기</button>
+  <button data-tab="ko">한국어</button>
+  <button data-tab="words">단어장</button>
+  <button data-tab="review">복습<span id="badge" class="badge" hidden></span></button>
+</nav>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
