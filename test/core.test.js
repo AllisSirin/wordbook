@@ -3,7 +3,7 @@ import { review, newCard, dueWords, streak, dayKey, previewIntervals } from '../
 import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
-import { parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
@@ -154,7 +154,7 @@ describe('dict', () => {
     const r = await lookupEnglish('Running', fake);
     expect(r.ok).toBe(true);
     expect(r.lemma).toBe('run');
-    expect(calls[0].endsWith('/running')).toBe(true);
+    expect(calls.filter((u) => u.includes('dictionaryapi'))[0].endsWith('/running')).toBe(true);
   });
   test('네트워크 실패와 없는 단어를 구분', async () => {
     const boom = async () => { throw new Error('x'); };
@@ -240,5 +240,41 @@ describe('passage ask', () => {
     expect(f.startsWith('이 비유가 무슨 뜻이죠?')).toBe(true);
     expect(f).not.toContain('[앞뒤 문맥]');
     expect(aiPrompt({ mode: 'translate', text: 'Hi there you all.' })).not.toContain('특히 궁금한 점');
+  });
+});
+
+describe('google gtx 영한', () => {
+  const g = [[['달리다', 'run', null, null, 10]], [['noun', ['달리기', '연속', '득점', '조업', 'x', 'y', 'z']], ['verb', ['달리다', '운영하다']]]];
+  test('parseGoogle 과 koMeaning', () => {
+    const p = parseGoogle(g);
+    expect(p.text).toBe('달리다');
+    expect(p.groups[0]).toEqual({ pos: '명사', words: ['달리기', '연속', '득점', '조업', 'x', 'y'] });
+    expect(koMeaning(p)).toBe('[명사] 달리기, 연속, 득점 · [동사] 달리다, 운영하다');
+    expect(koMeaning(parseGoogle([[['안녕', 'hi']]]))).toBe('안녕');
+    expect(parseGoogle(null)).toBeNull();
+    expect(koMeaning(null)).toBe('');
+  });
+  test('lookupEnglish 는 영영이 막혀도 한국어 뜻이 있으면 성공', async () => {
+    const fake = async (u) => (u.includes('translate.googleapis') ? { ok: true, json: async () => g } : { ok: false, json: async () => ({}) });
+    const r = await lookupEnglish('Running', fake);
+    expect(r.ok).toBe(true);
+    expect(r.senses).toEqual([]);
+    expect(r.ko.groups.length).toBe(2);
+  });
+  test('활용형은 기본형으로 다시 번역한다', async () => {
+    const urls = [];
+    const fake = async (u) => {
+      urls.push(u);
+      if (u.includes('dictionaryapi') && u.endsWith('/run')) return { ok: true, json: async () => [{ word: 'run', meanings: [{ partOfSpeech: 'verb', definitions: [{ definition: 'move' }] }] }] };
+      if (u.includes('translate.googleapis')) return { ok: true, json: async () => g };
+      return { ok: false, json: async () => ({}) };
+    };
+    const r = await lookupEnglish('running', fake);
+    expect(r.lemma).toBe('run');
+    expect(urls.some((u) => u.includes('translate') && u.includes('q=run&') || u.endsWith('q=run'))).toBe(true);
+  });
+  test('번역 실패는 null', async () => {
+    expect(await translateGoogle('hi', 'en', 'ko', async () => { throw new Error('x'); })).toBeNull();
+    expect(await translateGoogle('  ', 'en', 'ko')).toBeNull();
   });
 });

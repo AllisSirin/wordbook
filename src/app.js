@@ -1,7 +1,7 @@
 import { createStore, idbBackend, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, naverUrl, aiPrompt, ASK_MODES } from './dict.js';
+import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
@@ -226,7 +226,8 @@ function openAsk({ text, index, mode = 'explain' }) {
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
     <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button></div>`);
+    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button></div>
+    <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
   const build = () => aiPrompt({ text: sel, context, mode: cur, question: $('ask-q').value });
@@ -238,6 +239,13 @@ function openAsk({ text, index, mode = 'explain' }) {
   $('ask-q').oninput = refresh;
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('문단 전체를 질문에 담았어요.'); };
   $('ask-go').onclick = () => sendToAi(build());
+  $('ask-tr').onclick = async () => {
+    const out = $('ask-out');
+    out.hidden = false;
+    out.textContent = '번역하는 중이에요…';
+    const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
+    out.textContent = r ? r.text : '번역하지 못했어요. 잠시 뒤 다시 해 보거나 AI에게 물어보세요.';
+  };
   refresh();
 }
 
@@ -260,10 +268,10 @@ function renderLookupSheet(ctx, { loading, result }) {
   const head = `<div class="row between"><div><span class="word">${esc(result?.lemma || phrase)}</span><span class="ph">${esc(result?.phonetic || '')}</span></div><button data-close aria-label="닫기">닫기</button></div>`;
   let mid = '';
   if (loading) mid = '<p class="muted">뜻을 찾는 중이에요…</p>';
-  else if (result.ok) mid = senseHtml(result.senses);
+  else if (result.ok) mid = (result.ko ? `<div class="kom">${esc(koMeaning(result.ko, 4, 4))}</div>` : '') + senseHtml(result.senses, 2);
   else mid = `<p class="muted">${NOTE[result.error] || NOTE.notfound}</p>`;
   openSheet(`${head}${mid}${hl ? `<div class="sent">${hl}</div>` : ''}
-    <input class="meaning" id="my-meaning" placeholder="내가 기억할 뜻 (비워 두면 첫 번째 영영 뜻을 저장해요)" autocomplete="off">
+    <input class="meaning" id="my-meaning" placeholder="내가 기억할 뜻 (비워 두면 위의 한국어 뜻을 저장해요)" autocomplete="off">
     <div class="actions">
       <button class="primary" id="btn-save">단어장에 저장</button>
       <a class="btn" href="${naverUrl(result?.lemma || phrase, lang)}" target="_blank" rel="noopener">네이버 사전</a>
@@ -272,12 +280,12 @@ function renderLookupSheet(ctx, { loading, result }) {
     </div>`);
   $('btn-save').onclick = async () => {
     const my = $('my-meaning').value.trim();
-    const meaning = my || (result?.ok ? result.senses[0].def : '');
+    const meaning = my || (result?.ok ? koMeaning(result.ko) || result.senses[0]?.def || '' : '');
     if (!meaning) return toast('뜻을 적어 주세요.');
     const lemma = result?.ok ? result.lemma : phrase.toLowerCase();
     const { created } = await store.saveWord({
       lang, word: lemma, surface: phrase, meaning,
-      pos: result?.ok ? result.senses[0].pos : '', phonetic: result?.phonetic || '',
+      pos: result?.ok ? result.senses[0]?.pos || result.ko?.groups[0]?.pos || '' : '', phonetic: result?.phonetic || '',
       sentence, textId: ctx.textId, textTitle: ctx.textTitle,
     });
     toast(created ? '저장했어요.' : '이미 있는 단어라 문장만 더했어요.');

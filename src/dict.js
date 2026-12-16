@@ -82,20 +82,60 @@ async function getJson(fetchFn, url) {
   return res.json();
 }
 
+const POS_KO = { noun: '명사', verb: '동사', adjective: '형용사', adverb: '부사', preposition: '전치사', conjunction: '접속사', pronoun: '대명사', interjection: '감탄사', article: '관사', determiner: '한정사', abbreviation: '약어', particle: '조사', exclamation: '감탄사', 'phrasal verb': '구동사' };
+
+export function parseGoogle(json) {
+  if (!Array.isArray(json) || !Array.isArray(json[0])) return null;
+  const text = json[0].map((x) => (x && x[0]) || '').join('').trim();
+  const groups = (Array.isArray(json[1]) ? json[1] : [])
+    .map((g) => ({ pos: POS_KO[g[0]] || g[0] || '', words: (g[1] || []).slice(0, 6) }))
+    .filter((g) => g.words.length);
+  if (!text && !groups.length) return null;
+  return { text, groups };
+}
+
+export function koMeaning(ko, perPos = 3, maxPos = 3) {
+  if (!ko) return '';
+  if (!ko.groups.length) return ko.text;
+  const parts = ko.groups.slice(0, maxPos).map((g) => `${g.pos ? '[' + g.pos + '] ' : ''}${g.words.slice(0, perPos).join(', ')}`);
+  return parts.join(' · ');
+}
+
+export async function translateGoogle(text, sl, tl, fetchFn = fetch) {
+  const q = String(text).trim();
+  if (!q) return null;
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
+    return parseGoogle(await getJson(fetchFn, url));
+  } catch {
+    return null;
+  }
+}
+
 export async function lookupEnglish(raw, fetchFn = fetch) {
   const tried = [];
-  for (const c of candidates(raw).slice(0, 6)) {
+  const cands = candidates(raw);
+  const first = cands[0];
+  const rawKo = first ? translateGoogle(first, 'en', 'ko', fetchFn) : Promise.resolve(null);
+  let net = false;
+  let hit = null;
+  for (const c of cands.slice(0, 6)) {
     tried.push(c);
     let json = null;
     try {
       json = await getJson(fetchFn, `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(c)}`);
     } catch {
-      return { ok: false, error: 'network', tried };
+      net = true;
+      break;
     }
     const parsed = parseEnglish(json);
-    if (parsed) return { ok: true, lemma: c, ...parsed, word: c };
+    if (parsed) { hit = { lemma: c, parsed }; break; }
   }
-  return { ok: false, error: 'notfound', tried };
+  const lemma = hit ? hit.lemma : first;
+  const ko = lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
+  if (hit) return { ok: true, lemma, ...hit.parsed, word: lemma, ko };
+  if (ko && ko.groups.length) return { ok: true, lemma, word: lemma, phonetic: '', audio: '', senses: [], ko };
+  return { ok: false, error: net ? 'network' : 'notfound', tried };
 }
 
 export async function lookupKorean(raw, fetchFn = fetch) {

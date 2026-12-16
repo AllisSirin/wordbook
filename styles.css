@@ -75,3 +75,5 @@ nav button.on { color: var(--accent); font-weight: 700; }
 .modes { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
 .pvw { margin-top: 8px; font-size: 13px; }
 .pvw pre { white-space: pre-wrap; background: var(--bg); border-radius: 8px; padding: 8px; max-height: 160px; overflow: auto; }
+
+.kom { font-size: 18px; font-weight: 600; margin: 8px 0; }
