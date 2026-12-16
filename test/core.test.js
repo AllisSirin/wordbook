@@ -3,7 +3,7 @@ import { review, newCard, dueWords, streak, dayKey, previewIntervals } from '../
 import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
-import { parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
 import { hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
@@ -277,6 +277,14 @@ describe('google gtx 영한', () => {
   test('번역 실패는 null', async () => {
     expect(await translateGoogle('hi', 'en', 'ko', async () => { throw new Error('x'); })).toBeNull();
     expect(await translateGoogle('  ', 'en', 'ko')).toBeNull();
+  });
+});
+
+describe('구문별 해석 질문', () => {
+  test('끊어서 해석, 짚을 점, 전체 번역을 요구한다', () => {
+    const p = aiPrompt({ mode: 'grammar', text: 'He ended up giving in to her.', context: 'Ctx.' });
+    for (const k of ['구(phrase)와 절(clause)', '한국어 번역', '관용표현·구동사', '전치사', '전체', '굵은 글씨(**)']) expect(p).toContain(k);
+    expect(ASK_MODES.grammar.label).toBe('구문별 해석');
   });
 });
 
