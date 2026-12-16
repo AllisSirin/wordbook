@@ -65,6 +65,14 @@
         </select>
       </label>
     </div>
+    <h2>AI 번역 (Gemini)</h2>
+    <p class="muted">키를 넣으면 단어 뜻을 문맥에 맞는 한국어로 보여 주고, 한국어 단어 뜻도 자동으로 채워요. 키는 이 기기에만 저장되고 백업 파일에는 들어가지 않아요. 키는 Google AI Studio 에서 무료로 만들 수 있어요.</p>
+    <div class="settings">
+      <label>API 키 <input id="set-key" type="password" autocomplete="off" placeholder="AIza..."></label>
+      <label>모델 <input id="set-model" placeholder="gemini-flash-latest" autocomplete="off"></label>
+      <div class="row"><button id="set-test">연결 확인</button><a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 만들기</a></div>
+      <p id="set-msg" class="muted"></p>
+    </div>
     <h2>내보내기와 불러오기</h2>
     <div class="row wrap">
       <button id="x-json">백업 (JSON)</button>

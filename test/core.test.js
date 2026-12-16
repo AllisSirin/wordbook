@@ -4,6 +4,7 @@ import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
@@ -276,5 +277,49 @@ describe('google gtx 영한', () => {
   test('번역 실패는 null', async () => {
     expect(await translateGoogle('hi', 'en', 'ko', async () => { throw new Error('x'); })).toBeNull();
     expect(await translateGoogle('  ', 'en', 'ko')).toBeNull();
+  });
+});
+
+describe('llm (Gemini)', () => {
+  const cfg = { key: ' K ', model: '' };
+  const reply = (obj) => async (url, init) => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] } }] }), _url: url, _init: init });
+  test('키 없음은 호출 전에 막는다', async () => {
+    let called = false;
+    await expect(geminiCall({ key: '' }, 'x', {}, async () => { called = true; })).rejects.toThrow();
+    expect(called).toBe(false);
+    expect(hasKey({ key: '  ' })).toBe(false);
+  });
+  test('요청은 키를 헤더로, 모델 기본값 사용', async () => {
+    let seen;
+    const f = async (url, init) => { seen = { url, init }; return reply('ok')(url, init); };
+    expect(await geminiCall(cfg, 'hi', {}, f)).toBe('ok');
+    expect(seen.url).toContain('/models/gemini-flash-latest:generateContent');
+    expect(seen.url).not.toContain('key=');
+    expect(seen.init.headers['x-goog-api-key']).toBe('K');
+  });
+  test('parseJson 은 코드블록과 잡글을 견딘다', () => {
+    expect(parseJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(parseJson('결과: {"a":2} 끝')).toEqual({ a: 2 });
+    expect(() => parseJson('no json')).toThrow();
+  });
+  test('aiWord 는 필드를 정리해 돌려준다', async () => {
+    const r = await aiWord(cfg, { word: 'running', sentence: 'She was running.' }, reply({ lemma: 'Run', pos: '동사', meaning: ' 달리다 ', other: '운영하다', note: '' }));
+    expect(r).toEqual({ lemma: 'run', pos: '동사', meaning: '달리다', other: '운영하다', note: '' });
+    await expect(aiWord(cfg, { word: 'x' }, reply({ pos: 'a' }))).rejects.toThrow();
+  });
+  test('aiKoWord 는 사전 결과 꼴로 돌려준다', async () => {
+    const r = await aiKoWord(cfg, '사과', reply({ pos: '명사', meaning: '사과나무의 열매.', other: '잘못을 비는 일.', example: '사과를 먹다.' }));
+    expect(r.ok).toBe(true);
+    expect(r.senses.length).toBe(2);
+    expect(r.senses[0]).toEqual({ pos: '명사', def: '사과나무의 열매.', example: '사과를 먹다.' });
+  });
+  test('오류 종류를 구분한다', async () => {
+    const st = (status, message) => async () => ({ ok: false, status, json: async () => ({ error: { message } }) });
+    const code = async (f) => { try { await geminiCall(cfg, 'x', {}, f); } catch (e) { return e.code; } };
+    expect(await code(st(400, 'API key not valid'))).toBe('badkey');
+    expect(await code(st(404, 'model'))).toBe('model');
+    expect(await code(st(429, 'quota'))).toBe('quota');
+    expect(await code(async () => { throw new Error('x'); })).toBe('network');
+    expect(await code(async () => ({ ok: true, json: async () => ({ candidates: [] }) }))).toBe('empty');
   });
 });

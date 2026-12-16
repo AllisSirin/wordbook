@@ -112,11 +112,11 @@ export async function translateGoogle(text, sl, tl, fetchFn = fetch) {
   }
 }
 
-export async function lookupEnglish(raw, fetchFn = fetch) {
+export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}) {
   const tried = [];
   const cands = candidates(raw);
   const first = cands[0];
-  const rawKo = first ? translateGoogle(first, 'en', 'ko', fetchFn) : Promise.resolve(null);
+  const rawKo = first && google ? translateGoogle(first, 'en', 'ko', fetchFn) : Promise.resolve(null);
   let net = false;
   let hit = null;
   for (const c of cands.slice(0, 6)) {
@@ -132,7 +132,7 @@ export async function lookupEnglish(raw, fetchFn = fetch) {
     if (parsed) { hit = { lemma: c, parsed }; break; }
   }
   const lemma = hit ? hit.lemma : first;
-  const ko = lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
+  const ko = !google ? null : lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
   if (hit) return { ok: true, lemma, ...hit.parsed, word: lemma, ko };
   if (ko && ko.groups.length) return { ok: true, lemma, word: lemma, phonetic: '', audio: '', senses: [], ko };
   return { ok: false, error: net ? 'network' : 'notfound', tried };
@@ -151,6 +151,6 @@ export async function lookupKorean(raw, fetchFn = fetch) {
   return { ok: false, error: 'notfound', tried: [word] };
 }
 
-export function lookup(raw, lang, fetchFn) {
-  return lang === 'ko' ? lookupKorean(raw, fetchFn) : lookupEnglish(raw, fetchFn);
+export function lookup(raw, lang, fetchFn, opts) {
+  return lang === 'ko' ? lookupKorean(raw, fetchFn) : lookupEnglish(raw, fetchFn, opts);
 }

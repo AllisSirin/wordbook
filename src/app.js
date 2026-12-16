@@ -2,12 +2,13 @@ import { createStore, idbBackend, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore(idbBackend());
-const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/' }, session: null, lookupSeq: 0 };
+const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '' }, session: null, lookupSeq: 0 };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
@@ -204,6 +205,23 @@ async function openLookup({ phrase, index, single }) {
   const seq = ++state.lookupSeq;
   const ctx = { phrase, sentence, context, index, lang: 'en', textId: state.text.id, textTitle: state.text.title };
   renderLookupSheet(ctx, { loading: true });
+  if (hasKey(state.settings)) {
+    const [dict, ai] = await Promise.allSettled([
+      multi ? Promise.resolve({ ok: false, error: 'phrase' }) : lookup(phrase, 'en', undefined, { google: false }),
+      aiWord(state.settings, { word: phrase, sentence, context }),
+    ]);
+    if (seq !== state.lookupSeq) return;
+    const result = dict.status === 'fulfilled' ? { ...dict.value } : { ok: false, error: 'network' };
+    if (ai.status === 'fulfilled') {
+      result.ai = ai.value;
+      if (!result.ok) result.lemma = ai.value.lemma || undefined;
+    } else {
+      result.aiError = ai.reason?.message || 'AI 호출에 실패했어요.';
+      if (!multi) result.ko = await translateGoogle(phrase, 'en', 'ko');
+      if (result.ko && !result.ok) Object.assign(result, { ok: true, senses: [], lemma: phrase.toLowerCase() });
+    }
+    return renderLookupSheet(ctx, { result });
+  }
   if (multi) return renderLookupSheet(ctx, { result: { ok: false, error: 'phrase' } });
   const result = await lookup(phrase, 'en');
   if (seq !== state.lookupSeq) return;
@@ -226,7 +244,7 @@ function openAsk({ text, index, mode = 'explain' }) {
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
     <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button></div>
+    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button>${hasKey(state.settings) ? '<button id="ask-run" class="primary">앱에서 답 받기</button>' : ''}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -243,8 +261,20 @@ function openAsk({ text, index, mode = 'explain' }) {
     const out = $('ask-out');
     out.hidden = false;
     out.textContent = '번역하는 중이에요…';
+    if (hasKey(state.settings)) {
+      try {
+        out.textContent = await aiAsk(state.settings, aiPrompt({ text: text.slice(0, 3000), context, mode: 'translate' }));
+      } catch (e) { out.textContent = e.message; }
+      return;
+    }
     const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
     out.textContent = r ? r.text : '번역하지 못했어요. 잠시 뒤 다시 해 보거나 AI에게 물어보세요.';
+  };
+  if ($('ask-run')) $('ask-run').onclick = async () => {
+    const out = $('ask-out');
+    out.hidden = false;
+    out.textContent = '답을 만드는 중이에요…';
+    try { out.textContent = await aiAsk(state.settings, build()); } catch (e) { out.textContent = e.message; }
   };
   refresh();
 }
@@ -265,13 +295,20 @@ const NOTE = {
 function renderLookupSheet(ctx, { loading, result }) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  const head = `<div class="row between"><div><span class="word">${esc(result?.lemma || phrase)}</span><span class="ph">${esc(result?.phonetic || '')}</span></div><button data-close aria-label="닫기">닫기</button></div>`;
+  const head = `<div class="row between"><div><span class="word">${esc(result?.ai?.lemma || result?.lemma || phrase)}</span><span class="ph">${esc(result?.phonetic || '')}</span></div><button data-close aria-label="닫기">닫기</button></div>`;
   let mid = '';
   if (loading) mid = '<p class="muted">뜻을 찾는 중이에요…</p>';
+  else if (result.ai) {
+    const a = result.ai;
+    mid = `<div class="kom">${a.pos ? `<span class="pos">${esc(a.pos)}</span>` : ''}${esc(a.meaning)}</div>`
+      + (a.other ? `<div class="muted">다른 뜻: ${esc(a.other)}</div>` : '')
+      + (a.note ? `<div class="muted">${esc(a.note)}</div>` : '')
+      + (result.ok && result.senses?.length ? `<details><summary>영영 뜻</summary>${senseHtml(result.senses, 3)}</details>` : '');
+  } else if (result.aiError) mid = `<p class="muted">AI: ${esc(result.aiError)}</p>` + (result.ok && result.ko ? `<div class="kom">${esc(koMeaning(result.ko, 4, 4))}</div>` : '') + (result.ok ? senseHtml(result.senses, 2) : '');
   else if (result.ok) mid = (result.ko ? `<div class="kom">${esc(koMeaning(result.ko, 4, 4))}</div>` : '') + senseHtml(result.senses, 2);
   else mid = `<p class="muted">${NOTE[result.error] || NOTE.notfound}</p>`;
   openSheet(`${head}${mid}${hl ? `<div class="sent">${hl}</div>` : ''}
-    <input class="meaning" id="my-meaning" placeholder="내가 기억할 뜻 (비워 두면 위의 한국어 뜻을 저장해요)" autocomplete="off">
+    <input class="meaning" id="my-meaning" placeholder="내가 기억할 뜻 (비워 두면 위의 뜻을 저장해요)" autocomplete="off">
     <div class="actions">
       <button class="primary" id="btn-save">단어장에 저장</button>
       <a class="btn" href="${naverUrl(result?.lemma || phrase, lang)}" target="_blank" rel="noopener">네이버 사전</a>
@@ -280,12 +317,12 @@ function renderLookupSheet(ctx, { loading, result }) {
     </div>`);
   $('btn-save').onclick = async () => {
     const my = $('my-meaning').value.trim();
-    const meaning = my || (result?.ok ? koMeaning(result.ko) || result.senses[0]?.def || '' : '');
+    const meaning = my || result?.ai?.meaning || (result?.ok ? koMeaning(result.ko) || result.senses[0]?.def || '' : '');
     if (!meaning) return toast('뜻을 적어 주세요.');
-    const lemma = result?.ok ? result.lemma : phrase.toLowerCase();
+    const lemma = (result?.ai?.lemma && !/\s/.test(phrase) ? result.ai.lemma : '') || (result?.ok ? result.lemma : phrase.toLowerCase());
     const { created } = await store.saveWord({
       lang, word: lemma, surface: phrase, meaning,
-      pos: result?.ok ? result.senses[0]?.pos || result.ko?.groups[0]?.pos || '' : '', phonetic: result?.phonetic || '',
+      pos: result?.ai?.pos || (result?.ok ? result.senses[0]?.pos || result.ko?.groups[0]?.pos || '' : ''), phonetic: result?.phonetic || '',
       sentence, textId: ctx.textId, textTitle: ctx.textTitle,
     });
     toast(created ? '저장했어요.' : '이미 있는 단어라 문장만 더했어요.');
@@ -315,7 +352,11 @@ $('ko-word').addEventListener('keydown', (e) => {
 
 async function koLookup(w) {
   const seq = ++state.lookupSeq;
-  const r = await lookup(w, 'ko');
+  let r = null;
+  if (hasKey(state.settings)) {
+    try { r = await aiKoWord(state.settings, w); } catch (e) { r = null; state.koErr = e.message; }
+  }
+  if (!r) r = await lookup(w, 'ko');
   if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
   koCur = { word: w, result: r };
   const box = $('ko-result');
@@ -411,6 +452,16 @@ $('set-ai').addEventListener('change', async () => {
   state.settings.ai = $('set-ai').value;
   await store.setMeta('settings', state.settings);
 });
+$('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? '저장했어요. 연결 확인을 눌러 보세요.' : '키를 지웠어요.'; });
+$('set-model').addEventListener('change', async () => { state.settings.model = $('set-model').value.trim(); await store.setMeta('settings', state.settings); });
+$('set-test').onclick = async () => {
+  state.settings.key = $('set-key').value.trim();
+  state.settings.model = $('set-model').value.trim();
+  await store.setMeta('settings', state.settings);
+  $('set-msg').textContent = '확인하는 중이에요…';
+  try { await geminiCall(state.settings, '1+1 의 답을 숫자 하나로만 답하세요.'); $('set-msg').textContent = '연결됐어요.'; }
+  catch (e) { $('set-msg').textContent = e.message; }
+};
 $('x-json').onclick = async () => download(`wordbook-${dayKey(Date.now())}.json`, await store.exportJson(), 'application/json');
 $('x-csv').onclick = async () => download('wordbook.csv', toCsv(await store.words()), 'text/csv;charset=utf-8');
 $('x-anki').onclick = async () => download('wordbook-anki.txt', toAnkiTsv(await store.words()), 'text/plain;charset=utf-8');
@@ -541,6 +592,9 @@ async function grade(g, ok) {
   if (saved) Object.assign(state.settings, saved);
   $('set-limit').value = state.settings.limit;
   $('set-ai').value = state.settings.ai;
+  $('set-key').value = state.settings.key || '';
+  $('set-model').value = state.settings.model || '';
+  $('set-model').placeholder = DEFAULT_MODEL;
   await refreshSaved();
   renderTextList();
   refreshBadge();
