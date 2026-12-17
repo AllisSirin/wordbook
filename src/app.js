@@ -691,13 +691,15 @@ function buildLookupSheet(ctx, data) {
     <label class="chk"><input type="checkbox" id="lk-asref"> Save as reference (name, brand, place…)</label>
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
-      <button id="btn-ai">${ic('sparkle')}<span>Ask AI</span></button>
-      <button id="btn-later">${ic('search')}<span>Look up later</span></button>
-      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
-      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a>
-      ${iconBtn('copy', 'Copy question', 'id="btn-copy"')}
-      ${sentence ? iconBtn('sentence', 'Ask about the whole sentence', 'id="btn-ask-s"') : ''}
-    </div>`);
+      <button id="btn-ai">Ask AI</button>
+      <button id="btn-later">Look up later</button>
+    </div>
+    <details class="pvw more"><summary>More</summary><div class="actions">
+      <a class="btn" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener">Naver</a>
+      <a class="btn" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener">Web search</a>
+      <button id="btn-copy">Copy question</button>
+      ${sentence ? '<button id="btn-ask-s">Ask about the sentence</button>' : ''}
+    </div></details>`);
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
     if (!c) return;
@@ -901,16 +903,29 @@ $('ko-kind').addEventListener('click', (e) => {
 });
 paintKoKind();
 
-async function koCandidates(w) {
+// Each source reports as soon as it answers, so the first meanings show up while slower ones are still loading.
+async function koCandidates(w, onPart) {
   const relay = cleanRelayUrl(state.settings.relay);
-  const [ai, dict, saved, std, open, refs] = await Promise.all([
-    hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : null,
-    lookup(w, 'ko'),
-    store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())),
-    lookupRelay(relay, w, 'std'),
-    lookupRelay(relay, w, 'open'),
-    lookupReferenceDeep(w),
+  const got = { ai: null, dict: null, saved: null, std: [], open: [], refs: [] };
+  const left = new Set(['ai', 'dict', 'saved', 'std', 'open', 'refs']);
+  const part = (k) => (v) => { got[k] = v; left.delete(k); if (onPart) onPart(build(), [...left]); return v; };
+  const never = () => null;
+  const refsP = lookupReferenceDeep(w).then((refs) => Promise.all(refs.map(async (r) => {
+    if (r.wlang !== 'en') return r;
+    const k = await translateGoogle(r.desc || r.extract, 'en', 'ko').catch(never);
+    return k && k.text ? { ...r, desc: k.text, extract: k.text } : r;
+  })));
+  await Promise.all([
+    (hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : Promise.resolve(null)).then(part('ai')),
+    lookup(w, 'ko').catch(never).then(part('dict')),
+    store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())).then(part('saved')),
+    lookupRelay(relay, w, 'std').catch(() => []).then(part('std')),
+    lookupRelay(relay, w, 'open').catch(() => []).then(part('open')),
+    refsP.catch(() => []).then(part('refs')),
   ]);
+  return build();
+  function build() {
+  const { ai, dict, saved, std, open, refs } = got;
   const list = [];
   const seen = new Set();
   const add = (src, def, pos = '', extra = {}) => {
@@ -928,18 +943,14 @@ async function koCandidates(w) {
   }
   open.forEach((x) => add('open', x.def, x.pos));
   for (const r of refs) {
-    let line = r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`;
-    if (r.wlang === 'en') {
-      const k = await translateGoogle(r.desc || r.extract, 'en', 'ko').catch(() => null);
-      if (k && k.text) line = `${r.title}: ${k.text}`;
-    }
-    add('ref', line, 'reference', { url: r.url, img: r.img || '' });
+    add('ref', r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', { url: r.url, img: r.img || '' });
   }
   const rank = koKind === 'ref'
     ? { mine: 0, ref: 1, ai: 2, std: 3, dict: 4, open: 5, wiki: 6, mt: 7 }
     : { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
   list.sort((a, b) => rank[a.src] - rank[b.src]);
   return { list, error: dict && !dict.ok ? dict.error : '' };
+  }
 }
 
 async function koLookup(w) {
@@ -948,28 +959,37 @@ async function koLookup(w) {
   const isRef = koKind === 'ref';
   box.hidden = false;
   box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
-  const got = await koCandidates(w);
+  let touched = false;
+  const paint = (got, pending) => {
+  if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
+  const keep = $('ko-meaning') ? $('ko-meaning').value : '';
+  const hadFocus = document.activeElement && document.activeElement.id === 'ko-meaning';
+  const ticked = new Set(touched ? [...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => koCur && koCur.cands[Number(x.value)] && koCur.cands[Number(x.value)].text) : []);
   const list = got.list;
   const error = !list.length && !navigator.onLine ? 'offline' : got.error;
-  if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
   koCur = { word: w, cands: list, photo: '' };
-  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
+  const pre = touched ? -1 : list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}</div>
-    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
-      : `<p class="muted">${none}</p>`}
-    ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
+    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
+      : pending.length ? '' : `<p class="muted">${none}</p>`}
+    ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
+    ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}${isRef ? `<button id="ko-later" title="Save only the name and look it up later">${ic('search')}<span>Later</span></button>` : ''}${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
   if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 브랜드, 음식, 작품, 양식 중 무엇인지도 알려 주세요: ${w}`);
+  $('ko-meaning').value = keep;
+  if (hadFocus) $('ko-meaning').focus();
   $('ko-meaning').addEventListener('input', sync);
-  box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', sync));
+  box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', () => { touched = true; sync(); }));
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
   sync();
+  };
+  paint(await koCandidates(w, (g, left) => { if (g.list.length) paint(g, left); }), []);
 }
 
 function koDone() {
