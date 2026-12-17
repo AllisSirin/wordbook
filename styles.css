@@ -182,5 +182,24 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 #edit-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 #edit-form input, #edit-form textarea { width: 100%; margin: 0; color: var(--text, inherit); }
 #edit-form .actions { display: flex; gap: 8px; justify-content: flex-end; }
-#ko-cats { align-items: center; margin: 4px 0 10px; }
-.chip-in { min-height: 32px; height: 32px; border-radius: 16px; padding: 0 12px; font-size: 14px; width: 170px; }
+
+
+
+.picker { display: flex; margin: 4px 0 8px; }
+.picker > select, .picker > input { width: 100%; min-width: 0; margin: 0; }
+#edit-form .fl { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+#compose .fld .picker { font-weight: 400; }
+.field { display: grid; gap: 6px; }
+.settings label.fl { display: block; font-size: 14px; font-weight: 600; }
+.field .row > input { flex: 1; }
+.field .row > button { flex: none; }
+.hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.hint a { color: var(--accent); }
+.seg { display: flex; gap: 0; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+.seg button { flex: 1; border: 0; border-radius: 0; background: transparent; min-height: 40px; font-size: 14px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: var(--accent-fg); }
+
+.settings { grid-template-columns: minmax(0, 1fr); }
+.field .row { flex-wrap: wrap; }
+.field .row > input { flex: 1 1 140px; }

@@ -188,26 +188,63 @@ function showCompose(on) {
   if (on) renderBookChips(); else renderTextList();
   window.scrollTo(0, 0);
 }
-async function renderBookChips() {
-  const books = [...new Set((await store.texts()).map((t) => t.book).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const cur = $('text-book').value.trim();
-  $('book-chips').innerHTML = books.map((b) => `<button type="button" class="chip${b === cur ? ' on' : ''}" data-book="${esc(b)}">${esc(b)}</button>`).join('');
-  $('book-chips').hidden = !books.length;
+/* ---------- pick-or-add dropdown ---------- */
+const NEW_OPT = '__new__';
+function fillPicker(id, values, cur, none = 'None') {
+  const sel = $(id);
+  const vs = [...new Set([...values, cur].filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  sel.innerHTML = `<option value="">${none}</option>` + vs.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + `<option value="${NEW_OPT}">+ New…</option>`;
+  sel.value = cur || '';
+  sel.dataset.prev = sel.value;
+  sel.hidden = false;
+  $(id + '-new').hidden = true;
 }
-$('book-chips').addEventListener('click', (e) => {
-  const c = e.target.closest('[data-book]');
-  if (!c) return;
-  $('text-book').value = c.classList.contains('on') ? '' : c.dataset.book;
-  renderBookChips();
+function commitPicker(id, keep = true) {
+  const sel = $(id), inp = $(id + '-new');
+  const v = inp.value.trim();
+  inp.hidden = true; inp.value = ''; sel.hidden = false;
+  if (!v || !keep) { sel.value = sel.dataset.prev || ''; return; }
+  if (![...sel.options].some((o) => o.value === v)) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = v;
+    sel.insertBefore(o, sel.querySelector(`option[value="${NEW_OPT}"]`));
+  }
+  sel.value = v;
+  sel.dataset.prev = v;
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function pickerValue(id) { if (!$(id + '-new').hidden) commitPicker(id); return $(id).value === NEW_OPT ? '' : $(id).value.trim(); }
+document.addEventListener('change', (e) => {
+  const sel = e.target.closest && e.target.closest('select[data-picker]');
+  if (!sel) return;
+  if (sel.value === NEW_OPT) {
+    const inp = $(sel.id + '-new');
+    sel.hidden = true; inp.hidden = false; inp.focus();
+  } else sel.dataset.prev = sel.value;
 });
-$('text-book').addEventListener('input', renderBookChips);
+document.addEventListener('keydown', (e) => {
+  const inp = e.target.closest && e.target.closest('input[id$="-new"]');
+  if (!inp) return;
+  const id = inp.id.slice(0, -4);
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitPicker(id); }
+  if (e.key === 'Escape') commitPicker(id, false);
+});
+document.addEventListener('focusout', (e) => {
+  const inp = e.target.closest && e.target.closest('input[id$="-new"]');
+  if (inp && !inp.hidden) commitPicker(inp.id.slice(0, -4));
+});
+
+async function renderBookChips(cur) {
+  const books = (await store.texts()).map((t) => t.book).filter(Boolean);
+  fillPicker('text-book', books, cur === undefined ? $('text-book').value : cur, 'No book');
+}
 async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   state.editing = !!text;
   state.editFrom = from;
   if (text) state.text = text;
   $('text-body').value = text ? text.body : '';
   $('text-title').value = text ? text.title : '';
-  $('text-book').value = text ? text.book || '' : book;
+  await renderBookChips(text ? text.book || '' : book);
   $('compose-title').textContent = text ? 'Edit text' : 'New text';
   $('btn-start').querySelector('span').textContent = text ? 'Save' : 'Save and read';
   closeSheet();
@@ -248,7 +285,7 @@ $('text-list').addEventListener('click', async (e) => {
 $('btn-start').addEventListener('click', async () => {
   const body = $('text-body').value;
   if (!body.trim()) return toast('Paste some text first.');
-  const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: $('text-book').value.trim(), body });
+  const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: pickerValue('text-book'), body });
   state.editing = false;
   clearForm();
   openReader(t);
@@ -257,6 +294,7 @@ function clearForm() {
   $('text-body').value = '';
   $('text-title').value = '';
   $('text-book').value = '';
+  $('text-book').dataset.prev = '';
 }
 $('btn-cancel').addEventListener('click', () => {
   const back = state.editing && state.editFrom === 'reader';
@@ -661,10 +699,9 @@ function editWord(w, li) {
   return new Promise(async (resolve) => {
     const dlg = $('edit-dlg');
     const all = await store.words();
-    $('ed-books').innerHTML = [...new Set(all.map((x) => bookOf(x)).filter(Boolean))].map((b) => `<option value="${esc(b)}">`).join('');
     $('ed-word').value = w.word;
     $('ed-meaning').value = w.meaning || '';
-    $('ed-book').value = bookOf(w);
+    fillPicker('ed-book', all.filter((x) => x.lang === w.lang).map((x) => bookOf(x)), bookOf(w), 'None');
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
     $('ed-title').textContent = w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
@@ -676,7 +713,7 @@ function editWord(w, li) {
       if (nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
       if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
       if ($('ed-meaning').value.trim()) w.meaning = $('ed-meaning').value.trim();
-      w.book = $('ed-book').value.trim();
+      w.book = pickerValue('ed-book');
       if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim();
       delete w.group;
       await store.updateWord(w);
@@ -690,7 +727,6 @@ function editWord(w, li) {
 
 /* ---------- korean quick tab ---------- */
 let koCat = '';
-let koAdding = false;
 try { koCat = localStorage.getItem('wb-kocat') || ''; } catch {}
 let koTimer;
 let koCur = null;
@@ -739,7 +775,8 @@ async function koSave() {
   const my = $('ko-meaning')?.value.trim();
   const meaning = my || (r.ok ? r.senses[0].def : '');
   if (!meaning) { $('ko-meaning')?.focus(); return toast('Type a meaning.'); }
-  const cat = koCat;
+  const cat = pickerValue('ko-cat');
+  koCat = cat;
   try { localStorage.setItem('wb-kocat', cat); } catch {}
   const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '', book: cat });
   toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
@@ -754,35 +791,17 @@ async function koSave() {
 async function renderKoRecent() {
   const all = (await store.words()).filter((w) => w.lang === 'ko');
   const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
-  if (koCat && !cats.includes(koCat)) cats.push(koCat);
-  $('ko-cats').innerHTML = '<span class="muted">Category</span>' + cats.map((c) => `<button type="button" class="chip${c === koCat ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') + `${koAdding ? '<input id="ko-newcat" class="chip-in" placeholder="New category, Enter" autocomplete="off">' : '<button type="button" class="chip dim" data-newcat>+ New</button>'}`;
-  const ni = $('ko-newcat');
-  if (ni) {
-    ni.focus();
-    ni.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { koAdding = false; renderKoRecent(); }
-      if (e.key !== 'Enter' || e.isComposing) return;
-      e.preventDefault();
-      const n = ni.value.trim();
-      koAdding = false;
-      if (n) { koCat = n; try { localStorage.setItem('wb-kocat', koCat); } catch {} }
-      renderKoRecent();
-    });
-    ni.addEventListener('blur', () => { if (koAdding) { koAdding = false; renderKoRecent(); } });
-  }
+  fillPicker('ko-cat', cats, koCat, 'No category');
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
-$('ko-cats').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.hasAttribute('data-newcat')) { koAdding = true; renderKoRecent(); return; }
-  koCat = koCat === b.dataset.cat ? '' : b.dataset.cat;
+$('ko-cat').addEventListener('change', () => {
+  if ($('ko-cat').value === NEW_OPT) return;
+  koCat = $('ko-cat').value;
   try { localStorage.setItem('wb-kocat', koCat); } catch {}
-  renderKoRecent();
 });
 
 $('ko-recent').addEventListener('click', async (e) => {
@@ -881,7 +900,7 @@ $('set-ai').addEventListener('change', async () => {
   state.settings.ai = $('set-ai').value;
   await store.setMeta('settings', state.settings);
 });
-$('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? 'Saved. Tap Test connection.' : 'Key removed.'; });
+$('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? 'Saved. Tap Test.' : 'Key removed.'; });
 $('set-model').addEventListener('change', async () => { state.settings.model = $('set-model').value.trim(); await store.setMeta('settings', state.settings); });
 $('set-test').onclick = async () => {
   state.settings.key = $('set-key').value.trim();
@@ -913,10 +932,28 @@ $('x-file').onchange = async () => {
 ['set-limit', 'set-accent', 'set-auto', 'set-ai', 'set-model'].forEach((id) => $(id).addEventListener('change', () => toast('Saved.')));
 
 /* ---------- review ---------- */
+let rLang = '*';
+try { rLang = localStorage.getItem('wb-rlang') || '*'; } catch {}
+const byLang = (ws) => (rLang === '*' ? ws : ws.filter((w) => w.lang === rLang));
+$('r-lang').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-l]');
+  if (!b) return;
+  rLang = b.dataset.l;
+  try { localStorage.setItem('wb-rlang', rLang); } catch {}
+  renderReviewHome();
+});
 async function renderReviewHome() {
   $('review-home').hidden = false;
   $('review-run').hidden = true;
-  const { n: nAll, words, done } = await refreshBadge();
+  const { n: nAll, words: allWords, done } = await refreshBadge();
+  const nowT = Date.now();
+  $('r-lang').querySelectorAll('button').forEach((b) => {
+    const l = b.dataset.l, ws = l === '*' ? allWords : allWords.filter((w) => w.lang === l);
+    const d = dueWords(ws, nowT).length;
+    b.classList.toggle('on', l === rLang);
+    b.textContent = `${{ '*': 'All', en: 'English', ko: 'Korean' }[l]}${d ? ` · ${d}` : ''}`;
+  });
+  const words = byLang(allWords);
   fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
   const bv = $('r-book').value, cv = $('r-chap').value;
   const scoped = words.filter((w) => inScope(w, bv, cv));
@@ -934,7 +971,7 @@ async function renderReviewHome() {
 
 async function startRound(kind) {
   const all = await store.words();
-  const words = all.filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
+  const words = byLang(all).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
   const now = Date.now();
   const list = kind === 'ahead' ? upcomingWords(words, now, state.settings.limit) : dueWords(words, now, state.settings.limit);
   const queue = list.map((w) => w.id);
@@ -956,8 +993,8 @@ async function nextCard() {
   if (!s.queue.length) {
     $('r-progress').textContent = '';
     const all = await store.words();
-    const dueN = dueWords(all).length;
-    const upN = upcomingWords(all).length;
+    const dueN = dueWords(byLang(all)).length;
+    const upN = upcomingWords(byLang(all)).length;
     $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} right on the first try.</p>
       <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('refresh')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
     if ($('r-more')) $('r-more').onclick = () => startRound(dueN ? 'due' : 'ahead');
