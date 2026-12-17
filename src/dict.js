@@ -1,4 +1,8 @@
 import { candidates } from './lemma.js';
+import { cget, cset, isOffline } from './offline.js';
+
+const DAY = 864e5;
+const useCache = (fetchFn, o) => (o && o.cache !== undefined ? !!o.cache : fetchFn === fetch);
 
 export function naverUrl(word, lang) {
   const host = lang === 'ko' ? 'ko.dict.naver.com' : 'en.dict.naver.com';
@@ -118,32 +122,21 @@ export function koMeaning(ko, perPos = 3, maxPos = 3) {
   return parts.join(' · ');
 }
 
-const CACHE_KEY = 'wb-trcache';
-function cacheRead() {
-  try { return JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(CACHE_KEY)) || '{}'); } catch { return {}; }
-}
-function cacheWrite(c) {
-  try {
-    const keys = Object.keys(c);
-    if (keys.length > 500) for (const k of keys.slice(0, keys.length - 400)) delete c[k];
-    if (typeof localStorage !== 'undefined') localStorage.setItem(CACHE_KEY, JSON.stringify(c));
-  } catch {}
-}
-
 const GOOGLE_HOSTS = ['translate.googleapis.com', 'translate.google.com'];
 
 export async function translateGoogle(text, sl, tl, fetchFn = fetch, { cache = fetchFn === fetch } = {}) {
   const q = String(text).trim();
   if (!q) return null;
-  const ck = `${sl}>${tl}:${q.toLowerCase()}`;
-  const short = cache && q.length <= 60;
-  if (short) { const hit = cacheRead()[ck]; if (hit) return hit; }
+  const ck = `tr:${sl}>${tl}:${q.toLowerCase()}`;
+  const short = cache && q.length <= 300;
+  if (short) { const hit = await cget(ck); if (hit) return hit.v; }
   for (let i = 0; i < 3; i++) {
+    if (isOffline()) break;
     try {
       const url = `https://${GOOGLE_HOSTS[i === 2 ? 1 : 0]}/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
       const r = parseGoogle(await getJson(fetchFn, url));
       if (r) {
-        if (short) { const c = cacheRead(); delete c[ck]; c[ck] = r; cacheWrite(c); }
+        if (short) await cset(ck, r);
         return r;
       }
     } catch {}
@@ -152,7 +145,20 @@ export async function translateGoogle(text, sl, tl, fetchFn = fetch, { cache = f
   return null;
 }
 
-export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}) {
+const stored = async (key, ttl, use, go) => {
+  if (!use) return go();
+  const hit = await cget(key);
+  if (hit && Date.now() - hit.t < ttl) return hit.v;
+  const out = await go();
+  if (out && out.ok) { await cset(key, out); return out; }
+  return hit ? hit.v : out;
+};
+
+export function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
+  const google = opts.google !== false;
+  return stored(`en:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google }));
+}
+async function lookupEnglishNet(raw, fetchFn, { google }) {
   const tried = [];
   const cands = candidates(raw);
   const first = cands[0];
@@ -258,9 +264,12 @@ export function koWikiPick(json, word) {
   return null;
 }
 
-export async function lookupKorean(raw, fetchFn = fetch) {
+export async function lookupKorean(raw, fetchFn = fetch, opts = {}) {
   const word = raw.trim();
   if (!word) return { ok: false, error: 'empty', tried: [] };
+  return stored(`ko:${word}`, 90 * DAY, useCache(fetchFn, opts), () => lookupKoreanNet(word, fetchFn));
+}
+async function lookupKoreanNet(word, fetchFn) {
   let net = false;
   for (const cand of koCandidates(word)) {
     for (let i = 0; i < 2; i++) {
@@ -302,7 +311,7 @@ export async function lookupKorean(raw, fetchFn = fetch) {
 }
 
 export function lookup(raw, lang, fetchFn, opts) {
-  return lang === 'ko' ? lookupKorean(raw, fetchFn) : lookupEnglish(raw, fetchFn, opts);
+  return lang === 'ko' ? lookupKorean(raw, fetchFn, opts) : lookupEnglish(raw, fetchFn, opts);
 }
 
 const normT = (x) => String(x || '').toLowerCase().replace(/[\s\-_.·'’"()]/g, '');
@@ -329,33 +338,26 @@ export function refPick(json, query, wlang) {
   return exact.length ? exact : loose.slice(0, 3);
 }
 
-const REF_KEY = 'wb-refcache';
-const REF_TTL = 30 * 864e5;
+const REF_TTL = 30 * DAY;
 const refMem = new Map();
 let refCool = 0;
-function refStoreRead() { try { return JSON.parse(localStorage.getItem(REF_KEY) || '{}'); } catch { return {}; } }
-function refStoreWrite(o) {
-  try {
-    const ks = Object.keys(o);
-    if (ks.length > 300) for (const k of ks.sort((x, y) => o[x].t - o[y].t).slice(0, ks.length - 240)) delete o[k];
-    localStorage.setItem(REF_KEY, JSON.stringify(o));
-  } catch {}
-}
 export function imgSearchUrl(q) { return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`; }
 export function refSearchUrl(q) { return `https://www.google.com/search?q=${encodeURIComponent(q)}`; }
 
 // One request per language, tried in order; the next language is only asked when the first finds nothing.
 // Answers are remembered on this device for 30 days, and a rate-limit answer pauses all requests for a minute.
-export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']) {
+export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en'], opts = {}) {
   const q = String(raw || '').trim();
   if (!q || q.length > 60) return [];
-  const real = fetchFn === fetch;
-  const ck = `${langs.join()}:${q.toLowerCase()}`;
+  const real = useCache(fetchFn, opts);
+  const ck = `ref:${langs.join()}:${q.toLowerCase()}`;
+  let stale = null;
   if (real) {
     if (refMem.has(ck)) return refMem.get(ck);
-    const hit = refStoreRead()[ck];
-    if (hit && Date.now() - hit.t < REF_TTL) { refMem.set(ck, hit.v); return hit.v; }
-    if (Date.now() < refCool) return [];
+    const hit = await cget(ck);
+    if (hit && Date.now() - hit.t < REF_TTL && hit.v.length) { refMem.set(ck, hit.v); return hit.v; }
+    if (hit && hit.v.length) stale = hit.v;
+    if (Date.now() < refCool || isOffline()) return stale || [];
   }
   let out = [];
   let failed = false;
@@ -371,10 +373,9 @@ export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']
   }
   if (real && !failed) {
     refMem.set(ck, out);
-    const o = refStoreRead();
-    o[ck] = { t: Date.now(), v: out };
-    refStoreWrite(o);
+    await cset(ck, out);
   }
+  if (!out.length && stale) return stale;
   return out;
 }
 

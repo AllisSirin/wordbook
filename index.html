@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div id="offline-bar" class="offbar" role="status" hidden>Offline. Saved words and words you looked up before still open.</div>
 <main>
   <section id="tab-read" class="tab">
     <div id="read-input">
@@ -112,6 +113,9 @@
         <div class="row"><button id="sync-now" class="primary">Sync now</button><button id="sync-off-btn" class="danger">Disconnect</button></div>
       </div>
       <p id="sync-msg" class="muted"></p>
+      <h2>Offline</h2>
+      <p id="off-info" class="muted"></p>
+      <div class="row wrap"><button id="off-clear">Clear saved answers</button></div>
       <h2>Data</h2>
       <div class="row wrap">
         <button id="x-json">Backup (JSON)</button>

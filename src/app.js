@@ -1,7 +1,8 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
+import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
@@ -456,8 +457,49 @@ $('btn-preview').addEventListener('click', async () => {
   openSheet(`<div class="row between"><b>Unknown words (${counts.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <p class="muted">Words from this text that are not saved yet, most frequent first. Tap one to look it up.</p>
     <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Skipped: words with 1 or 2 letters, very common words (the, and, of...), and anything you saved, including other forms (run, ran, running). Names are included. Shows up to 60. Yellow in the text means saved.</p></details>
-    <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>`);
+    <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>
+    ${counts.length ? `<div class="row"><button id="pv-off">${ic('down')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
+  if ($('pv-off')) {
+    $('pv-off').onclick = () => (prep ? (prep.stop = true) : prepareOffline(counts.map(([w]) => w)));
+    paintPrep();
+  }
 });
+
+/* ---------- save looked-up words on this device ---------- */
+let prep = null;
+function paintPrep() {
+  const b = $('pv-off');
+  if (!b) return;
+  const p = prep || prepLast;
+  b.querySelector('span').textContent = prep ? 'Stop' : p && p.left ? 'Continue' : 'Save these for offline';
+  $('pv-prog').textContent = p ? `${p.done} of ${p.total} ready${p.note ? '. ' + p.note : ''}` : '';
+}
+let prepLast = null;
+async function prepareOffline(words) {
+  if (prep) return;
+  if (!navigator.onLine) { toast('You are offline. Do this when you are connected.'); return; }
+  prep = { done: 0, total: words.length, left: 0, stop: false, note: '' };
+  const p = prep;
+  paintPrep();
+  let miss = 0;
+  for (const w of words) {
+    if (p.stop) { p.note = 'Stopped.'; break; }
+    if (!navigator.onLine) { p.note = 'Lost the connection.'; break; }
+    if (await cget('en:' + w)) { p.done++; paintPrep(); continue; }
+    const r = await lookupEnglish(w);
+    if (r && r.ok) { p.done++; miss = 0; }
+    else if (r && r.error === 'notfound') p.done++;
+    else if (++miss >= 3) { p.note = 'The dictionary is not answering. Try again later.'; break; }
+    paintPrep();
+    await new Promise((ok) => setTimeout(ok, 900));
+  }
+  p.left = p.total - p.done;
+  if (!p.note && !p.left) p.note = 'They open without a connection now.';
+  prepLast = p;
+  prep = null;
+  paintPrep();
+  paintOffInfo();
+}
 
 $('sheet-body').addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return closeSheet();
@@ -629,6 +671,7 @@ function senseHtml(senses, n = 3) {
 
 const NOTE = {
   network: 'Dictionary is unreachable. Check Naver or type a meaning.',
+  offline: 'You are offline and have not looked this up before. Tap Look up later. It fills in when you are back online.',
   notfound: 'No automatic meaning found. Check Naver or type one.',
   phrase: 'Phrases are not looked up automatically. Check Naver or an AI, then type the meaning.',
 };
@@ -666,7 +709,7 @@ function buildLookupSheet(ctx, data) {
   };
   const afterSave = async (msg) => { toast(msg); await refreshSaved(); renderReader(); refreshBadge(); closeSheet(); };
   $('btn-later').onclick = async () => {
-    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: { pending: true } });
+    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
   };
   $('btn-save').onclick = async () => {
@@ -731,11 +774,11 @@ function paintLookup(ctx, data) {
   if (!data.dictDone) wait.push('Looking up');
   if (!data.aiDone) wait.push('Writing the meaning in context');
   let st = wait.length ? wait.join(' · ') + '…' : '';
-  if (!wait.length && !data.cands.length) st = NOTE[data.error] || NOTE.notfound;
+  if (!wait.length && !data.cands.length) st = !navigator.onLine ? NOTE.offline : NOTE[data.error] || NOTE.notfound;
   if (data.aiError) st += ` AI: ${data.aiError}`;
   if (data.ai?.note) st += ` ${data.ai.note}`;
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
-  if (koMissing) st = 'Korean meaning did not load. ' + st;
+  if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
   $('lk-retry').hidden = !koMissing;
   $('lk-ref').hidden = !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the name…';
@@ -902,16 +945,17 @@ async function koCandidates(w) {
 async function koLookup(w) {
   const seq = ++state.lookupSeq;
   const box = $('ko-result');
-  const offline = !navigator.onLine;
   const isRef = koKind === 'ref';
   box.hidden = false;
-  if (!offline) box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
-  const { list, error } = offline ? { list: [], error: 'offline' } : await koCandidates(w);
+  box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
+  const got = await koCandidates(w);
+  const list = got.list;
+  const error = !list.length && !navigator.onLine ? 'offline' : got.error;
   if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
   koCur = { word: w, cands: list, photo: '' };
   const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
-  const none = error === 'offline' ? 'You are offline, so nothing can be looked up. Save the name now and look it up later.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
+  const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : `<p class="muted">${none}</p>`}
@@ -1072,8 +1116,8 @@ const inScope = (w, bv, cv) => bookMatch(w, bv) && (cv === '*' || chapterOf(w) =
 const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
-  const tags = ref ? `${w.pending ? '<span class="chip dim">To look up</span>' : `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>`}` : '';
-  const found = ref && w.pending && w.found ? `<div class="s">Found: ${esc(w.found.text)} <a href="${esc(w.found.url || '#')}" target="_blank" rel="noopener">source</a> <button class="chip" data-act="use">Use this</button></div>` : '';
+  const tags = w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
+  const found = w.pending && w.found ? `<div class="s">Found: ${esc(w.found.text)} <a href="${esc(w.found.url || '#')}" target="_blank" rel="noopener">source</a> <button class="chip" data-act="use">Use this</button></div>` : '';
   const stat = !ref || w.review ? `<div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
@@ -1098,7 +1142,7 @@ async function renderWords() {
   const kind = $('w-kind').value;
   fillScope($('w-book'), $('w-chap'), words);
   const bv = $('w-book').value, cv = $('w-chap').value;
-  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' : kind === 'ref' ? w.kind === 'ref' : !!(w.kind === 'ref' && w.pending));
+  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
   const list = words
     .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (w.ctx || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -1118,27 +1162,38 @@ async function renderWords() {
 /* ---------- names to look up later ---------- */
 let fetching = false;
 function paintPending(words) {
-  const pend = words.filter((w) => w.kind === 'ref' && w.pending);
+  const pend = words.filter((w) => w.pending);
   const open = pend.filter((w) => !w.found);
   const box = $('w-pend');
   box.hidden = !pend.length;
   if (!pend.length) return;
   const n = pend.length;
-  box.innerHTML = `<span class="muted">${n} name${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline, will check when you are back online)' : ''}</span>` + (open.length && navigator.onLine ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
+  box.innerHTML = `<span class="muted">${n} item${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline, will check when you are back online)' : ''}</span>` + (open.length && navigator.onLine ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
+}
+// Look one waiting word up and keep the answer on it. Names go to Wikipedia, plain words to the dictionary.
+async function fillFound(w) {
+  if (w.kind === 'ref') {
+    const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
+    if (!r[0]) return false;
+    w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '' };
+  } else {
+    const r = await lookup(w.surface || w.word, w.lang);
+    if (!r || !r.ok) return false;
+    const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
+    if (!text) return false;
+    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '' };
+  }
+  await store.updateWord(w);
+  return true;
 }
 async function fetchPending() {
   if (fetching || !navigator.onLine) return 0;
   fetching = true;
   let n = 0;
   try {
-    const todo = (await store.words()).filter((w) => w.kind === 'ref' && w.pending && !w.found).slice(0, 8);
+    const todo = (await store.words()).filter((w) => w.pending && !w.found).slice(0, 8);
     for (const w of todo) {
-      const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
-      if (r[0]) {
-        w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '' };
-        await store.updateWord(w);
-        n++;
-      }
+      if (await fillFound(w)) n++;
       await new Promise((ok) => setTimeout(ok, 700));
     }
   } finally { fetching = false; }
@@ -1146,7 +1201,7 @@ async function fetchPending() {
 }
 $('w-pend').addEventListener('click', async (e) => {
   if (!e.target.closest('#w-fetch')) return;
-  const left = (await store.words()).filter((w) => w.kind === 'ref' && w.pending && !w.found).length;
+  const left = (await store.words()).filter((w) => w.pending && !w.found).length;
   paintPending(await store.words());
   const n = await fetchPending();
   toast(n ? `Found ${n} of ${Math.min(left, 8)}. Check and tap Use this.` : 'Nothing found. Open one to search by hand.');
@@ -1154,7 +1209,7 @@ $('w-pend').addEventListener('click', async (e) => {
 });
 window.addEventListener('online', async () => {
   const n = await fetchPending();
-  if (n) { toast(`Back online. Found ${n} name${n === 1 ? '' : 's'}.`); if (!$('tab-words').hidden) renderWords(); }
+  if (n) { toast(`Back online. Found ${n} item${n === 1 ? '' : 's'}.`); if (!$('tab-words').hidden) renderWords(); }
 });
 setTimeout(async () => { if (await fetchPending() && !$('tab-words').hidden) renderWords(); }, 5000);
 
@@ -1214,11 +1269,19 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.word, w.lang);
-  if (btn.dataset.act === 'resolve') return resolveRef(w);
+  if (btn.dataset.act === 'resolve') {
+    if (w.kind === 'ref') return resolveRef(w);
+    if (!navigator.onLine) return toast('You are offline. It fills in when you are back online.');
+    btn.disabled = true;
+    const ok = await fillFound(w);
+    toast(ok ? 'Found. Check and tap Use this.' : 'Nothing found. Try Naver or edit it by hand.');
+    return renderWords();
+  }
   if (btn.dataset.act === 'use' && w.found) {
     const img = w.found.img;
     w.meaning = w.found.text;
-    w.rtype = w.rtype || guessRefType(w.found.text);
+    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(w.found.text);
+    else { w.pos = w.found.pos || w.pos; w.phonetic = w.found.phonetic || w.phonetic; }
     w.url = w.found.url || w.url;
     w.pending = false;
     delete w.found;
@@ -1518,6 +1581,28 @@ $('sync-off-btn').onclick = async () => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (canSync()) syncNow(); } else if (canSync() && Date.now() - (state.settings.lastSync || 0) > 60000) syncNow(); });
 window.addEventListener('online', () => scheduleSync(1000));
 
+/* ---------- offline ---------- */
+let keepState = '';
+async function paintOffInfo() {
+  const el = $('off-info');
+  if (!el) return;
+  const n = await ccount();
+  const u = await storageUsage();
+  const mb = u.used ? ` · ${(u.used / 1048576).toFixed(1)} MB used on this device` : '';
+  const keep = keepState === 'kept' ? 'The browser will keep your data.' : keepState === 'not-kept' ? 'The browser may clear your data if space runs low. Add the app to your home screen to help.' : '';
+  el.textContent = `${n} looked-up answer${n === 1 ? '' : 's'} saved for offline${mb}. ${keep}`.trim();
+}
+$('off-clear').addEventListener('click', async () => {
+  if (!confirm('Clear the saved lookups? Your words and texts stay.')) return;
+  await cclear();
+  paintOffInfo();
+  toast('Cleared.');
+});
+function paintOnline() { $('offline-bar').hidden = navigator.onLine; }
+window.addEventListener('online', paintOnline);
+window.addEventListener('offline', paintOnline);
+paintOnline();
+
 /* ---------- boot ---------- */
 (async function boot() {
   const saved = await store.getMeta('settings', null);
@@ -1544,6 +1629,9 @@ window.addEventListener('online', () => scheduleSync(1000));
     const t = (await store.texts()).find((x) => x.id === rd.open);
     if (t) await openReader(t, { resume: true });
   }
+  keepStorage().then((s) => { keepState = s; paintOffInfo(); });
+  setTimeout(() => ctrim(), 8000);
+  paintOffInfo();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http') && location.hostname !== 'localhost') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

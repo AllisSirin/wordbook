@@ -74,6 +74,7 @@ export function createStore(backend, now = () => Date.now()) {
           sentences,
           updatedAt: now(),
         };
+        if (existing.pending && meaning) { merged.pending = false; delete merged.found; }
         if (existing.kind === 'ref' && ref) {
           if (meaning) merged.pending = false;
           if (ref.rtype) merged.rtype = ref.rtype;
@@ -103,7 +104,7 @@ export function createStore(backend, now = () => Date.now()) {
         note: '',
         book: book || '',
         chapter: textTitle || '',
-        ...(ref ? { kind: 'ref', rtype: ref.rtype || '', ctx: ref.ctx || '', url: ref.url || '', pending: !!ref.pending, review: !!ref.review } : {}),
+        ...(ref && ref.plain ? { pending: true } : ref ? { kind: 'ref', rtype: ref.rtype || '', ctx: ref.ctx || '', url: ref.url || '', pending: !!ref.pending, review: !!ref.review } : {}),
       };
       await backend.put('words', w);
       return { word: w, created: true };

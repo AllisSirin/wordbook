@@ -36,7 +36,7 @@ export function isDue(card, now = Date.now()) {
   return card.due <= now;
 }
 
-export const inReview = (w) => w.kind !== 'ref' || !!w.review;
+export const inReview = (w) => !w.pending && (w.kind !== 'ref' || !!w.review);
 
 export function dueWords(words, now = Date.now(), limit = Infinity) {
   return words

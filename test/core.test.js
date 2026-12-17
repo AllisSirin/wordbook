@@ -652,6 +652,8 @@ describe('references and to-look-up names', () => {
     expect(upcomingWords(all, 0).map((w) => w.word)).toEqual(['사과']);
     const r = all.find((w) => w.kind === 'ref');
     r.review = true;
+    expect(dueWords(all, Date.now() + DAY * 400).length).toBe(1);
+    r.pending = false;
     expect(dueWords(all, Date.now() + DAY * 400).length).toBe(2);
   });
   test('이름만 저장한 뒤 뜻을 채우면 대기 상태가 풀린다', async () => {
@@ -718,5 +720,60 @@ describe('reference type guess', () => {
     expect(guessRefType('김치찌개: 한국의 찌개 요리')).toBe('Food');
     expect(guessRefType('')).toBe('');
     expect(guessRefType('something unclear')).toBe('');
+  });
+});
+
+import { cget, cset, cclear, ccount } from '../src/offline.js';
+describe('offline answers', () => {
+  const dictOk = async (url) => {
+    if (String(url).includes('dictionaryapi')) return { ok: true, json: async () => [{ word: 'bucket', phonetic: '/b/', phonetics: [], meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'a pail' }] }] }] };
+    return { ok: true, json: async () => [[['양동이', 'bucket']], [['noun', ['양동이', '통']]]] };
+  };
+  const down = async () => { throw new Error('offline'); };
+  test('한 번 본 영어 단어는 연결이 끊겨도 같은 결과', async () => {
+    await cclear();
+    const a = await lookupEnglish('bucket', dictOk, { cache: true });
+    expect(a.ok).toBe(true);
+    const b = await lookupEnglish('bucket', down, { cache: true });
+    expect(b.ok).toBe(true);
+    expect(b.ko.text).toBe(a.ko.text);
+  });
+  test('본 적 없는 단어는 연결이 없으면 network 오류', async () => {
+    await cclear();
+    expect((await lookupEnglish('never', down, { cache: true })).error).toBe('network');
+  });
+  test('오래된 저장본도 연결이 없으면 대신 보여 준다', async () => {
+    await cclear();
+    await lookupEnglish('bucket', dictOk, { cache: true });
+    const e = await cget('en:bucket');
+    e.t = Date.now() - 400 * 864e5;
+    const r = await lookupEnglish('bucket', down, { cache: true });
+    expect(r.ok).toBe(true);
+  });
+  test('번역도 저장되고 실패한 답은 저장되지 않는다', async () => {
+    await cclear();
+    expect(await translateGoogle('zzz', 'en', 'ko', down, { cache: true })).toBeNull();
+    expect(await ccount()).toBe(0);
+    const t = await translateGoogle('bucket', 'en', 'ko', dictOk, { cache: true });
+    expect(await translateGoogle('bucket', 'en', 'ko', down, { cache: true })).toEqual(t);
+  });
+  test('위키 이름 조회도 저장되고 끊겨도 열린다', async () => {
+    await cclear();
+    const wiki = async () => ({ status: 200, ok: true, json: async () => ({ query: { pages: [{ title: 'Nike', extract: 'A company.', description: 'sportswear company', fullurl: 'https://x', index: 1 }] } }) });
+    const a = await lookupReference('Nike', wiki, ['en'], { cache: true });
+    expect(a.length).toBe(1);
+    const b = await lookupReference('Nike', down, ['en'], { cache: true });
+    expect(b).toEqual(a);
+  });
+  test('나중에 찾기 일반 단어는 복습에서 빠지고 뜻이 생기면 들어간다', async () => {
+    const s = createStore(memoryBackend());
+    const r = await s.saveWord({ lang: 'en', word: 'bucket', meaning: '', ref: { pending: true, plain: true } });
+    expect(r.word.kind).toBeUndefined();
+    expect(r.word.pending).toBe(true);
+    expect(dueWords(await s.words(), Date.now() + DAY * 400).length).toBe(0);
+    await s.saveWord({ lang: 'en', word: 'bucket', meaning: '양동이' });
+    const w = (await s.words())[0];
+    expect(w.pending).toBe(false);
+    expect(dueWords(await s.words(), Date.now() + DAY * 400).length).toBe(1);
   });
 });
