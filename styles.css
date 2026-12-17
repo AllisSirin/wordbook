@@ -242,3 +242,7 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 .cand .thumb { width: 44px; height: 44px; float: left; margin: 0 8px 0 0; }
 #edit-form .chk { display: flex; flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: inherit; }
 #edit-form .chk input { width: 20px; height: 20px; flex: none; }
+.sheet-body .sent.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-height: none; cursor: pointer; }
+.sheet-body .sent { overflow: visible; max-height: none; }
+.sheet-body .actions { position: sticky; bottom: -10px; z-index: 1; background: var(--card); padding: 8px 0 10px; margin: 8px 0 -10px; box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }
+.sheet-body > .row.between:first-child { position: sticky; top: -10px; z-index: 1; background: var(--card); padding: 6px 0; margin-top: -6px; }

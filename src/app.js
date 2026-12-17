@@ -682,11 +682,11 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const context = paragraphAt(body, at);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <div class="sent">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
+    <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button>${canBePhrase(text) ? '<button id="ask-phrase">Save as phrase</button>' : ''}<button id="ask-later" title="Mark this sentence to read its meaning later">${ic('clock')}<span>Later</span></button><button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
+    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${iconBtn('copy', 'Copy the question for an AI', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}${iconBtn('globe', 'Translate', 'id="ask-tr"')}${iconBtn('list', 'Add the whole paragraph to the question', 'id="ask-ctx"')}${canBePhrase(text) ? iconBtn('plus', 'Save as phrase', 'id="ask-phrase"') : ''}${iconBtn('clock', 'Mark this sentence to read later', 'id="ask-later"')}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -706,7 +706,8 @@ function openAsk({ text, index, mode = 'grammar' }) {
     await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
   };
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
-  if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
+  if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
+  $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
   $('ask-copy').onclick = async () => {
     try { await navigator.clipboard.writeText(build()); toast('Copied.'); }
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
