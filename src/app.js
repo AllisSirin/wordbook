@@ -668,7 +668,9 @@ $('ko-word').addEventListener('input', () => {
 $('ko-word').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing) return;
   e.preventDefault();
-  koSave();
+  clearTimeout(koTimer);
+  const w = $('ko-word').value.trim();
+  if (w) koLookup(w);
 });
 
 async function koLookup(w) {
@@ -687,8 +689,8 @@ async function koLookup(w) {
     ${r.ok ? `<div class="sense"><span class="pos">${esc(first.pos)}</span>${esc(first.def)}</div>
       ${r.senses.length > 1 ? `<details><summary>More meanings (${r.senses.length - 1})</summary>${senseHtml(r.senses.slice(1), 8)}</details>` : ''}`
       : `<p class="muted">${NOTE[r.error] || NOTE.notfound}</p><input class="meaning" id="ko-meaning" placeholder="Type the meaning, press Enter" autocomplete="off">`}
-    <div class="actions"><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>
-    <p class="muted">Press Enter to save.</p>`;
+    <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
+  $('ko-save').onclick = koSave;
   const mi = $('ko-meaning');
   if (mi) mi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
 }
@@ -714,9 +716,20 @@ async function koSave() {
 async function renderKoRecent() {
   const list = (await store.words()).filter((w) => w.lang === 'ko').sort((a, b) => b.createdAt - a.createdAt).slice(0, 10);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li><span class="t">${esc(w.word)}</span> <span class="s">${esc(w.meaning.slice(0, 60))}</span></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}</div><div class="s">${esc(w.meaning.slice(0, 60))}</div></div><div class="acts">${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
+
+$('ko-recent').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-del]');
+  if (!b) return;
+  const id = b.closest('li').dataset.id;
+  const w = (await store.words()).find((x) => x.id === id);
+  if (!w || !confirm(`Delete “${w.word}”?`)) return;
+  await store.deleteWord(id);
+  renderKoRecent();
+  refreshBadge();
+});
 
 /* ---------- word list ---------- */
 const bookOf = (w) => w.book || state.bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
