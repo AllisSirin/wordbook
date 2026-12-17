@@ -88,8 +88,13 @@ export function parseKoWiktionary(json) {
   return senses.length ? { phonetic: '', audio: '', senses } : null;
 }
 
+export function withTimeout(ms) {
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) return { signal: AbortSignal.timeout(ms) };
+  return {};
+}
+
 async function getJson(fetchFn, url) {
-  const res = await fetchFn(url);
+  const res = await fetchFn(url, withTimeout(6000));
   if (!res.ok) return null;
   return res.json();
 }
@@ -131,18 +136,20 @@ export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}
   const rawKo = first && google ? translateGoogle(first, 'en', 'ko', fetchFn) : Promise.resolve(null);
   let net = false;
   let hit = null;
-  for (const c of cands.slice(0, 6)) {
-    tried.push(c);
-    let json = null;
-    try {
-      json = await getJson(fetchFn, `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(c)}`);
-    } catch {
-      net = true;
-      break;
-    }
-    const parsed = parseEnglish(json);
-    if (parsed) { hit = { lemma: c, parsed }; break; }
-  }
+  const tryList = cands.slice(0, 4);
+  tried.push(...tryList);
+  const results = await Promise.all(
+    tryList.map(async (c) => {
+      try {
+        return { c, parsed: parseEnglish(await getJson(fetchFn, `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(c)}`)) };
+      } catch {
+        net = true;
+        return { c, parsed: null };
+      }
+    }),
+  );
+  const found = results.find((r) => r.parsed);
+  if (found) { hit = { lemma: found.c, parsed: found.parsed }; net = false; }
   const lemma = hit ? hit.lemma : first;
   const ko = !google ? null : lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
   if (hit) return { ok: true, lemma, ...hit.parsed, word: lemma, ko };

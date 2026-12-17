@@ -303,7 +303,7 @@ describe('llm (Gemini)', () => {
     let seen;
     const f = async (url, init) => { seen = { url, init }; return reply('ok')(url, init); };
     expect(await geminiCall(cfg, 'hi', {}, f)).toBe('ok');
-    expect(seen.url).toContain('/models/gemini-flash-latest:generateContent');
+    expect(seen.url).toContain('/models/gemini-2.5-flash-lite:generateContent');
     expect(seen.url).not.toContain('key=');
     expect(seen.init.headers['x-goog-api-key']).toBe('K');
   });
@@ -389,5 +389,29 @@ describe('읽기 좋은 결과 · 뜻 고르기 · 빠른 응답', () => {
     const full = await geminiStream({ key: 'K' }, 'x', (t) => seen.push(t), f);
     expect(seen).toEqual(['안', '안녕']);
     expect(full).toBe('안녕');
+  });
+});
+
+describe('속도와 오류 안내', () => {
+  test('활용형 후보를 동시에 조회한다', async () => {
+    let live = 0, peak = 0;
+    const f = async (u) => {
+      if (!u.includes('dictionaryapi')) return { ok: false, json: async () => ({}) };
+      live++; peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 20));
+      live--;
+      return u.endsWith('/run') ? { ok: true, json: async () => [{ word: 'run', meanings: [{ partOfSpeech: 'verb', definitions: [{ definition: 'move' }] }] }] } : { ok: false, json: async () => ({}) };
+    };
+    const r = await lookupEnglish('running', f);
+    expect(r.lemma).toBe('run');
+    expect(peak).toBeGreaterThan(1);
+  });
+  test('오류 메시지에 이유가 붙고, 503 은 한 번 다시 시도', async () => {
+    let n = 0;
+    const f = async () => (++n === 1 ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) });
+    expect(await geminiCall({ key: 'K' }, 'x', {}, f)).toBe('ok');
+    expect(n).toBe(2);
+    const bad = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'Invalid value at thing' } }) });
+    await expect(geminiCall({ key: 'K' }, 'x', {}, bad)).rejects.toThrow('Invalid value at thing');
   });
 });
