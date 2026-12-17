@@ -1,4 +1,4 @@
-const CACHE = 'wordbook-v17';
+const CACHE = 'wordbook-v18';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'src/app.js', 'src/srs.js', 'src/lemma.js', 'src/text.js', 'src/dict.js', 'src/quiz.js', 'src/store.js', 'src/llm.js', 'src/md.js', 'src/cands.js', 'src/speech.js', 'src/icons.js', 'src/sync.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

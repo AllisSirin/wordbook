@@ -223,20 +223,33 @@ export function parseKoExtract(text) {
   return senses.length ? { phonetic: '', audio: '', senses: senses.slice(0, 12) } : null;
 }
 
+export function koCandidates(word) {
+  const w = word.trim();
+  const out = [w];
+  const add = (x) => { if (x && x.length > 1 && !out.includes(x)) out.push(x); };
+  if (/(했다|해요|했어요|합니다|하는|한)$/.test(w) && w.length > 2) add(w.replace(/(했다|해요|했어요|합니다|하는|한)$/, '하다'));
+  if (!w.endsWith('다')) add(w + '다');
+  const j = w.replace(/(으로|에서|에게|이다|은|는|이|가|을|를|에|의|도|과|와|로)$/, '');
+  if (j !== w && j.length >= 2) add(j);
+  return out.slice(0, 4);
+}
+
 export async function lookupKorean(raw, fetchFn = fetch) {
   const word = raw.trim();
   if (!word) return { ok: false, error: 'empty', tried: [] };
   let net = false;
-  for (let i = 0; i < 2; i++) {
-    try {
-      const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(word)}&format=json&formatversion=2&origin=*`);
-      const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
-      if (parsed) return { ok: true, lemma: word, word, ...parsed };
-      if (json) { net = false; break; }
-    } catch {
-      net = true;
+  for (const cand of koCandidates(word)) {
+    for (let i = 0; i < 2; i++) {
+      try {
+        const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(cand)}&format=json&formatversion=2&origin=*`);
+        const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
+        if (parsed) return { ok: true, lemma: cand, word: cand, ...parsed };
+        if (json) { net = false; break; }
+      } catch {
+        net = true;
+      }
+      if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
     }
-    if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
   }
   const en = await translateGoogle(word, 'ko', 'en', fetchFn);
   if (en && en.text.toLowerCase() !== word.toLowerCase()) {

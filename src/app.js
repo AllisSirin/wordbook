@@ -657,6 +657,7 @@ function paintLookup(ctx, data) {
 }
 
 /* ---------- korean quick tab ---------- */
+try { $('ko-cat').value = localStorage.getItem('wb-kocat') || ''; } catch {}
 let koTimer;
 let koCur = null;
 $('ko-word').addEventListener('input', () => {
@@ -688,7 +689,8 @@ async function koLookup(w) {
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${r.ok ? `<div class="sense"><span class="pos">${esc(first.pos)}</span>${esc(first.def)}</div>
       ${r.senses.length > 1 ? `<details><summary>More meanings (${r.senses.length - 1})</summary>${senseHtml(r.senses.slice(1), 8)}</details>` : ''}`
-      : `<p class="muted">${NOTE[r.error] || NOTE.notfound}</p><input class="meaning" id="ko-meaning" placeholder="Type the meaning, press Enter" autocomplete="off">`}
+      : `<p class="muted">${NOTE[r.error] || NOTE.notfound} Type your own meaning below, or check Naver.</p>`}
+    <input class="meaning" id="ko-meaning" placeholder="${r.ok ? 'Edit the meaning (optional)' : 'Type the meaning'}" value="${r.ok ? esc(first.def) : ''}" autocomplete="off">
     <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
   $('ko-save').onclick = koSave;
   const mi = $('ko-meaning');
@@ -703,7 +705,9 @@ async function koSave() {
   const my = $('ko-meaning')?.value.trim();
   const meaning = my || (r.ok ? r.senses[0].def : '');
   if (!meaning) { $('ko-meaning')?.focus(); return toast('Type a meaning.'); }
-  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '' });
+  const cat = $('ko-cat').value.trim();
+  try { localStorage.setItem('wb-kocat', cat); } catch {}
+  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '', book: cat });
   toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
   $('ko-word').value = '';
   $('ko-result').hidden = true;
@@ -714,18 +718,32 @@ async function koSave() {
 }
 
 async function renderKoRecent() {
-  const list = (await store.words()).filter((w) => w.lang === 'ko').sort((a, b) => b.createdAt - a.createdAt).slice(0, 10);
+  const all = (await store.words()).filter((w) => w.lang === 'ko');
+  const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  $('ko-cats').innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
+  const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}</div><div class="s">${esc(w.meaning.slice(0, 60))}</div></div><div class="acts">${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
 $('ko-recent').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-del]');
-  if (!b) return;
-  const id = b.closest('li').dataset.id;
+  const id = e.target.closest('li')?.dataset.id;
+  if (!id) return;
   const w = (await store.words()).find((x) => x.id === id);
-  if (!w || !confirm(`Delete “${w.word}”?`)) return;
+  if (!w) return;
+  if (e.target.closest('[data-edit]')) {
+    const m = prompt('Meaning', w.meaning);
+    if (m === null) return;
+    const c = prompt('Category (empty = none)', w.book || '');
+    if (c === null) return;
+    if (m.trim()) w.meaning = m.trim();
+    w.book = c.trim();
+    await store.updateWord(w);
+    renderKoRecent();
+    return;
+  }
+  if (!e.target.closest('[data-del]') || !confirm(`Delete “${w.word}”?`)) return;
   await store.deleteWord(id);
   renderKoRecent();
   refreshBadge();

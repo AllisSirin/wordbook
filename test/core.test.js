@@ -579,3 +579,13 @@ describe('gist sync', () => {
     expect(r.senses[0].def).toContain('apple');
   });
 });
+
+import { koCandidates } from '../src/dict.js';
+describe('koCandidates', () => {
+  test('tries base forms', () => {
+    expect(koCandidates('사과')).toEqual(['사과', '사과다']);
+    expect(koCandidates('공부했다')).toContain('공부하다');
+    expect(koCandidates('학교에서')).toContain('학교');
+    expect(koCandidates('먹다')).toEqual(['먹다']);
+  });
+});
