@@ -10,6 +10,7 @@ import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings } from './cands.js';
 import { lookupRelay, cleanRelayUrl } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
+import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +21,7 @@ let muted = false;
 const NOISY = new Set(['settings']);
 const backend = {
   ...rawBackend,
-  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && NOISY.has(v.key))) scheduleSync(); return r; },
+  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
 };
 const store = createStore(backend);
@@ -727,18 +728,48 @@ function editWord(w, li) {
     fillPicker('ed-book', all.filter((x) => x.lang === w.lang).map((x) => bookOf(x)), bookOf(w), 'None');
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
-    $('ed-title').textContent = w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    $('ed-title').textContent = w.kind === 'ref' ? 'Edit reference' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    const isRef = w.kind === 'ref';
+    $('ed-ref').hidden = !isRef;
+    let photo;
+    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
+    if (isRef) {
+      $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
+      $('ed-rtype').value = w.rtype || '';
+      $('ed-ctx').value = w.ctx || '';
+      $('ed-review').checked = !!w.review;
+      paintPhoto(await store.getMeta('img:' + w.key, ''));
+      $('ed-file').onchange = async () => {
+        const f = $('ed-file').files[0];
+        if (!f) return;
+        try { photo = await shrinkImage(f); paintPhoto(photo); } catch { toast('Could not read that picture.'); }
+        $('ed-file').value = '';
+      };
+      $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
+    }
     const done = (ok) => { dlg.hidden = true; document.body.appendChild(dlg); resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
       const nw = $('ed-word').value.trim();
       if (nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
+      const oldKey = w.key;
+      const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
       if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
       if ($('ed-meaning').value.trim()) w.meaning = $('ed-meaning').value.trim();
-      w.book = pickerValue('ed-book');
-      if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim();
+      w.book = pickerValue('ed-book') || null;
+      if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim() || null;
       delete w.group;
+      if (isRef) {
+        w.rtype = $('ed-rtype').value;
+        w.ctx = $('ed-ctx').value.trim();
+        w.review = $('ed-review').checked;
+        if (w.meaning) { w.pending = false; delete w.found; }
+        const img = photo === undefined ? oldImg : photo;
+        if (w.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
+        if (img) await store.setMeta('img:' + w.key, img);
+        else if (photo === '') await store.backend.delete('meta', 'img:' + w.key);
+      }
       await store.updateWord(w);
       done(true);
     };
@@ -769,6 +800,25 @@ $('ko-word').addEventListener('keydown', (e) => {
 
 const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
+const REF_TYPES = ['Person', 'Place', 'Brand', 'Food', 'Work', 'Style', 'Event', 'Other'];
+let koKind = 'word';
+try { koKind = localStorage.getItem('wb-kokind') === 'ref' ? 'ref' : 'word'; } catch {}
+function paintKoKind() {
+  $('ko-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === koKind));
+  $('ko-word').placeholder = koKind === 'ref' ? 'Type a name: person, place, brand, food…' : 'Type a Korean word, press Enter to look up';
+}
+$('ko-kind').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  koKind = b.dataset.k;
+  try { localStorage.setItem('wb-kokind', koKind); } catch {}
+  paintKoKind();
+  koCur = null;
+  const w = $('ko-word').value.trim();
+  if (w) koLookup(w); else $('ko-result').hidden = true;
+});
+paintKoKind();
+
 async function koCandidates(w) {
   const relay = cleanRelayUrl(state.settings.relay);
   const [ai, dict, saved, std, open, refs] = await Promise.all([
@@ -781,11 +831,11 @@ async function koCandidates(w) {
   ]);
   const list = [];
   const seen = new Set();
-  const add = (src, def, pos = '') => {
+  const add = (src, def, pos = '', extra = {}) => {
     const t = String(def || '').trim();
     if (!t || seen.has(t)) return;
     seen.add(t);
-    list.push({ src, text: t, pos: src === 'mt' ? '' : pos });
+    list.push({ src, text: t, pos: src === 'mt' ? '' : pos, ...extra });
   };
   if (saved) add('mine', saved.meaning, saved.pos);
   std.forEach((x) => add('std', x.def, x.pos));
@@ -795,34 +845,72 @@ async function koCandidates(w) {
     dict.senses.filter((x) => koSrcOf(x) !== 'wiki').sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
   }
   open.forEach((x) => add('open', x.def, x.pos));
-  refs.forEach((r) => add('ref', r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference'));
-  const rank = { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
+  refs.forEach((r) => add('ref', r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', { url: r.url, img: r.img || '' }));
+  const rank = koKind === 'ref'
+    ? { mine: 0, ref: 1, ai: 2, std: 3, dict: 4, open: 5, wiki: 6, mt: 7 }
+    : { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
   list.sort((a, b) => rank[a.src] - rank[b.src]);
   return { list, error: dict && !dict.ok ? dict.error : '' };
+}
+
+function refExtraHtml(list) {
+  const img = (list.find((x) => x.img) || {}).img || '';
+  return `<div class="refx">
+    <select id="kr-type" aria-label="Type"><option value="">Type (optional)</option>${REF_TYPES.map((t) => `<option>${t}</option>`).join('')}</select>
+    <input id="kr-ctx" placeholder="What it means in this book (optional)" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="kr-rev"> Add to review</label>
+    <div class="photo">${img ? `<label class="chk"><input type="checkbox" id="kr-wimg" checked><img src="${esc(img)}" alt="" class="thumb"> Save this picture</label>` : ''}<img id="kr-photo" class="thumb" alt="" hidden><label class="btn" for="kr-file">Add photo</label><input id="kr-file" type="file" accept="image/*" hidden></div>
+  </div>`;
 }
 
 async function koLookup(w) {
   const seq = ++state.lookupSeq;
   const box = $('ko-result');
+  const offline = !navigator.onLine;
+  const isRef = koKind === 'ref';
   box.hidden = false;
-  box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
-  const { list, error } = await koCandidates(w);
+  if (!offline) box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
+  const { list, error } = offline ? { list: [], error: 'offline' } : await koCandidates(w);
   if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
-  koCur = { word: w, cands: list };
-  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && x.src !== 'ref');
+  koCur = { word: w, cands: list, photo: '' };
+  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
+  const none = error === 'offline' ? 'You are offline, so nothing can be looked up. Save the name now and look it up later.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
-      : `<p class="muted">${NOTE[error] || NOTE.notfound}</p>`}
+      : `<p class="muted">${none}</p>`}
     ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
+    ${isRef ? refExtraHtml(list) : ''}
+    <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button>${isRef ? `<button id="ko-later">${ic('search')}<span>Look up later</span></button>` : ''}<a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
+  if ($('ko-later')) $('ko-later').onclick = koLater;
+  if ($('kr-file')) $('kr-file').onchange = async () => {
+    const f = $('kr-file').files[0];
+    if (!f) return;
+    try { koCur.photo = await shrinkImage(f); $('kr-photo').src = koCur.photo; $('kr-photo').hidden = false; if ($('kr-wimg')) $('kr-wimg').checked = false; } catch { toast('Could not read that picture.'); }
+    $('kr-file').value = '';
+  };
   $('ko-meaning').addEventListener('input', sync);
   box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', sync));
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
   sync();
+}
+
+function koDone() {
+  $('ko-word').value = '';
+  $('ko-result').hidden = true;
+  koCur = null;
+  $('ko-word').focus();
+  renderKoRecent();
+  refreshBadge();
+}
+function koRememberCat() {
+  const cat = pickerValue('ko-cat');
+  koCat = cat;
+  try { localStorage.setItem('wb-kocat', cat); } catch {}
+  return cat;
 }
 
 async function koSave() {
@@ -834,17 +922,37 @@ async function koSave() {
   const c = picks.find((x) => x.pos && x.pos !== 'reference') || null;
   const meaning = joinMeanings(picks.map((x) => x.text), my);
   if (!meaning) return toast('Pick a meaning or type one.');
-  const cat = pickerValue('ko-cat');
-  koCat = cat;
-  try { localStorage.setItem('wb-kocat', cat); } catch {}
-  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat });
-  toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
-  $('ko-word').value = '';
-  $('ko-result').hidden = true;
-  koCur = null;
-  $('ko-word').focus();
-  renderKoRecent();
-  refreshBadge();
+  const cat = koRememberCat();
+  const isRef = koKind === 'ref';
+  const ref = isRef ? { rtype: $('kr-type')?.value || '', ctx: $('kr-ctx')?.value.trim() || '', url: (picks.find((x) => x.url) || {}).url || '', review: !!$('kr-rev')?.checked, pending: false } : null;
+  let img = isRef ? koCur.photo || '' : '';
+  if (isRef && !img && $('kr-wimg')?.checked) {
+    const u = (koCur.cands.find((x) => x.img) || {}).img;
+    if (u) { try { img = await fetchShrunk(u); } catch { toast('The picture could not be saved.'); } }
+  }
+  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
+  if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
+  toast(res.created ? `Saved “${w}”.` : `“${w}” already exists.`);
+  koDone();
+}
+
+async function koLater() {
+  const w = $('ko-word').value.trim();
+  if (!w) return;
+  const cat = koRememberCat();
+  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning: '', book: cat, ref: { rtype: $('kr-type')?.value || '', ctx: $('kr-ctx')?.value.trim() || '', pending: true } });
+  toast(res.created ? `“${w}” saved to look up later.` : `“${w}” is already saved.`);
+  koDone();
+}
+
+function resolveRef(w) {
+  koKind = 'ref';
+  try { localStorage.setItem('wb-kokind', 'ref'); } catch {}
+  paintKoKind();
+  showTab('ko');
+  $('ko-word').value = w.surface || w.word;
+  koLookup($('ko-word').value);
+  window.scrollTo(0, 0);
 }
 
 async function renderKoRecent() {
@@ -854,7 +962,7 @@ async function renderKoRecent() {
   paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="chip dim">${w.pending ? 'To look up' : esc(w.rtype || 'Reference')}</span>` : ''}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
@@ -898,6 +1006,7 @@ $('ko-recent').addEventListener('click', async (e) => {
   if (!id) return;
   const w = (await store.words()).find((x) => x.id === id);
   if (!w) return;
+  if (e.target.closest('[data-resolve]')) return resolveRef(w);
   if (e.target.closest('[data-edit]')) { if (await editWord(w, e.target.closest('li'))) renderKoRecent(); return; }
   if (!e.target.closest('[data-del]') || !confirm(`Delete “${w.word}”?`)) return;
   await store.deleteWord(id);
@@ -906,8 +1015,8 @@ $('ko-recent').addEventListener('click', async (e) => {
 });
 
 /* ---------- word list ---------- */
-const bookOf = (w) => w.book || state.bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
-const chapterOf = (w) => w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
+const bookOf = (w) => w.book === null ? '' : w.book || state.bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
+const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
 function fillScope(bookSel, chapSel, words, status) {
   const books = new Map();
   for (const w of words) { const b = bookOf(w); books.set(b, (books.get(b) || 0) + 1); }
@@ -930,34 +1039,143 @@ function fillScope(bookSel, chapSel, words, status) {
 const bookMatch = (w, v) => v === '*' || (v === '-' ? !bookOf(w) : bookOf(w) === v.slice(2));
 const inScope = (w, bv, cv) => bookMatch(w, bv) && (cv === '*' || chapterOf(w) === cv.slice(2));
 
+const wordLi = (w) => {
+  const ref = w.kind === 'ref';
+  const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
+  const tags = ref ? `${w.pending ? '<span class="chip dim">To look up</span>' : `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>`}` : '';
+  const found = ref && w.pending && w.found ? `<div class="s">Found: ${esc(w.found.text)} <a href="${esc(w.found.url || '#')}" target="_blank" rel="noopener">source</a> <button class="chip" data-act="use">Use this</button></div>` : '';
+  const stat = !ref || w.review ? `<div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>` : '';
+  const acts = [
+    canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
+    w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : '',
+    iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm'),
+    iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
+    w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
+    iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
+  ].join('');
+  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
+    ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
+    ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
+    ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
+    ${found}${stat}
+    <div class="acts">${acts}</div></li>`;
+};
+
 async function renderWords() {
   const words = await store.words();
   const q = $('w-search').value.trim().toLowerCase();
   const lang = $('w-lang').value;
+  const kind = $('w-kind').value;
   fillScope($('w-book'), $('w-chap'), words);
   const bv = $('w-book').value, cv = $('w-chap').value;
+  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' : kind === 'ref' ? w.kind === 'ref' : !!(w.kind === 'ref' && w.pending));
   const list = words
-    .filter((w) => (!lang || w.lang === lang) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
+    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (w.ctx || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
-  $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}` + (list.length > 300 ? ' (showing the newest 300, use search or filters)' : '');
-  $('w-list').innerHTML = list.length
-    ? list
-        .slice(0, 300)
-        .map(
-          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`}</div>
-          <div>${esc(w.meaning)}</div>
-          ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
-          <div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>
-          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm')}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
-        )
-        .join('')
-    : '<li class="muted">No words yet.</li>';
+  $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (list.length > 300 ? ' (showing the newest 300, use search or filters)' : '');
+  $('w-list').innerHTML = list.length ? list.slice(0, 300).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
+  $('w-list').querySelectorAll('img[data-key]').forEach(async (im) => {
+    const d = await store.getMeta('img:' + im.dataset.key, '');
+    if (d) { im.src = d; im.hidden = false; }
+  });
+  paintPending(words);
+  paintWMan();
   const log = await store.getMeta('log', {});
   const total = Object.values(log).reduce((a, b) => a + b, 0);
   $('stats').textContent = `Streak ${streak(log)} days · Today ${log[dayKey(Date.now())] || 0} reviews · Total ${total}`;
 }
+
+/* ---------- names to look up later ---------- */
+let fetching = false;
+function paintPending(words) {
+  const pend = words.filter((w) => w.kind === 'ref' && w.pending);
+  const open = pend.filter((w) => !w.found);
+  const box = $('w-pend');
+  box.hidden = !pend.length;
+  if (!pend.length) return;
+  const n = pend.length;
+  box.innerHTML = `<span class="muted">${n} name${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline, will check when you are back online)' : ''}</span>` + (open.length && navigator.onLine ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
+}
+async function fetchPending() {
+  if (fetching || !navigator.onLine) return 0;
+  fetching = true;
+  let n = 0;
+  try {
+    const todo = (await store.words()).filter((w) => w.kind === 'ref' && w.pending && !w.found).slice(0, 8);
+    for (const w of todo) {
+      const r = await lookupReference(w.surface || w.word, fetch, ['ko', 'en']);
+      if (r[0]) {
+        w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '' };
+        await store.updateWord(w);
+        n++;
+      }
+      await new Promise((ok) => setTimeout(ok, 700));
+    }
+  } finally { fetching = false; }
+  return n;
+}
+$('w-pend').addEventListener('click', async (e) => {
+  if (!e.target.closest('#w-fetch')) return;
+  const left = (await store.words()).filter((w) => w.kind === 'ref' && w.pending && !w.found).length;
+  paintPending(await store.words());
+  const n = await fetchPending();
+  toast(n ? `Found ${n} of ${Math.min(left, 8)}. Check and tap Use this.` : 'Nothing found. Open one to search by hand.');
+  renderWords();
+});
+window.addEventListener('online', async () => {
+  const n = await fetchPending();
+  if (n) { toast(`Back online. Found ${n} name${n === 1 ? '' : 's'}.`); if (!$('tab-words').hidden) renderWords(); }
+});
+setTimeout(async () => { if (await fetchPending() && !$('tab-words').hidden) renderWords(); }, 5000);
+
+/* ---------- rename / remove a book or chapter ---------- */
+async function paintWMan(mode = '') {
+  const box = $('w-man');
+  const bv = $('w-book').value, cv = $('w-chap').value;
+  const isChap = !$('w-chap').hidden && cv !== '*';
+  const isBook = !isChap && bv.startsWith('b:');
+  box.hidden = !(isChap || isBook);
+  if (box.hidden) return;
+  const label = isChap ? cv.slice(2) : bv.slice(2);
+  const noun = isChap ? 'chapter' : 'book';
+  const items = (await store.words()).filter((w) => inScope(w, bv, isChap ? cv : '*'));
+  const n = items.length;
+  if (mode === 'rename') {
+    box.innerHTML = `<input id="wman-name" value="${esc(label)}" aria-label="New name"><button class="primary" id="wman-ok">Rename</button><button id="wman-no">Cancel</button>`;
+    $('wman-name').focus();
+    $('wman-name').select();
+  } else if (mode === 'remove') {
+    box.innerHTML = `<span class="muted">Remove the ${noun} “${esc(label)}”? The ${n} word${n === 1 ? '' : 's'} stay${n === 1 ? 's' : ''}, with no ${noun}.</span><button class="danger" id="wman-ok">Remove</button><button id="wman-no">Cancel</button>`;
+  } else {
+    box.innerHTML = `<span class="muted">${esc(label)} · ${n} item${n === 1 ? '' : 's'}</span><button id="wman-rename">Rename</button><button class="danger" id="wman-remove">Remove</button>`;
+  }
+  const go = async (to) => {
+    if (mode === 'rename' && (!to || to === label)) return paintWMan();
+    for (const w of items) {
+      if (isChap) { w.chapter = to || null; delete w.group; } else w.book = to || null;
+      await store.updateWord(w);
+    }
+    const tb = bv.startsWith('b:') ? bv.slice(2) : '';
+    for (const t of await store.texts()) {
+      if (isBook && t.book === label) await store.saveText({ ...t, book: to });
+      else if (isChap && to && t.book === tb && t.title === label) await store.saveText({ ...t, title: to });
+    }
+    fillScope($('w-book'), $('w-chap'), await store.words());
+    if (isChap) $('w-chap').value = to ? 'c:' + to : '*';
+    else { $('w-book').value = to ? 'b:' + to : '*'; $('w-chap').value = '*'; }
+    await refreshSaved();
+    renderTextList();
+    renderWords();
+  };
+  if ($('wman-rename')) $('wman-rename').onclick = () => paintWMan('rename');
+  if ($('wman-remove')) $('wman-remove').onclick = () => paintWMan('remove');
+  if ($('wman-no')) $('wman-no').onclick = () => paintWMan();
+  if ($('wman-ok')) $('wman-ok').onclick = () => go(mode === 'rename' ? $('wman-name').value.trim() : '');
+  if ($('wman-name')) $('wman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('wman-ok').click(); } if (e.key === 'Escape') paintWMan(); });
+}
 $('w-search').addEventListener('input', renderWords);
 $('w-lang').addEventListener('change', renderWords);
+$('w-kind').addEventListener('change', renderWords);
 $('w-book').addEventListener('change', () => { $('w-chap').value = '*'; renderWords(); });
 $('w-chap').addEventListener('change', renderWords);
 $('w-list').addEventListener('click', async (e) => {
@@ -966,6 +1184,18 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.word, w.lang);
+  if (btn.dataset.act === 'resolve') return resolveRef(w);
+  if (btn.dataset.act === 'use' && w.found) {
+    const img = w.found.img;
+    w.meaning = w.found.text;
+    w.url = w.found.url || w.url;
+    w.pending = false;
+    delete w.found;
+    await store.updateWord(w);
+    if (img) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch {} }
+    toast('Saved.');
+    return renderWords();
+  }
   if (btn.dataset.act === 'del' && confirm(`Delete “${w.word}”?`)) {
     await store.deleteWord(id);
     await refreshSaved();

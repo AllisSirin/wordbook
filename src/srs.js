@@ -36,16 +36,18 @@ export function isDue(card, now = Date.now()) {
   return card.due <= now;
 }
 
+export const inReview = (w) => w.kind !== 'ref' || !!w.review;
+
 export function dueWords(words, now = Date.now(), limit = Infinity) {
   return words
-    .filter((w) => w.srs && isDue(w.srs, now))
+    .filter((w) => w.srs && inReview(w) && isDue(w.srs, now))
     .sort((a, b) => a.srs.due - b.srs.due)
     .slice(0, limit);
 }
 
 export function upcomingWords(words, now = Date.now(), limit = Infinity) {
   return words
-    .filter((w) => w.srs && !isDue(w.srs, now))
+    .filter((w) => w.srs && inReview(w) && !isDue(w.srs, now))
     .sort((a, b) => a.srs.due - b.srs.due)
     .slice(0, limit);
 }

@@ -639,3 +639,46 @@ describe('reference lookup', () => {
     expect(await lookupReference('')).toEqual([]);
   });
 });
+
+describe('references and to-look-up names', () => {
+  test('레퍼런스는 기본으로 복습에서 빠지고, 복습을 켜면 들어간다', async () => {
+    const s = createStore(memoryBackend());
+    await s.saveWord({ lang: 'ko', word: '볼랭저', meaning: '', ref: { pending: true } });
+    await s.saveWord({ lang: 'ko', word: '사과', meaning: 'apple' });
+    const all = await s.words();
+    expect(dueWords(all, Date.now() + DAY * 400).map((w) => w.word)).toEqual(['사과']);
+    expect(upcomingWords(all, 0).map((w) => w.word)).toEqual(['사과']);
+    const r = all.find((w) => w.kind === 'ref');
+    r.review = true;
+    expect(dueWords(all, Date.now() + DAY * 400).length).toBe(2);
+  });
+  test('이름만 저장한 뒤 뜻을 채우면 대기 상태가 풀린다', async () => {
+    const s = createStore(memoryBackend());
+    const a = await s.saveWord({ lang: 'ko', word: '산펠레그리노', meaning: '', ref: { pending: true, rtype: 'Brand' } });
+    expect(a.word.pending).toBe(true);
+    expect(a.word.kind).toBe('ref');
+    const b = await s.saveWord({ lang: 'ko', word: '산펠레그리노', meaning: '이탈리아 탄산수', ref: { ctx: '식당 장면', url: 'https://x' } });
+    expect(b.created).toBe(false);
+    expect(b.word.pending).toBe(false);
+    expect(b.word.meaning).toBe('이탈리아 탄산수');
+    expect(b.word.ctx).toBe('식당 장면');
+    expect(b.word.rtype).toBe('Brand');
+    expect((await s.words()).length).toBe(1);
+  });
+  test('일반 단어에는 레퍼런스 칸이 생기지 않는다', async () => {
+    const s = createStore(memoryBackend());
+    const a = await s.saveWord({ lang: 'en', word: 'run', meaning: 'x' });
+    expect(a.word.kind).toBeUndefined();
+  });
+  test('레퍼런스를 지우면 저장된 그림도 같이 지운다', async () => {
+    const s = createStore(memoryBackend());
+    const a = await s.saveWord({ lang: 'ko', word: '튜더', meaning: 'x', ref: {} });
+    await s.setMeta('img:' + a.word.key, 'data:image/jpeg;base64,AA');
+    await s.deleteWord(a.word.id);
+    expect(await s.getMeta('img:' + a.word.key, '')).toBe('');
+  });
+  test('위키 결과에 대표 그림 주소가 담긴다', () => {
+    const json = { query: { pages: [{ title: 'Starbucks', extract: 'Starbucks is a coffee chain.', description: 'coffee chain', thumbnail: { source: 'https://u/x.jpg' } }] } };
+    expect(refPick(json, 'Starbucks', 'en')[0].img).toBe('https://u/x.jpg');
+  });
+});

@@ -58,7 +58,7 @@ export function createStore(backend, now = () => Date.now()) {
       return backend.all('words');
     },
 
-    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', book = '' }) {
+    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', book = '', ref = null }) {
       const key = wordKey(lang, word);
       const existing = (await backend.all('words')).find((w) => w.key === key);
       if (existing) {
@@ -74,6 +74,14 @@ export function createStore(backend, now = () => Date.now()) {
           sentences,
           updatedAt: now(),
         };
+        if (existing.kind === 'ref' && ref) {
+          if (meaning) merged.pending = false;
+          if (ref.rtype) merged.rtype = ref.rtype;
+          if (ref.ctx) merged.ctx = ref.ctx;
+          if (ref.url) merged.url = ref.url;
+          if (ref.review !== undefined) merged.review = !!ref.review;
+          delete merged.found;
+        }
         await backend.put('words', merged);
         return { word: merged, created: false, addedMeaning: merged.meaning !== existing.meaning };
       }
@@ -95,6 +103,7 @@ export function createStore(backend, now = () => Date.now()) {
         note: '',
         book: book || '',
         chapter: textTitle || '',
+        ...(ref ? { kind: 'ref', rtype: ref.rtype || '', ctx: ref.ctx || '', url: ref.url || '', pending: !!ref.pending, review: !!ref.review } : {}),
       };
       await backend.put('words', w);
       return { word: w, created: true };
@@ -108,6 +117,7 @@ export function createStore(backend, now = () => Date.now()) {
       const w = await backend.get('words', id);
       if (w) await this.tombstone('w:' + w.key);
       await backend.delete('words', id);
+      if (w && w.kind === 'ref') await backend.delete('meta', 'img:' + w.key).catch(() => {});
     },
     async tombstone(k) {
       const tomb = await this.getMeta('tomb', {});

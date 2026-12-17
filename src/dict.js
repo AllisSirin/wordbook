@@ -320,7 +320,7 @@ export function refPick(json, query, wlang) {
     if (/may refer to|referred to by the same term|동음이의|disambiguation|를 가리킨다|다음과 같은 뜻/i.test(ex.slice(0, 120) + ' ' + desc)) continue;
     if (!desc && !ex) continue;
     const first = ex.length > 160 ? (ex.slice(0, 160).replace(/[^.。다]*$/, '') || ex.slice(0, 160)) : ex;
-    out.push({ title: t, desc, text: desc || first, extract: first, wlang, url: `https://${wlang}.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}` });
+    out.push({ title: t, desc, text: desc || first, extract: first, img: (p.thumbnail && p.thumbnail.source) || '', wlang, url: `https://${wlang}.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}` });
   }
   return out;
 }
@@ -356,7 +356,7 @@ export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']
   let failed = false;
   for (const wl of langs) {
     try {
-      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&prop=extracts%7Cdescription&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&exlimit=5`;
+      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&prop=extracts%7Cdescription%7Cpageimages&piprop=thumbnail&pithumbsize=320&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&exlimit=5`;
       const res = await fetchFn(url, withTimeout(6000));
       if (res.status === 429) { refCool = Date.now() + 60000; failed = true; break; }
       if (!res.ok) { failed = true; continue; }

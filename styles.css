@@ -212,3 +212,13 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 .catman input { flex: 1 1 140px; min-width: 0; }
 .catman button { min-height: 34px; padding: 2px 12px; font-size: 14px; }
 .cand .ib.sm { display: inline-flex; vertical-align: middle; margin-left: 4px; }
+
+.refx { display: grid; gap: 8px; margin: 10px 0; }
+.chk { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.chk input { width: 18px; height: 18px; flex: none; }
+.photo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); float: right; margin: 0 0 6px 8px; }
+.photo .thumb { float: none; margin: 0; }
+#ed-img { width: 80px; height: 80px; object-fit: cover; border-radius: 10px; }
+#ed-ref { display: grid; gap: 8px; margin: 8px 0; }
+#w-kind { max-width: 100%; }
