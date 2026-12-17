@@ -1137,12 +1137,16 @@ function fillScope(bookSel, chapSel, words, status) {
 const bookMatch = (w, v) => v === '*' || (v === '-' ? !bookOf(w) : bookOf(w) === v.slice(2));
 const inScope = (w, bv, cv) => bookMatch(w, bv) && (cv === '*' || chapterOf(w) === cv.slice(2));
 
+const foundPicks = (w) => {
+  const cs = w.found.cands && w.found.cands.length ? w.found.cands : [{ label: '', text: w.found.text }];
+  return `<div class="cands" data-found>${cs.map((c, i) => `<label class="cand"><input type="checkbox" data-i="${i}"${(w.meaning || '').includes(c.text) ? '' : ' checked'}>${c.label ? `<span class="tag">${esc(c.label)}</span>` : ''}<span class="ct">${c.pos && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}</span></label>`).join('')}</div>`;
+};
 const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
   const tags = w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info: ${esc(w.found.text)}${src} <button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
+  const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
@@ -1200,13 +1204,13 @@ async function fillFound(w) {
   if (w.kind === 'ref') {
     const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
     if (!r[0]) return false;
-    w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '' };
+    w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '', cands: buildCandidates({ refs: r }) };
   } else {
     const r = await lookup(w.surface || w.word, w.lang);
     if (!r || !r.ok) return false;
     const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
     if (!text) return false;
-    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '' };
+    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
   }
   await store.updateWord(w);
   return true;
@@ -1309,7 +1313,8 @@ $('w-list').addEventListener('click', async (e) => {
     const ok = await fillFound(w);
     if (!ok) { if (had) w.found = had; toast('Nothing new found. Try the Naver button.'); return renderWords(); }
     const f = w.found;
-    const same = (w.meaning || '').includes(f.text);
+    const cs = f.cands && f.cands.length ? f.cands : [{ text: f.text }];
+    const same = cs.every((c) => (w.meaning || '').includes(c.text));
     const photo = w.kind === 'ref' && f.img && !(await store.getMeta('img:' + w.key, ''));
     if (same && !photo && !(f.pos && !w.pos) && !(f.phonetic && !w.phonetic) && !(f.url && !w.url)) { delete w.found; await store.updateWord(w); toast('Already up to date.'); return renderWords(); }
     toast(same ? 'Found missing details. Tap Add.' : 'Found new info. Add it or replace the meaning.');
@@ -1319,14 +1324,23 @@ $('w-list').addEventListener('click', async (e) => {
   if ((btn.dataset.act === 'add' || btn.dataset.act === 'replace') && w.found) {
     const f = w.found;
     const rep = btn.dataset.act === 'replace';
-    if (rep) w.meaning = f.text; else if (!(w.meaning || '').includes(f.text)) w.meaning = joinMeanings([w.meaning || ''], f.text);
-    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(f.text);
+    const cs = f.cands && f.cands.length ? f.cands : [{ text: f.text, img: f.img, url: f.url }];
+    const picks = [...btn.closest('li').querySelectorAll('[data-found] input:checked')].map((x) => cs[Number(x.dataset.i)]).filter(Boolean);
+    if (!picks.length) return toast('Tick what to use first.');
+    const text = joinMeanings(picks.map((x) => x.text), '');
+    if (rep) w.meaning = text;
+    else { const fresh = picks.filter((x) => !(w.meaning || '').includes(x.text)); if (fresh.length) w.meaning = joinMeanings([w.meaning || '', ...fresh.map((x) => x.text)], ''); }
+    const exs = picks.map((x) => x.ex).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5);
+    if (exs.length) w.examples = [...new Set([...(w.examples || []), ...exs])].slice(0, 6);
+    const withUrl = picks.find((x) => x.url);
+    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(text);
     else { if (f.pos && (rep || !w.pos)) w.pos = f.pos; if (f.phonetic && (rep || !w.phonetic)) w.phonetic = f.phonetic; }
-    if (f.url && (rep || !w.url)) w.url = f.url;
+    if (withUrl && (rep || !w.url)) w.url = withUrl.url;
+    const img = (picks.find((x) => x.img) || {}).img || '';
     delete w.found;
     await store.updateWord(w);
     let imgFail = false;
-    if (w.kind === 'ref' && f.img && (rep || !(await store.getMeta('img:' + w.key, '')))) { try { await store.setMeta('img:' + w.key, await fetchShrunk(f.img)); } catch { imgFail = true; } }
+    if (w.kind === 'ref' && img && (rep || !(await store.getMeta('img:' + w.key, '')))) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch { imgFail = true; } }
     toast(imgFail ? 'Updated. The picture could not be saved.' : 'Updated.');
     return renderWords();
   }

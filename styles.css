@@ -32,6 +32,8 @@ input.big { width: 100%; font-size: 22px; padding: 12px 16px; }
 .list li .t { font-weight: 600; }
 .list li .s { color: var(--muted); font-size: 14px; }
 .list li .acts { display: flex; gap: 8px; margin-top: 8px; }
+.list li .acts2 { display: flex; flex-wrap: wrap; gap: 8px; }
+.list li .cands { width: 100%; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 12px; }
 .card .word { font-size: 24px; font-weight: 700; }
 .card .ph { color: var(--muted); margin-left: 8px; font-weight: 400; font-size: 16px; }
