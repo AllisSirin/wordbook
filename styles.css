@@ -6,6 +6,7 @@
   :root { --bg: #14161d; --fg: #e8eaf2; --muted: #9aa3b5; --line: #2b2f3c; --card: #1c1f29; --accent: #748ffc; --accent-fg: #11131a; --known: #4a4220; --sel: #2c3a6b; --bad: #ff8787; --good: #69db7c; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
 main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(96px + var(--sheet-h, 0px)); }
 html { scroll-padding-bottom: calc(80px + var(--sheet-h, 0px)); }
