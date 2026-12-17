@@ -269,40 +269,49 @@ export async function lookupKorean(raw, fetchFn = fetch, opts = {}) {
   if (!word) return { ok: false, error: 'empty', tried: [] };
   return stored(`ko:${word}`, 90 * DAY, useCache(fetchFn, opts), () => lookupKoreanNet(word, fetchFn));
 }
+// Every source is asked at the same time and the answers are read in order of quality,
+// so the best answer shows as soon as it is ready instead of after the slower ones fail.
 async function lookupKoreanNet(word, fetchFn) {
   let net = false;
-  for (const cand of koCandidates(word)) {
+  const wikt = async (t) => {
     for (let i = 0; i < 2; i++) {
       try {
-        const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(cand)}&format=json&formatversion=2&origin=*`);
-        const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
-        if (parsed) return { ok: true, lemma: cand, word: cand, ...parsed };
-        if (json) { net = false; break; }
+        const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(t)}&format=json&formatversion=2&origin=*`);
+        return parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
       } catch {
         net = true;
+        if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
       }
-      if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
     }
-  }
-  for (const cand of koStems(word)) {
-    try {
-      const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(cand)}&format=json&formatversion=2&origin=*`);
-      const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
-      if (parsed) {
-        const sfx = word.slice(cand.replace(/하다$/, '').length);
-        parsed.senses = parsed.senses.map((x) => ({ ...x, def: x.def }));
-        return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: `${cand} + ${sfx}`, def: '' }, ...parsed.senses].filter((x) => x.def) };
-      }
-    } catch { net = true; }
-  }
-  for (const q of [word, ...koStems(word)]) {
+    return null;
+  };
+  const cands = koCandidates(word);
+  const stems = koStems(word);
+  const candP = cands.map((c) => wikt(c));
+  const stemP = stems.map((c) => wikt(c));
+  const wikiP = [word, ...stems].map(async (q) => {
     try {
       const json = await getJson(fetchFn, `https://ko.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*`);
-      const pick = koWikiPick(json, q);
-      if (pick) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: '위키백과', def: pick.text, example: '' }] };
-    } catch { net = true; }
+      return koWikiPick(json, q);
+    } catch { net = true; return null; }
+  });
+  const mtP = translateGoogle(word, 'ko', 'en', fetchFn).catch(() => null);
+  for (let i = 0; i < cands.length; i++) {
+    const parsed = await candP[i];
+    if (parsed) return { ok: true, lemma: cands[i], word: cands[i], ...parsed };
   }
-  const en = await translateGoogle(word, 'ko', 'en', fetchFn);
+  for (let i = 0; i < stems.length; i++) {
+    const parsed = await stemP[i];
+    if (parsed) {
+      const sfx = word.slice(stems[i].replace(/하다$/, '').length);
+      return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: `${stems[i]} + ${sfx}`, def: '' }, ...parsed.senses].filter((x) => x.def) };
+    }
+  }
+  for (const w of wikiP) {
+    const pick = await w;
+    if (pick) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: '위키백과', def: pick.text, example: '' }] };
+  }
+  const en = await mtP;
   if (en && en.text.toLowerCase() !== word.toLowerCase()) {
     const text = en.groups.length ? en.groups.slice(0, 3).map((g) => g.words.slice(0, 3).join(', ')).join('; ') : en.text;
     if (text) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: 'machine translation', def: text, example: '' }] };
