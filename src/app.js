@@ -66,6 +66,7 @@ function showTab(name) {
 }
 $('nav').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
+  if (b && b.dataset.tab === 'read' && b.classList.contains('on') && !$('read-view').hidden) return leaveReader();
   if (b) showTab(b.dataset.tab);
 });
 
@@ -90,7 +91,8 @@ function toggleFold(on) {
   syncSheetPad();
 }
 if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncSheetPad).observe($('sheet-body'));
-document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet();
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
 function closeSheet() {
   $('sheet').hidden = true;
   syncSheetPad();
@@ -214,9 +216,23 @@ function renderReader() {
     .join('');
   $('reader').innerHTML = html;
   state.ws = $('reader').querySelectorAll('.w');
+  renderEnd();
 }
 
-$('btn-back').addEventListener('click', async () => {
+async function renderEnd() {
+  const t = state.text;
+  const texts = await store.texts();
+  const list = texts.filter((x) => (x.book || '') === (t.book || '')).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  const next = t.book ? list[list.findIndex((x) => x.id === t.id) + 1] : null;
+  let box = $('read-end');
+  if (!box) { box = document.createElement('div'); box.id = 'read-end'; box.className = 'row wrap'; $('reader').after(box); }
+  box.innerHTML = `${next ? `<button class="primary" id="end-next">${ic('play')}<span>Next: ${esc(next.title)}</span></button>` : ''}<button id="end-back" ${next ? '' : 'class="primary"'}>${ic('back')}<span>Back to library</span></button>${iconBtn('up', 'Back to top', 'id="end-top"')}`;
+  $('end-back').onclick = leaveReader;
+  $('end-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (next) $('end-next').onclick = async () => { await savePos(); openReader(next); };
+}
+
+async function leaveReader() {
   await savePos();
   const rd = await readingMeta();
   rd.open = null;
@@ -225,7 +241,9 @@ $('btn-back').addEventListener('click', async () => {
   $('read-view').hidden = true;
   $('read-input').hidden = false;
   renderTextList();
-});
+  window.scrollTo(0, 0);
+}
+$('btn-back').addEventListener('click', leaveReader);
 $('btn-edit').addEventListener('click', () => {
   $('text-body').value = state.text.body;
   $('text-title').value = state.text.title;

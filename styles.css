@@ -147,3 +147,5 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 #text-book { max-width: 40%; }
 #read-input .row { flex-wrap: wrap; }
 #r-scope { margin: 0 0 12px; }
+
+#read-end { margin: 32px 0 24px; }
