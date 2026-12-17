@@ -4,6 +4,7 @@ import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { pickVoice, speechLang } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
@@ -413,5 +414,22 @@ describe('속도와 오류 안내', () => {
     expect(n).toBe(2);
     const bad = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'Invalid value at thing' } }) });
     await expect(geminiCall({ key: 'K' }, 'x', {}, bad)).rejects.toThrow('Invalid value at thing');
+  });
+});
+
+describe('발음', () => {
+  const v = (name, lang, localService = true) => ({ name, lang, localService });
+  const voices = [v('A', 'en-GB'), v('B', 'en_US'), v('Google US English', 'en-US', false), v('K', 'ko-KR')];
+  test('억양에 맞는 음성을 고르고 좋은 음성을 우선', () => {
+    expect(pickVoice(voices, 'en', 'US').name).toBe('Google US English');
+    expect(pickVoice(voices, 'en', 'UK').name).toBe('A');
+    expect(pickVoice(voices, 'ko').name).toBe('K');
+  });
+  test('원하는 억양이 없으면 다른 영어로, 아예 없으면 null', () => {
+    expect(pickVoice([v('A', 'en-GB')], 'en', 'US').name).toBe('A');
+    expect(pickVoice([v('K', 'ko-KR')], 'en', 'US')).toBeNull();
+    expect(pickVoice([], 'en')).toBeNull();
+    expect(speechLang('ko')).toBe('ko-KR');
+    expect(speechLang('en', 'UK')).toBe('en-GB');
   });
 });

@@ -93,3 +93,6 @@ nav button.on { color: var(--accent); font-weight: 700; }
 #ask-out.md ul { margin: 0 0 8px; padding-left: 18px; } #ask-out.md li { margin: 2px 0; }
 #ask-out.md h4 { margin: 14px 0 6px; font-size: 15px; } #ask-out.md blockquote { margin: 4px 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 #ask-out.md code { background: var(--card); border-radius: 4px; padding: 0 4px; } #ask-out.md hr { border: 0; border-top: 1px solid var(--line); }
+
+button.say { min-height: 32px; padding: 2px 10px; font-size: 13px; margin-left: 6px; vertical-align: middle; }
+.settings input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }

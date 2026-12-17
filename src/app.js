@@ -3,14 +3,17 @@ import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, wordCount
 import { candidates } from './lemma.js';
 import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
+import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
 import { buildCandidates, joinMeanings } from './cands.js';
 import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
+const SAY = (lang) => canSpeak() ? `<button class="say" data-say aria-label="듣기" title="듣기">듣기</button>` : '';
+function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('이 브라우저는 소리 내어 읽기를 지원하지 않아요.'); }
 const store = createStore(idbBackend());
-const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '' }, session: null, lookupSeq: 0 };
+const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0 };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
@@ -254,7 +257,7 @@ function openAsk({ text, index, mode = 'explain' }) {
   const context = paragraphAt(body, at);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="row between"><b>AI에게 묻기</b><button data-close>닫기</button></div>
-    <div class="sent">${esc(shown)}</div>
+    <div class="sent">${esc(shown)} ${canSpeak() ? '<button class="say" id="ask-say">듣기</button>' : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
     <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
@@ -270,6 +273,7 @@ function openAsk({ text, index, mode = 'explain' }) {
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('문단 전체를 질문에 담았어요.'); };
+  if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
   $('ask-go').onclick = () => sendToAi(build());
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
@@ -303,12 +307,12 @@ const NOTE = {
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span></div><button data-close aria-label="닫기">닫기</button></div>
+  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><button data-close aria-label="닫기">닫기</button></div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
     <details id="lk-en" hidden><summary>영영 뜻</summary><div id="lk-en-body"></div></details>
-    ${hl ? `<div class="sent">${hl}</div>` : ''}
+    ${hl ? `<div class="sent">${hl} ${canSpeak() ? '<button class="say" data-say-sent aria-label="문장 듣기" title="문장 듣기">문장 듣기</button>' : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="직접 적은 뜻도 함께 저장돼요 (선택)" autocomplete="off">
     <div class="actions">
       <button class="primary" id="btn-save">선택한 뜻 저장</button>
@@ -334,6 +338,10 @@ function buildLookupSheet(ctx, data) {
     refreshBadge();
     closeSheet();
   };
+  const sw = document.querySelector('#sheet-body [data-say]');
+  if (sw) sw.onclick = () => say(ctx.phrase, 'en');
+  const ss = document.querySelector('#sheet-body [data-say-sent]');
+  if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
   if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'explain' });
   paintLookup(ctx, data);
@@ -444,7 +452,7 @@ async function renderWords() {
           <div>${esc(w.meaning)}</div>
           ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
           <div class="s">${w.stats.right}번 맞힘 · ${w.stats.wrong}번 틀림 · 다음 복습 ${new Date(w.srs.due).toLocaleDateString('ko-KR')}</div>
-          <div class="acts"><button data-act="edit">뜻 고치기</button><a class="btn" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener">네이버 사전</a><button data-act="del" class="danger">삭제</button></div></li>`,
+          <div class="acts">${canSpeak() ? '<button data-act="say">듣기</button>' : ''}<button data-act="edit">뜻 고치기</button><a class="btn" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener">네이버 사전</a><button data-act="del" class="danger">삭제</button></div></li>`,
         )
         .join('')
     : '<li class="muted">저장한 단어가 없어요.</li>';
@@ -459,6 +467,7 @@ $('w-list').addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
+  if (btn.dataset.act === 'say') return say(w.word, w.lang);
   if (btn.dataset.act === 'del' && confirm(`‘${w.word}’ 를 삭제할까요?`)) {
     await store.deleteWord(id);
     await refreshSaved();
@@ -478,6 +487,8 @@ $('set-limit').addEventListener('change', async () => {
   await store.setMeta('settings', state.settings);
   refreshBadge();
 });
+$('set-accent').addEventListener('change', async () => { state.settings.accent = $('set-accent').value; await store.setMeta('settings', state.settings); say('hello', 'en'); });
+$('set-auto').addEventListener('change', async () => { state.settings.autoSay = $('set-auto').checked; await store.setMeta('settings', state.settings); });
 $('set-ai').addEventListener('change', async () => {
   state.settings.ai = $('set-ai').value;
   await store.setMeta('settings', state.settings);
@@ -580,7 +591,7 @@ function reveal(ok, given) {
   $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input').forEach((n) => (n.disabled = true));
   const fullSentence = card.sentence ? `<div class="sent muted">“${esc(card.sentence)}”</div>` : '';
   const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? '맞아요.' : given === null ? '정답은 이거예요.' : '아쉬워요.'} <span style="color:var(--fg)">${esc(card.word)}</span></p>
-    <div>${esc(card.meaning)}</div>${fullSentence}`;
+    <div>${esc(card.meaning)}</div>${fullSentence}${canSpeak() ? '<div style="margin-top:8px"><button data-rsay>단어 듣기</button></div>' : ''}`;
   const wrap = document.createElement('div');
   if (ok) {
     const pv = previewIntervals(card.srs);
@@ -592,6 +603,9 @@ function reveal(ok, given) {
     wrap.innerHTML = `${verdict}<div class="grades" style="grid-template-columns:1fr"><button class="primary" data-g="again">다음 <small>10분 뒤 다시 나와요</small></button></div>`;
   }
   $('r-card').appendChild(wrap);
+  const rs = wrap.querySelector('[data-rsay]');
+  if (rs) rs.onclick = () => say(card.word, card.lang);
+  if (state.settings.autoSay) say(card.word, card.lang);
   wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, ok)));
   wrap.querySelector('[data-g]:last-child, [data-g="good"]')?.focus();
 }
@@ -622,6 +636,8 @@ async function grade(g, ok) {
   if (saved) Object.assign(state.settings, saved);
   $('set-limit').value = state.settings.limit;
   $('set-ai').value = state.settings.ai;
+  $('set-accent').value = state.settings.accent || 'US';
+  $('set-auto').checked = !!state.settings.autoSay;
   $('set-key').value = state.settings.key || '';
   $('set-model').value = state.settings.model || '';
   $('set-model').placeholder = DEFAULT_MODEL;
