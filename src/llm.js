@@ -21,8 +21,8 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(timeoutMs);
       return await fetchFn(url, init);
     } catch (e) {
-      if (e && e.name === 'TimeoutError') throw new LlmError('timeout', 'AI 응답이 너무 늦어요. 다시 해 보거나 모델을 바꿔 보세요.');
-      throw new LlmError('network', '연결하지 못했어요. 인터넷 연결을 확인하세요.');
+      if (e && e.name === 'TimeoutError') throw new LlmError('timeout', 'The AI took too long. Try again or change the model.');
+      throw new LlmError('network', 'Could not connect. Check your internet.');
     }
   };
   let res = await send(body);
@@ -41,12 +41,12 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
   if (!res.ok) {
     let msg = '';
     try { msg = (await res.json())?.error?.message || ''; } catch {}
-    if (res.status === 400 && /api key/i.test(msg)) throw new LlmError('badkey', 'API 키가 올바르지 않아요.');
-    if (res.status === 403) throw new LlmError('badkey', '이 API 키로는 쓸 수 없어요.');
-    if (res.status === 404) throw new LlmError('model', '모델 이름을 찾지 못했어요. 설정에서 모델 이름을 확인하세요.');
-    if (res.status === 429) throw new LlmError('quota', '무료 사용 한도에 도달했어요. 잠시 뒤 다시 해 보세요.');
-    if (res.status === 503) throw new LlmError('busy', 'AI 서버가 바빠요. 잠시 뒤 다시 해 보세요.');
-    throw new LlmError('http', `요청에 실패했어요 (${res.status})${msg ? ': ' + msg.slice(0, 120) : ''}`);
+    if (res.status === 400 && /api key/i.test(msg)) throw new LlmError('badkey', 'The API key is not valid.');
+    if (res.status === 403) throw new LlmError('badkey', 'This API key cannot be used.');
+    if (res.status === 404) throw new LlmError('model', 'Model not found. Check the model name in Settings.');
+    if (res.status === 429) throw new LlmError('quota', 'Free quota reached. Try again later.');
+    if (res.status === 503) throw new LlmError('busy', 'The AI server is busy. Try again later.');
+    throw new LlmError('http', `Request failed (${res.status})${msg ? ': ' + msg.slice(0, 120) : ''}`);
   }
   return res;
 }
@@ -66,19 +66,19 @@ function bodyOf(prompt, { json = false, max } = {}) {
 const textOf = (data) => (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
 
 export async function geminiCall(cfg, prompt, opts = {}, fetchFn = fetch) {
-  if (!hasKey(cfg)) throw new LlmError('nokey', 'API 키가 없어요.');
+  if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
   const res = await post(cfg, 'generateContent', bodyOf(prompt, opts), fetchFn, opts.timeout || 12000);
   const text = textOf(await res.json()).trim();
-  if (!text) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
+  if (!text) throw new LlmError('empty', 'Empty answer. Try again.');
   return text;
 }
 
 export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
-  if (!hasKey(cfg)) throw new LlmError('nokey', 'API 키가 없어요.');
+  if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
   const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn);
   if (!res.body || !res.body.getReader) {
     const t = textOf(await res.json()).trim();
-    if (!t) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
+    if (!t) throw new LlmError('empty', 'Empty answer. Try again.');
     onText(t);
     return t;
   }
@@ -104,7 +104,7 @@ export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
     for (const l of lines) eat(l.replace(/\r$/, ''));
   }
   if (buf) eat(buf.replace(/\r$/, ''));
-  if (!full.trim()) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
+  if (!full.trim()) throw new LlmError('empty', 'Empty answer. Try again.');
   return full;
 }
 
@@ -117,7 +117,7 @@ export function parseJson(text) {
     if (m) {
       try { return JSON.parse(m[0]); } catch {}
     }
-    throw new LlmError('parse', '답을 읽지 못했어요. 다시 시도해 주세요.');
+    throw new LlmError('parse', 'Could not read the answer. Try again.');
   }
 }
 
@@ -151,7 +151,7 @@ export async function aiWord(cfg, args, fetchFn) {
   const ck = `${cfg.model || ''}|${args.word}|${args.sentence || ''}`;
   if (wordCache.has(ck)) return wordCache.get(ck);
   const j = parseJson(await geminiCall(cfg, wordPrompt(args), { json: true, max: 400 }, fetchFn));
-  if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', '답을 읽지 못했어요. 다시 시도해 주세요.');
+  if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', 'Could not read the answer. Try again.');
   const out = {
     lemma: String(j.lemma || '').toLowerCase().trim(),
     pos: String(j.pos || '').trim(),
@@ -166,7 +166,7 @@ export async function aiWord(cfg, args, fetchFn) {
 
 export async function aiKoWord(cfg, word, fetchFn) {
   const j = parseJson(await geminiCall(cfg, koWordPrompt(word), { json: true }, fetchFn));
-  if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', '답을 읽지 못했어요. 다시 시도해 주세요.');
+  if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', 'Could not read the answer. Try again.');
   const senses = [{ pos: String(j.pos || '').trim(), def: j.meaning.trim(), example: String(j.example || '').trim() }];
   if (j.other && String(j.other).trim()) senses.push({ pos: '', def: String(j.other).trim(), example: '' });
   return { ok: true, lemma: word, word, phonetic: '', audio: '', senses };

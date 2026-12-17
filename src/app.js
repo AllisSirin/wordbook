@@ -5,13 +5,14 @@ import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } fro
 import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
+import { ic, iconBtn } from './icons.js';
 import { buildCandidates, joinMeanings } from './cands.js';
-import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
+import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
-const SAY = (lang) => canSpeak() ? `<button class="say" data-say aria-label="듣기" title="듣기">듣기</button><button class="say acc" data-accent aria-label="발음 바꾸기" title="미국식/영국식 바꾸기">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
-function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('이 브라우저는 소리 내어 읽기를 지원하지 않아요.'); }
+const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
+function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('Speech is not supported in this browser.'); }
 const store = createStore(idbBackend());
 const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0 };
 
@@ -44,11 +45,10 @@ async function refreshBadge() {
   const words = await store.words();
   const log = await store.getMeta('log', {});
   const done = log[dayKey(Date.now())] || 0;
-  const left = Math.max(0, state.settings.limit - done);
-  const n = Math.min(dueWords(words).length, left);
+  const n = dueWords(words).length;
   const b = $('badge');
   b.hidden = n === 0;
-  b.textContent = n;
+  b.textContent = n > 99 ? '99+' : n;
   return { n, words, done };
 }
 
@@ -84,7 +84,7 @@ function toggleFold(on) {
   if ($('sheet').hidden) return;
   b.classList.toggle('folded', on ?? !b.classList.contains('folded'));
   const f = b.querySelector('[data-fold]');
-  if (f) f.textContent = b.classList.contains('folded') ? '펼치기' : '접기';
+  if (f) { const fo = b.classList.contains('folded'); f.innerHTML = ic(fo ? 'up' : 'down'); f.title = f.ariaLabel = fo ? 'Expand' : 'Collapse'; }
   syncSheetPad();
 }
 if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncSheetPad).observe($('sheet-body'));
@@ -98,14 +98,16 @@ function closeSheet() {
 /* ---------- reading ---------- */
 async function renderTextList() {
   const texts = await store.texts();
+  const rd = await readingMeta();
   $('text-list').innerHTML = texts.length
     ? texts
-        .map(
-          (t) => `<li data-id="${t.id}"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.body.slice(0, 80).replace(/\s+/g, ' '))}</div>
-          <div class="acts"><button data-act="open">읽기</button><button data-act="del" class="danger">삭제</button></div></li>`,
-        )
+        .map((t) => {
+          const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
+          return `<li data-id="${t.id}"><div class="grow"><div class="t">${esc(t.title)}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
+          <div class="acts">${iconBtn('book', pct ? 'Continue' : 'Open', 'data-act="open"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`;
+        })
         .join('')
-    : '<li class="muted">아직 저장한 글이 없어요.</li>';
+    : '<li class="muted">No saved texts yet.</li>';
 }
 
 $('text-list').addEventListener('click', async (e) => {
@@ -114,7 +116,7 @@ $('text-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const t = (await store.texts()).find((x) => x.id === id);
   if (btn.dataset.act === 'open') openReader(t);
-  if (btn.dataset.act === 'del' && confirm('이 글을 삭제할까요? 단어장은 그대로 남아요.')) {
+  if (btn.dataset.act === 'del' && confirm('Delete this text? Saved words are kept.')) {
     await store.deleteText(id);
     renderTextList();
   }
@@ -122,21 +124,78 @@ $('text-list').addEventListener('click', async (e) => {
 
 $('btn-start').addEventListener('click', async () => {
   const body = $('text-body').value;
-  if (!body.trim()) return toast('글을 먼저 붙여 넣어 주세요.');
+  if (!body.trim()) return toast('Paste some text first.');
   const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), body });
   state.editing = false;
   openReader(t);
 });
 
-async function openReader(t) {
+async function readingMeta() {
+  const r = await store.getMeta('reading', null);
+  return r && r.pos ? r : { open: null, pos: {} };
+}
+
+async function openReader(t, { resume = false } = {}) {
   state.text = t;
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
   $('read-title').textContent = t.title;
   renderReader();
+  const rd = await readingMeta();
+  rd.open = t.id;
+  await store.setMeta('reading', rd);
+  const pos = rd.pos[t.id] || 0;
   window.scrollTo(0, 0);
+  if (pos > 0) {
+    scrollToPos(pos);
+    if (!resume) toast('Resumed where you left off.');
+  }
+  updateProgress(pos);
 }
+
+function scrollToPos(pos) {
+  const ws = state.ws;
+  if (!ws || !ws.length) return;
+  let lo = 0, hi = ws.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (Number(ws[mid].dataset.start) <= pos) lo = mid; else hi = mid - 1;
+  }
+  window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - 72);
+}
+
+function firstVisiblePos() {
+  const ws = state.ws;
+  if (!ws || !ws.length) return 0;
+  let lo = 0, hi = ws.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ws[mid].getBoundingClientRect().top >= 60) hi = mid; else lo = mid + 1;
+  }
+  return Number(ws[lo].dataset.start);
+}
+
+function updateProgress(pos) {
+  const len = state.text ? state.text.body.length : 1;
+  $('read-prog').style.width = Math.min(100, (pos / Math.max(1, len)) * 100) + '%';
+}
+
+let posTimer;
+async function savePos() {
+  clearTimeout(posTimer);
+  if (!state.text || $('read-view').hidden || $('tab-read').hidden) return;
+  const pos = firstVisiblePos();
+  updateProgress(pos);
+  const rd = await readingMeta();
+  if (rd.pos[state.text.id] === pos && rd.open === state.text.id) return;
+  rd.pos[state.text.id] = pos;
+  rd.open = state.text.id;
+  await store.setMeta('reading', rd);
+}
+window.addEventListener('scroll', () => { clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
+window.addEventListener('pagehide', savePos);
 
 function isKnown(raw) {
   return candidates(raw).some((c) => state.savedEn.has(c));
@@ -151,9 +210,14 @@ function renderReader() {
     )
     .join('');
   $('reader').innerHTML = html;
+  state.ws = $('reader').querySelectorAll('.w');
 }
 
-$('btn-back').addEventListener('click', () => {
+$('btn-back').addEventListener('click', async () => {
+  await savePos();
+  const rd = await readingMeta();
+  rd.open = null;
+  await store.setMeta('reading', rd);
   closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
@@ -173,8 +237,8 @@ $('btn-preview').addEventListener('click', async () => {
     .filter(([w]) => w.length > 2 && !STOP.has(w) && !isKnown(w))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 60);
-  openSheet(`<div class="row between"><b>아직 단어장에 없는 단어 (${counts.length}개)</b><button data-close>닫기</button></div>
-    <p class="muted">많이 나온 순서예요. 눌러서 뜻을 확인하세요.</p>
+  openSheet(`<div class="row between"><b>Unknown words (${counts.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <p class="muted">Most frequent first. Tap to look up.</p>
     <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>`);
 });
 
@@ -254,20 +318,20 @@ async function openLookup({ phrase, index }) {
   if (hasKey(state.settings)) {
     aiWord(state.settings, { word: phrase, sentence, context })
       .then((a) => { if (alive()) { data.ai = a; data.aiDone = true; paintLookup(ctx, data); } })
-      .catch((e) => { if (alive()) { data.aiError = e.message || 'AI 호출에 실패했어요.'; data.aiDone = true; paintLookup(ctx, data); } });
+      .catch((e) => { if (alive()) { data.aiError = e.message || 'AI request failed.'; data.aiDone = true; paintLookup(ctx, data); } });
   }
 }
 
 async function sendToAi(prompt) {
-  try { await navigator.clipboard.writeText(prompt); toast('질문을 복사했어요. 열린 창에 붙여 넣으세요.'); }
-  catch { toast('복사하지 못했어요. 창이 열리면 직접 적어 주세요.'); }
+  try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it in the window that opened.'); }
+  catch { toast('Could not copy. Type your question in the window.'); }
   window.open(state.settings.ai, '_blank', 'noopener');
 }
 
 async function streamInto(out, prompt) {
   out.hidden = false;
   out.classList.add('md');
-  out.textContent = '답을 만드는 중이에요…';
+  out.textContent = 'Writing the answer…';
   let raf = 0;
   let latest = '';
   const paint = () => { raf = 0; out.innerHTML = renderMd(latest); };
@@ -285,12 +349,12 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const at = Math.min(index, body.length - 1);
   const context = paragraphAt(body, at);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
-  openSheet(`<div class="row between"><b>AI에게 묻기</b><span class="hbtns"><button data-fold>접기</button><button data-close>닫기</button></span></div>
-    <div class="sent">${esc(shown)} ${canSpeak() ? '<button class="say" id="ask-say">듣기</button>' : ''}</div>
+  openSheet(`<div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <div class="sent">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
-    <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
-    <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-copy">질문 복사만</button><button id="ask-go">복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button>${hasKey(state.settings) ? '<button id="ask-run" class="primary">앱에서 답 받기</button>' : ''}</div>
+    <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
+    <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
+    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button><button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -301,20 +365,20 @@ function openAsk({ text, index, mode = 'grammar' }) {
   };
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
-  $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('문단 전체를 질문에 담았어요.'); };
+  $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
   $('ask-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(build()); toast('질문을 복사했어요.'); }
-    catch { $('ask-pre').parentElement.open = true; toast('복사하지 못했어요. 미리 보기의 글을 직접 복사해 주세요.'); }
+    try { await navigator.clipboard.writeText(build()); toast('Copied.'); }
+    catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
   $('ask-go').onclick = () => sendToAi(build());
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
-    out.textContent = '번역하는 중이에요…';
+    out.textContent = 'Translating…';
     if (hasKey(state.settings)) return streamInto(out, aiPrompt({ text: text.slice(0, 3000), context, mode: 'translate' }));
     const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
-    out.textContent = r ? r.text : '번역하지 못했어요. 잠시 뒤 다시 해 보거나 AI에게 물어보세요.';
+    out.textContent = r ? r.text : 'Could not translate. Try again or ask an AI.';
   };
   if ($('ask-run')) $('ask-run').onclick = async () => {
     const out = $('ask-out');
@@ -332,27 +396,27 @@ function senseHtml(senses, n = 3) {
 }
 
 const NOTE = {
-  network: '사전에 연결하지 못했어요. 네이버 사전에서 확인하거나 뜻을 직접 적어 주세요.',
-  notfound: '자동으로 뜻을 찾지 못했어요. 네이버 사전에서 확인하거나 뜻을 직접 적어 주세요.',
-  phrase: '표현은 자동 조회를 하지 않아요. 네이버 사전이나 AI로 확인하고 뜻을 적어 두세요.',
+  network: 'Dictionary is unreachable. Check Naver or type a meaning.',
+  notfound: 'No automatic meaning found. Check Naver or type one.',
+  phrase: 'Phrases are not looked up automatically. Check Naver or an AI, then type the meaning.',
 };
 
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns"><button data-fold>접기</button><button data-close aria-label="닫기">닫기</button></span></div>
+  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
-    <details id="lk-en" hidden><summary>영영 뜻</summary><div id="lk-en-body"></div></details>
-    ${hl ? `<div class="sent">${hl} ${canSpeak() ? '<button class="say" data-say-sent aria-label="문장 듣기" title="문장 듣기">문장 듣기</button>' : ''}</div>` : ''}
-    <input class="meaning" id="my-meaning" placeholder="직접 적은 뜻도 함께 저장돼요 (선택)" autocomplete="off">
+    <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
+    ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
+    <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <div class="actions">
-      <button class="primary" id="btn-save">선택한 뜻 저장</button>
-      <a class="btn" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener">네이버 사전</a>
-      <button id="btn-ai">AI에게 묻기</button>
-      <button id="btn-copy">질문 복사만</button>
-      ${sentence ? '<button id="btn-ask-s">문장 통째로 묻기</button>' : ''}
+      <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
+      <button id="btn-ai">${ic('sparkle')}<span>Ask AI</span></button>
+      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
+      ${iconBtn('copy', 'Copy question', 'id="btn-copy"')}
+      ${sentence ? iconBtn('sentence', 'Ask about the whole sentence', 'id="btn-ask-s"') : ''}
     </div>`);
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
@@ -362,11 +426,11 @@ function buildLookupSheet(ctx, data) {
   $('btn-save').onclick = async () => {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
-    if (!meaning) return toast('저장할 뜻을 고르거나 적어 주세요.');
+    if (!meaning) return toast('Pick or type a meaning.');
     const lemma = (!ctx.multi && data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle });
-    toast(r.created ? '저장했어요.' : r.addedMeaning ? '이미 있는 단어라 새 뜻과 문장을 더했어요.' : '이미 있는 뜻이라 문장만 더했어요.');
+    toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
     await refreshSaved();
     renderReader();
     refreshBadge();
@@ -377,8 +441,8 @@ function buildLookupSheet(ctx, data) {
   const ss = document.querySelector('#sheet-body [data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('질문을 복사했어요.'); }
-    catch { toast('복사하지 못했어요.'); }
+    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('Copied.'); }
+    catch { toast('Could not copy.'); }
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
   if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'grammar' });
@@ -395,16 +459,16 @@ function paintLookup(ctx, data) {
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}</span></label>`)
     .join('');
   const wait = [];
-  if (!data.dictDone) wait.push('사전을 찾는 중');
-  if (!data.aiDone) wait.push('AI가 문맥 뜻을 만드는 중');
-  let st = wait.length ? wait.join(', ') + '이에요…' : '';
+  if (!data.dictDone) wait.push('Looking up');
+  if (!data.aiDone) wait.push('Writing the meaning in context');
+  let st = wait.length ? wait.join(' · ') + '…' : '';
   if (!wait.length && !data.cands.length) st = NOTE[data.error] || NOTE.notfound;
   if (data.aiError) st += ` AI: ${data.aiError}`;
   if (data.ai?.note) st += ` ${data.ai.note}`;
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
-  if (data.saved) sv.innerHTML = `이미 저장한 단어예요. <b>${esc(data.saved.meaning)}</b><br><span class="muted">다른 뜻을 고르고 저장하면 뜻이 추가돼요.</span>`;
+  if (data.saved) sv.innerHTML = `Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Pick another meaning to add it.</span>`;
   $('lk-en').hidden = !data.senses?.length;
   if (data.senses?.length) $('lk-en-body').innerHTML = senseHtml(data.senses, 3);
   const w = data.lemma || ctx.phrase;
@@ -440,10 +504,10 @@ async function koLookup(w) {
   const first = r.ok ? r.senses[0] : null;
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${r.ok ? `<div class="sense"><span class="pos">${esc(first.pos)}</span>${esc(first.def)}</div>
-      ${r.senses.length > 1 ? `<details><summary>뜻 더 보기 (${r.senses.length - 1})</summary>${senseHtml(r.senses.slice(1), 8)}</details>` : ''}`
-      : `<p class="muted">${NOTE[r.error] || NOTE.notfound}</p><input class="meaning" id="ko-meaning" placeholder="뜻을 직접 적고 Enter" autocomplete="off">`}
-    <div class="actions"><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">네이버 국어사전</a></div>
-    <p class="muted">Enter 를 누르면 저장해요.</p>`;
+      ${r.senses.length > 1 ? `<details><summary>More meanings (${r.senses.length - 1})</summary>${senseHtml(r.senses.slice(1), 8)}</details>` : ''}`
+      : `<p class="muted">${NOTE[r.error] || NOTE.notfound}</p><input class="meaning" id="ko-meaning" placeholder="Type the meaning, press Enter" autocomplete="off">`}
+    <div class="actions"><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>
+    <p class="muted">Press Enter to save.</p>`;
   const mi = $('ko-meaning');
   if (mi) mi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
 }
@@ -455,9 +519,9 @@ async function koSave() {
   const r = koCur.result;
   const my = $('ko-meaning')?.value.trim();
   const meaning = my || (r.ok ? r.senses[0].def : '');
-  if (!meaning) { $('ko-meaning')?.focus(); return toast('뜻을 적어 주세요.'); }
+  if (!meaning) { $('ko-meaning')?.focus(); return toast('Type a meaning.'); }
   const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '' });
-  toast(created ? `‘${w}’ 저장했어요.` : `‘${w}’ 는 이미 있어요.`);
+  toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
   $('ko-word').value = '';
   $('ko-result').hidden = true;
   koCur = null;
@@ -470,7 +534,7 @@ async function renderKoRecent() {
   const list = (await store.words()).filter((w) => w.lang === 'ko').sort((a, b) => b.createdAt - a.createdAt).slice(0, 10);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li><span class="t">${esc(w.word)}</span> <span class="s">${esc(w.meaning.slice(0, 60))}</span></li>`).join('')
-    : '<li class="muted">아직 저장한 한국어 단어가 없어요.</li>';
+    : '<li class="muted">No Korean words yet.</li>';
 }
 
 /* ---------- word list ---------- */
@@ -481,22 +545,22 @@ async function renderWords() {
   const list = words
     .filter((w) => (!lang || w.lang === lang) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
-  $('w-count').textContent = `${list.length}개`;
+  $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}`;
   $('w-list').innerHTML = list.length
     ? list
         .slice(0, 300)
         .map(
-          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? '한국어' : '영어'}</span></div>
+          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span></div>
           <div>${esc(w.meaning)}</div>
           ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
-          <div class="s">${w.stats.right}번 맞힘 · ${w.stats.wrong}번 틀림 · 다음 복습 ${new Date(w.srs.due).toLocaleDateString('ko-KR')}</div>
-          <div class="acts">${canSpeak() ? '<button data-act="say">듣기</button>' : ''}<button data-act="edit">뜻 고치기</button><a class="btn" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener">네이버 사전</a><button data-act="del" class="danger">삭제</button></div></li>`,
+          <div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>
+          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
         )
         .join('')
-    : '<li class="muted">저장한 단어가 없어요.</li>';
+    : '<li class="muted">No words yet.</li>';
   const log = await store.getMeta('log', {});
   const total = Object.values(log).reduce((a, b) => a + b, 0);
-  $('stats').textContent = `연속 학습 ${streak(log)}일 · 오늘 복습 ${log[dayKey(Date.now())] || 0}개 · 지금까지 복습 ${total}번`;
+  $('stats').textContent = `Streak ${streak(log)} days · Today ${log[dayKey(Date.now())] || 0} reviews · Total ${total}`;
 }
 $('w-search').addEventListener('input', renderWords);
 $('w-lang').addEventListener('change', renderWords);
@@ -506,18 +570,19 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.word, w.lang);
-  if (btn.dataset.act === 'del' && confirm(`‘${w.word}’ 를 삭제할까요?`)) {
+  if (btn.dataset.act === 'del' && confirm(`Delete “${w.word}”?`)) {
     await store.deleteWord(id);
     await refreshSaved();
     renderWords();
     refreshBadge();
   }
   if (btn.dataset.act === 'edit') {
-    const m = prompt('뜻을 고쳐 주세요.', w.meaning);
+    const m = prompt('Edit meaning', w.meaning);
     if (m && m.trim()) { w.meaning = m.trim(); await store.updateWord(w); renderWords(); }
   }
 });
 
+$('btn-gear').onclick = () => { $('settings').hidden = !$('settings').hidden; if (!$('settings').hidden) $('settings').scrollIntoView({ behavior: 'smooth' }); };
 $('set-limit').addEventListener('change', async () => {
   const v = Math.min(200, Math.max(5, Number($('set-limit').value) || 20));
   state.settings.limit = v;
@@ -531,14 +596,14 @@ $('set-ai').addEventListener('change', async () => {
   state.settings.ai = $('set-ai').value;
   await store.setMeta('settings', state.settings);
 });
-$('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? '저장했어요. 연결 확인을 눌러 보세요.' : '키를 지웠어요.'; });
+$('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? 'Saved. Tap Test connection.' : 'Key removed.'; });
 $('set-model').addEventListener('change', async () => { state.settings.model = $('set-model').value.trim(); await store.setMeta('settings', state.settings); });
 $('set-test').onclick = async () => {
   state.settings.key = $('set-key').value.trim();
   state.settings.model = $('set-model').value.trim();
   await store.setMeta('settings', state.settings);
-  $('set-msg').textContent = '확인하는 중이에요…';
-  try { await geminiCall(state.settings, '1+1 의 답을 숫자 하나로만 답하세요.'); $('set-msg').textContent = '연결됐어요.'; }
+  $('set-msg').textContent = 'Checking…';
+  try { await geminiCall(state.settings, 'Answer with a single digit: 1+1'); $('set-msg').textContent = 'Connected.'; }
   catch (e) { $('set-msg').textContent = e.message; }
 };
 $('x-json').onclick = async () => download(`wordbook-${dayKey(Date.now())}.json`, await store.exportJson(), 'application/json');
@@ -550,12 +615,12 @@ $('x-file').onchange = async () => {
   if (!f) return;
   try {
     const r = await store.importJson(await f.text());
-    toast(`${r.added}개 불러왔고 ${r.skipped}개는 이미 있어서 건너뛰었어요.`);
+    toast(`${r.added} imported, ${r.skipped} skipped.`);
     await refreshSaved();
     renderWords();
     refreshBadge();
   } catch (err) {
-    toast(err.message || '불러오지 못했어요.');
+    toast(err.message || 'Could not import.');
   }
   $('x-file').value = '';
 };
@@ -565,24 +630,30 @@ async function renderReviewHome() {
   $('review-home').hidden = false;
   $('review-run').hidden = true;
   const { n, words, done } = await refreshBadge();
-  const totalDue = dueWords(words).length;
-  $('due-line').textContent = n ? `오늘 복습 ${n}개` : '오늘 복습할 단어가 없어요';
+  const up = upcomingWords(words, Date.now(), state.settings.limit).length;
+  $('due-line').textContent = n ? `${n} due` : 'All caught up';
   $('btn-review').hidden = n === 0;
+  $('btn-review').querySelector('span').textContent = n > state.settings.limit ? `Start (${state.settings.limit} of ${n})` : 'Start';
+  $('btn-ahead').hidden = n > 0 || up === 0;
   $('review-note').textContent =
-    totalDue > n ? `오늘 한도(${state.settings.limit}개) 때문에 ${totalDue - n}개는 내일로 넘겨요.`
-    : words.length === 0 ? '읽기 탭에서 단어를 저장하면 여기에 쌓여요.'
-    : done ? `오늘 ${done}개 복습했어요.` : '';
+    words.length === 0 ? 'Save words while reading and they will show up here.'
+    : n === 0 && up ? `Nothing is due. You can review ${up > state.settings.limit ? 'the next ' + state.settings.limit : up} cards ahead of schedule.`
+    : done ? `${done} reviewed today.` : '';
 }
 
-$('btn-review').addEventListener('click', async () => {
-  const { n, words } = await refreshBadge();
-  const queue = dueWords(words, Date.now(), n).map((w) => w.id);
-  if (!queue.length) return;
+async function startRound(kind) {
+  const words = await store.words();
+  const now = Date.now();
+  const list = kind === 'ahead' ? upcomingWords(words, now, state.settings.limit) : dueWords(words, now, state.settings.limit);
+  const queue = list.map((w) => w.id);
+  if (!queue.length) return renderReviewHome();
   state.session = { queue, all: words, requeued: new Set(), done: 0, total: queue.length, unique: queue.length, right: 0 };
   $('review-home').hidden = true;
   $('review-run').hidden = false;
   nextCard();
-});
+}
+$('btn-review').addEventListener('click', () => startRound('due'));
+$('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
 
 async function nextCard() {
@@ -590,7 +661,12 @@ async function nextCard() {
   if (!s) return;
   if (!s.queue.length) {
     $('r-progress').textContent = '';
-    $('r-card').innerHTML = `<h2 style="margin:0">끝났어요</h2><p>${s.unique}개 중 ${s.right}개를 한 번에 맞혔어요.</p><button class="primary" id="r-home">처음으로</button>`;
+    const all = await store.words();
+    const dueN = dueWords(all).length;
+    const upN = upcomingWords(all).length;
+    $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} right on the first try.</p>
+      <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('refresh')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
+    if ($('r-more')) $('r-more').onclick = () => startRound(dueN ? 'due' : 'ahead');
     $('r-home').onclick = () => { state.session = null; renderReviewHome(); };
     return;
   }
@@ -601,12 +677,12 @@ async function nextCard() {
   const q = buildQuestion(card, words, pickType(card, words));
   s.cur = { card, q };
   $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
-  const label = { cloze: '빈칸에 들어갈 단어는?', def2word: '이 뜻의 단어는?', word2def: '이 단어의 뜻은?', typing: '이 뜻의 단어를 써 보세요.' }[q.type];
-  const hint = q.type === 'cloze' && q.hint ? `<div class="muted">뜻: ${esc(q.hint)}</div>` : '';
+  const label = { cloze: 'Fill in the blank', def2word: 'Which word matches this meaning?', word2def: 'What does this word mean?', typing: 'Type the word for this meaning' }[q.type];
+  const hint = q.type === 'cloze' && q.hint ? `<div class="muted">Meaning: ${esc(q.hint)}</div>` : '';
   $('r-card').innerHTML = `<div class="muted">${label}</div><div class="q">${esc(q.prompt)}</div>${hint}
     ${q.options ? `<div class="opts">${q.options.map((o, i) => `<button data-i="${i}">${esc(o)}</button>`).join('')}</div>`
-      : `<div class="row" style="margin-top:12px"><input id="r-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="정답 입력"><button class="primary" id="r-ok">확인</button></div>`}
-    <div style="margin-top:12px"><button id="r-skip">모르겠어요</button></div>`;
+      : `<div class="row" style="margin-top:12px"><input id="r-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your answer"><button class="primary" id="r-ok">${ic('check')}<span>Check</span></button></div>`}
+    <div style="margin-top:12px"><button id="r-skip">I don't know</button></div>`;
   $('r-skip').onclick = () => reveal(false, null);
   if (q.options) {
     $('r-card').querySelectorAll('.opts button').forEach((b) => (b.onclick = () => reveal(isCorrect(q, q.options[Number(b.dataset.i)]), q.options[Number(b.dataset.i)])));
@@ -628,17 +704,17 @@ function reveal(ok, given) {
   });
   $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input').forEach((n) => (n.disabled = true));
   const fullSentence = card.sentence ? `<div class="sent muted">“${esc(card.sentence)}”</div>` : '';
-  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? '맞아요.' : given === null ? '정답은 이거예요.' : '아쉬워요.'} <span style="color:var(--fg)">${esc(card.word)}</span></p>
-    <div>${esc(card.meaning)}</div>${fullSentence}${canSpeak() ? '<div style="margin-top:8px"><button data-rsay>단어 듣기</button></div>' : ''}`;
+  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(card.word)}</span></p>
+    <div>${esc(card.meaning)}</div>${fullSentence}${canSpeak() ? '<div style="margin-top:8px">' + iconBtn('speaker', 'Listen', 'data-rsay', 'sm') + '</div>' : ''}`;
   const wrap = document.createElement('div');
   if (ok) {
     const pv = previewIntervals(card.srs);
     wrap.innerHTML = `${verdict}<div class="grades">
-      <button data-g="hard">어려웠어요<small>${pv.hard} 뒤</small></button>
-      <button data-g="good" class="primary">괜찮았어요<small>${pv.good} 뒤</small></button>
-      <button data-g="easy">쉬웠어요<small>${pv.easy} 뒤</small></button></div>`;
+      <button data-g="hard">Hard<small>${pv.hard}</small></button>
+      <button data-g="good" class="primary">Good<small>${pv.good}</small></button>
+      <button data-g="easy">Easy<small>${pv.easy}</small></button></div>`;
   } else {
-    wrap.innerHTML = `${verdict}<div class="grades" style="grid-template-columns:1fr"><button class="primary" data-g="again">다음 <small>10분 뒤 다시 나와요</small></button></div>`;
+    wrap.innerHTML = `${verdict}<div class="grades" style="grid-template-columns:1fr"><button class="primary" data-g="again">Next<small>again in 10m</small></button></div>`;
   }
   $('r-card').appendChild(wrap);
   const rs = wrap.querySelector('[data-rsay]');
@@ -682,6 +758,11 @@ async function grade(g, ok) {
   await refreshSaved();
   renderTextList();
   refreshBadge();
+  const rd = await readingMeta();
+  if (rd.open) {
+    const t = (await store.texts()).find((x) => x.id === rd.open);
+    if (t) await openReader(t, { resume: true });
+  }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http') && location.hostname !== 'localhost') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

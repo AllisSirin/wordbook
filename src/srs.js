@@ -27,7 +27,7 @@ export function previewIntervals(card, now = Date.now()) {
   const out = {};
   for (const g of GRADES) {
     const next = review(card, g, now);
-    out[g] = next.interval === 0 ? '10분' : next.interval + '일';
+    out[g] = next.interval === 0 ? '10m' : next.interval + 'd';
   }
   return out;
 }
@@ -39,6 +39,13 @@ export function isDue(card, now = Date.now()) {
 export function dueWords(words, now = Date.now(), limit = Infinity) {
   return words
     .filter((w) => w.srs && isDue(w.srs, now))
+    .sort((a, b) => a.srs.due - b.srs.due)
+    .slice(0, limit);
+}
+
+export function upcomingWords(words, now = Date.now(), limit = Infinity) {
+  return words
+    .filter((w) => w.srs && !isDue(w.srs, now))
     .sort((a, b) => a.srs.due - b.srs.due)
     .slice(0, limit);
 }

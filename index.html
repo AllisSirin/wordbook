@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,93 +7,90 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
-<title>단어장</title>
+<title>Wordbook</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <main>
   <section id="tab-read" class="tab">
     <div id="read-input">
-      <h1>읽을 글</h1>
-      <textarea id="text-body" placeholder="기사나 책의 영어 글을 붙여 넣으세요." rows="10"></textarea>
+      <h1>Read</h1>
+      <textarea id="text-body" placeholder="Paste an English article or book text." rows="8"></textarea>
       <div class="row">
-        <input id="text-title" placeholder="제목 (선택)">
-        <button id="btn-start" class="primary">읽기 시작</button>
+        <input id="text-title" placeholder="Title (optional)">
+        <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/></svg><span>Start</span></button>
       </div>
-      <h2>저장한 글</h2>
+      <h2>Library</h2>
       <ul id="text-list" class="list"></ul>
     </div>
     <div id="read-view" hidden>
-      <div class="row between">
-        <button id="btn-back">← 글 목록</button>
-        <div class="row">
-          <button id="btn-preview">모르는 단어 미리 보기</button>
-          <button id="btn-edit">글 고치기</button>
-        </div>
+      <div class="bar">
+        <button id="btn-back" class="ib " aria-label="Back to library" title="Back to library"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h1 id="read-title"></h1>
+        <button id="btn-preview" class="ib " aria-label="Preview unknown words" title="Preview unknown words"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <button id="btn-edit" class="ib " aria-label="Edit text" title="Edit text"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
       </div>
-      <h1 id="read-title"></h1>
+      <div class="prog"><i id="read-prog"></i></div>
       <article id="reader" lang="en"></article>
     </div>
   </section>
 
   <section id="tab-ko" class="tab" hidden>
-    <h1>한국어 단어</h1>
-    <input id="ko-word" class="big" placeholder="단어를 입력하고 Enter" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+    <h1>Korean</h1>
+    <input id="ko-word" class="big" placeholder="Type a Korean word, press Enter" autocomplete="off" autocapitalize="off" enterkeyhint="done">
     <div id="ko-result" class="card" hidden></div>
-    <h2>최근에 저장한 단어</h2>
+    <h2>Recent</h2>
     <ul id="ko-recent" class="list"></ul>
   </section>
 
   <section id="tab-words" class="tab" hidden>
-    <h1>단어장</h1>
+    <div class="bar"><h1>Words</h1><button id="btn-gear" class="ib " aria-label="Settings" title="Settings"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></button></div>
     <div class="row">
-      <input id="w-search" placeholder="단어나 뜻 검색" type="search">
-      <select id="w-lang"><option value="">전체</option><option value="en">영어</option><option value="ko">한국어</option></select>
+      <input id="w-search" placeholder="Search" type="search">
+      <select id="w-lang"><option value="">All</option><option value="en">English</option><option value="ko">Korean</option></select>
     </div>
     <p id="w-count" class="muted"></p>
     <ul id="w-list" class="list"></ul>
-    <h2>학습 기록</h2>
-    <p id="stats" class="muted"></p>
-    <h2>설정</h2>
-    <div class="settings">
-      <label>하루 복습 한도 <input id="set-limit" type="number" min="5" max="200" step="5"></label>
-      <label>영어 발음 <select id="set-accent"><option value="US">미국식</option><option value="UK">영국식</option></select></label>
-      <label>복습에서 답을 보여 줄 때 자동으로 읽기 <input id="set-auto" type="checkbox"></label>
-      <label>AI 질문을 열 곳
-        <select id="set-ai">
-          <option value="https://chatgpt.com/">ChatGPT</option>
-          <option value="https://claude.ai/new">Claude</option>
-          <option value="https://gemini.google.com/app">Gemini</option>
-        </select>
-      </label>
-    </div>
-    <h2>AI 번역 (Gemini)</h2>
-    <p class="muted">키를 넣으면 단어 뜻을 문맥에 맞는 한국어로 보여 주고, 한국어 단어 뜻도 자동으로 채워요. 키는 이 기기에만 저장되고 백업 파일에는 들어가지 않아요. 키는 Google AI Studio 에서 무료로 만들 수 있어요.</p>
-    <div class="settings">
-      <label>API 키 <input id="set-key" type="password" autocomplete="off" placeholder="AIza..."></label>
-      <label>모델 <input id="set-model" placeholder="gemini-flash-latest" autocomplete="off"></label>
-      <div class="row"><button id="set-test">연결 확인</button><a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 만들기</a></div>
-      <p id="set-msg" class="muted"></p>
-    </div>
-    <h2>내보내기와 불러오기</h2>
-    <div class="row wrap">
-      <button id="x-json">백업 (JSON)</button>
-      <button id="x-csv">표 (CSV)</button>
-      <button id="x-anki">Anki용 (TSV)</button>
-      <button id="x-import">백업 불러오기</button>
-      <input id="x-file" type="file" accept=".json,application/json" hidden>
+    <div id="settings" hidden>
+      <h2>Stats</h2>
+      <p id="stats" class="muted"></p>
+      <h2>Settings</h2>
+      <div class="settings">
+        <label>Cards per round <input id="set-limit" type="number" min="5" max="200" step="5"></label>
+        <label>Accent <select id="set-accent"><option value="US">US</option><option value="UK">UK</option></select></label>
+        <label>Auto-play pronunciation in review <input id="set-auto" type="checkbox"></label>
+        <label>Open AI questions in
+          <select id="set-ai">
+            <option value="https://chatgpt.com/">ChatGPT</option>
+            <option value="https://claude.ai/new">Claude</option>
+            <option value="https://gemini.google.com/app">Gemini</option>
+          </select>
+        </label>
+        <label>Gemini API key <input id="set-key" type="password" autocomplete="off" placeholder="AIza..."></label>
+        <label>Model <input id="set-model" placeholder="gemini-flash-latest" autocomplete="off"></label>
+        <div class="row"><button id="set-test">Test connection</button><a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></div>
+        <p id="set-msg" class="muted">With a key, meanings are written in context. The key stays on this device and is not in backups.</p>
+      </div>
+      <h2>Data</h2>
+      <div class="row wrap">
+        <button id="x-json">Backup (JSON)</button>
+        <button id="x-csv">CSV</button>
+        <button id="x-anki">Anki (TSV)</button>
+        <button id="x-import">Restore</button>
+        <input id="x-file" type="file" accept=".json,application/json" hidden>
+      </div>
     </div>
   </section>
 
   <section id="tab-review" class="tab" hidden>
     <div id="review-home">
-      <h1>복습</h1>
+      <h1>Review</h1>
       <p id="due-line" class="big-num"></p>
-      <button id="btn-review" class="primary">복습 시작</button>
+      <div class="row wrap"><button id="btn-review" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg><span>Start</span></button><button id="btn-ahead" hidden><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/></svg><span>Review ahead</span></button></div>
       <p id="review-note" class="muted"></p>
     </div>
     <div id="review-run" hidden>
-      <div class="row between"><span id="r-progress" class="muted"></span><button id="r-quit">그만하기</button></div>
+      <div class="bar"><span id="r-progress" class="muted"></span><button id="r-quit" class="ib " aria-label="End session" title="End session"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div id="r-card" class="card"></div>
     </div>
   </section>
@@ -105,10 +102,10 @@
 <div id="toast" class="toast" hidden></div>
 
 <nav id="nav">
-  <button data-tab="read" class="on">읽기</button>
-  <button data-tab="ko">한국어</button>
-  <button data-tab="words">단어장</button>
-  <button data-tab="review">복습<span id="badge" class="badge" hidden></span></button>
+  <button data-tab="read" class="on"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/></svg><span>Read</span></button>
+  <button data-tab="ko"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg><span>Korean</span></button>
+  <button data-tab="words"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Words</span></button>
+  <button data-tab="review"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/></svg><span>Review</span><b id="badge" class="badge" hidden></b></button>
 </nav>
 <script type="module" src="src/app.js"></script>
 </body>

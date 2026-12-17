@@ -6,10 +6,8 @@ export function naverUrl(word, lang) {
 }
 
 export const ASK_MODES = {
-  explain: { label: '문맥으로 설명', intro: '글의 흐름 속에서 무슨 뜻인지 한국어로 설명해 주세요.', ask: ['1. 글 전체 흐름에서 이 부분이 말하려는 것', '2. 어려운 표현이나 숨은 뜻, 뉘앙스', '3. 쉬운 말로 다시 쓰기'] },
-  translate: { label: '자연스럽게 번역', intro: '자연스러운 한국어로 번역해 주세요.', ask: ['1. 자연스러운 한국어 번역', '2. 직역하면 어색해지는 부분과 이유'] },
   grammar: {
-    label: '구문별 해석',
+    label: 'Phrase by phrase',
     intro: '구(phrase)와 절(clause) 단위로 끊어서 하나씩 해석하고, 한국인 학습자가 헷갈릴 만한 점을 짚어 주세요.',
     ask: [
       '1. 문장을 의미 단위(구·절)로 끊어서 번호를 붙이고, 각 단위마다 아래를 써 주세요.',
@@ -21,7 +19,9 @@ export const ASK_MODES = {
       '서론이나 인사말 없이 바로 1번부터 시작하세요. 표는 쓰지 말고, 단위마다 빈 줄로 구분하고 "번역:" "짚을 점:" 같은 라벨을 붙여 한 줄씩 짧게 쓰세요.',
     ],
   },
-  free: { label: '직접 질문', ask: [] },
+  explain: { label: 'Explain', intro: '글의 흐름 속에서 무슨 뜻인지 한국어로 설명해 주세요.', ask: ['1. 글 전체 흐름에서 이 부분이 말하려는 것', '2. 어려운 표현이나 숨은 뜻, 뉘앙스', '3. 쉬운 말로 다시 쓰기'] },
+  translate: { label: 'Translate', intro: '자연스러운 한국어로 번역해 주세요.', ask: ['1. 자연스러운 한국어 번역', '2. 직역하면 어색해지는 부분과 이유'] },
+  free: { label: 'Ask freely', ask: [] },
 };
 
 export function aiPrompt({ word, sentence, context, text, mode = 'word', question = '' }) {

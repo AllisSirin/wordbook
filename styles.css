@@ -109,3 +109,32 @@ button.say { min-height: 32px; padding: 2px 10px; font-size: 13px; margin-left: 
 .sheet-body .hbtns button { min-height: 32px; padding: 2px 10px; font-size: 13px; }
 .sheet-body.folded > :not(:first-child) { display: none; }
 button.say.acc { margin-left: 4px; min-width: 40px; }
+
+/* icons and simplified chrome */
+.ic { flex: none; vertical-align: middle; }
+button, a.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.ib { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); text-decoration: none; cursor: pointer; flex: none; }
+.ib:hover { border-color: var(--accent); }
+.ib.sm { width: 32px; height: 32px; }
+.ib.sm .ic { width: 17px; height: 17px; }
+.ib.danger { color: var(--bad); }
+.sheet-body .ib { width: 36px; height: 36px; }
+.sheet-body .ib.sm { width: 32px; height: 32px; }
+.chip { min-height: 32px; padding: 0 10px; border-radius: 16px; font-size: 13px; margin-left: 4px; }
+.bar { display: flex; align-items: center; gap: 8px; }
+.bar h1 { flex: 1; margin: 0; font-size: 18px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tab-words .bar h1 { font-size: 22px; }
+#r-progress { flex: 1; }
+.prog { height: 3px; background: var(--line); border-radius: 2px; margin: 8px 0 4px; position: sticky; top: 0; z-index: 3; }
+.prog i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
+.list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.list li > div:not(.acts):not(.grow) { flex: 1 0 100%; }
+.list li .grow { flex: 1; min-width: 0; }
+.list li .acts { display: flex; gap: 6px; margin-left: auto; }
+.list li .grow .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+nav button { flex-direction: column; gap: 0; font-size: 11px; min-height: 54px; justify-content: center; }
+nav button.on { font-weight: 600; }
+.badge { position: absolute; top: 4px; left: 54%; margin: 0; font-style: normal; }
+.sheet-body .hbtns { align-items: center; }
+.sheet-body .row.between > div { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }

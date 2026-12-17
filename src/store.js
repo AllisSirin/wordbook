@@ -107,7 +107,7 @@ export function createStore(backend, now = () => Date.now()) {
       return (await backend.all('texts')).sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async saveText(t) {
-      const text = { id: t.id || uid(), title: t.title || t.body.trim().slice(0, 30) || '제목 없음', body: t.body, updatedAt: now() };
+      const text = { id: t.id || uid(), title: t.title || t.body.trim().slice(0, 30) || 'Untitled', body: t.body, updatedAt: now() };
       await backend.put('texts', text);
       return text;
     },
@@ -142,7 +142,7 @@ export function createStore(backend, now = () => Date.now()) {
 
     async importJson(str) {
       const data = JSON.parse(str);
-      if (!data || !Array.isArray(data.words)) throw new Error('올바른 단어장 파일이 아니에요.');
+      if (!data || !Array.isArray(data.words)) throw new Error('Not a valid wordbook file.');
       const have = new Map((await backend.all('words')).map((w) => [w.key, w]));
       let added = 0;
       let skipped = 0;

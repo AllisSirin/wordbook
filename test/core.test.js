@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { review, newCard, dueWords, streak, dayKey, previewIntervals } from '../src/srs.js';
+import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
@@ -45,7 +45,7 @@ describe('srs', () => {
     expect(r.map((w) => w.id)).toEqual(['b']);
   });
   test('previewIntervals 표시', () => {
-    expect(previewIntervals(newCard(0), 0)).toEqual({ again: '10분', hard: '1일', good: '1일', easy: '4일' });
+    expect(previewIntervals(newCard(0), 0)).toEqual({ again: '10m', hard: '1d', good: '1d', easy: '4d' });
   });
   test('streak: 오늘 안 했어도 어제까지 이어졌으면 유지', () => {
     const now = new Date(2026, 11, 16, 12).getTime();
@@ -287,7 +287,7 @@ describe('구문별 해석 질문', () => {
   test('끊어서 해석, 짚을 점, 전체 번역을 요구한다', () => {
     const p = aiPrompt({ mode: 'grammar', text: 'He ended up giving in to her.', context: 'Ctx.' });
     for (const k of ['구(phrase)와 절(clause)', '한국어 번역', '관용표현·구동사', '전치사', '전체', '서론이나 인사말 없이']) expect(p).toContain(k);
-    expect(ASK_MODES.grammar.label).toBe('구문별 해석');
+    expect(ASK_MODES.grammar.label).toBe('Phrase by phrase');
   });
 });
 
@@ -352,9 +352,9 @@ describe('읽기 좋은 결과 · 뜻 고르기 · 빠른 응답', () => {
     const ai = { meaning: '운영하다', basic: '달리다', other: '흐르다, 달리다', pos: '동사' };
     const ko = { text: '달리다', groups: [{ pos: '명사', words: ['달리기', '연속', '득점', 'x'] }] };
     const c = buildCandidates({ ai, ko, senses: [] });
-    expect(c.map((x) => [x.label, x.text])).toEqual([['이 문맥', '운영하다'], ['기본 뜻', '달리다'], ['다른 뜻', '흐르다'], ['사전', '달리기, 연속, 득점']]);
+    expect(c.map((x) => [x.label, x.text])).toEqual([['Context', '운영하다'], ['Basic', '달리다'], ['Other', '흐르다'], ['Dict', '달리기, 연속, 득점']]);
     expect(buildCandidates({ ai: null, ko: { text: '안녕', groups: [] }, senses: [] })[0].text).toBe('안녕');
-    expect(buildCandidates({ ai: null, ko: null, senses: [{ pos: 'n', def: 'a fruit' }] })[0]).toEqual({ label: '영영', text: 'a fruit', pos: 'n' });
+    expect(buildCandidates({ ai: null, ko: null, senses: [{ pos: 'n', def: 'a fruit' }] })[0]).toEqual({ label: 'English', text: 'a fruit', pos: 'n' });
     expect(joinMeanings(['달리다', '운영하다'], ' 흐르다 ')).toBe('달리다 / 운영하다 / 흐르다');
     expect(joinMeanings([], '')).toBe('');
   });
@@ -431,5 +431,18 @@ describe('발음', () => {
     expect(pickVoice([], 'en')).toBeNull();
     expect(speechLang('ko')).toBe('ko-KR');
     expect(speechLang('en', 'UK')).toBe('en-GB');
+  });
+});
+
+describe('multiple rounds a day', () => {
+  const mk = (id, due) => ({ id, srs: { ...newCard(0), due } });
+  test('upcomingWords: not-yet-due cards, soonest first, limited', () => {
+    const r = upcomingWords([mk('a', 500), mk('b', 300), mk('c', 50), mk('d', 900)], 100, 2);
+    expect(r.map((w) => w.id)).toEqual(['b', 'a']);
+  });
+  test('due and upcoming never overlap', () => {
+    const ws = [mk('a', 50), mk('b', 150)];
+    expect(dueWords(ws, 100).map((w) => w.id)).toEqual(['a']);
+    expect(upcomingWords(ws, 100).map((w) => w.id)).toEqual(['b']);
   });
 });
