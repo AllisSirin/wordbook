@@ -23,7 +23,7 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toast.id);
-  toast.id = setTimeout(() => (t.hidden = true), 1800);
+  toast.id = setTimeout(() => (t.hidden = true), 2800);
 }
 
 function download(name, text, type) {
@@ -132,7 +132,21 @@ $('btn-start').addEventListener('click', async () => {
   if (!body.trim()) return toast('Paste some text first.');
   const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: $('text-book').value.trim(), body });
   state.editing = false;
+  clearForm();
   openReader(t);
+});
+function clearForm() {
+  $('text-body').value = '';
+  $('text-title').value = '';
+  $('text-book').value = '';
+  $('btn-start').querySelector('span').textContent = 'Start';
+  $('btn-cancel').hidden = true;
+}
+$('btn-cancel').addEventListener('click', () => {
+  state.editing = false;
+  clearForm();
+  $('read-input').hidden = true;
+  $('read-view').hidden = false;
 });
 
 async function readingMeta() {
@@ -142,6 +156,7 @@ async function readingMeta() {
 
 async function openReader(t, { resume = false } = {}) {
   state.text = t;
+  if (!(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
@@ -233,6 +248,10 @@ async function renderEnd() {
 }
 
 async function leaveReader() {
+  if (history.state && history.state.reader) return history.back();
+  await doLeave();
+}
+async function doLeave() {
   await savePos();
   const rd = await readingMeta();
   rd.open = null;
@@ -244,11 +263,15 @@ async function leaveReader() {
   window.scrollTo(0, 0);
 }
 $('btn-back').addEventListener('click', leaveReader);
+window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(); });
 $('btn-edit').addEventListener('click', () => {
   $('text-body').value = state.text.body;
   $('text-title').value = state.text.title;
   $('text-book').value = state.text.book || '';
   state.editing = true;
+  $('btn-start').querySelector('span').textContent = 'Save';
+  $('btn-cancel').hidden = false;
+  closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
 });
@@ -310,7 +333,7 @@ $('reader').addEventListener('pointerup', handleSelection);
 document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) { clearTimeout(selTimer); selTimer = setTimeout(handleSelection, 450); } });
 $('reader').addEventListener('click', (e) => {
   const span = e.target.closest('.w');
-  if (!span) return;
+  if (!span) { if (window.getSelection().isCollapsed && !$('sheet').hidden) closeSheet(); return; }
   if (!window.getSelection().isCollapsed) return;
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
   span.classList.add('on');
@@ -594,7 +617,7 @@ async function renderWords() {
   const list = words
     .filter((w) => (!lang || w.lang === lang) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
-  $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}`;
+  $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}` + (list.length > 300 ? ' (showing the newest 300, use search or filters)' : '');
   $('w-list').innerHTML = list.length
     ? list
         .slice(0, 300)
@@ -687,6 +710,8 @@ $('x-file').onchange = async () => {
   }
   $('x-file').value = '';
 };
+
+['set-limit', 'set-accent', 'set-auto', 'set-ai', 'set-model'].forEach((id) => $(id).addEventListener('change', () => toast('Saved.')));
 
 /* ---------- review ---------- */
 async function renderReviewHome() {
