@@ -63,6 +63,8 @@ function showTab(name) {
   if (name === 'read') renderTextList();
 }
 $('nav').addEventListener('click', (e) => {
+  const g = e.target.closest('button[data-settings]');
+  if (g) { showTab('words'); $('settings').hidden = false; $('settings').scrollIntoView(); return; }
   const b = e.target.closest('button[data-tab]');
   if (b) showTab(b.dataset.tab);
 });
@@ -282,9 +284,10 @@ function handleSelection(e) {
       if (isPassage(phrase)) openAsk({ text: phrase, index });
       else openLookup({ phrase, index });
     }
-  }, 250);
+  }, 120);
 }
 $('reader').addEventListener('pointerup', handleSelection);
+document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) { clearTimeout(selTimer); selTimer = setTimeout(handleSelection, 450); } });
 $('reader').addEventListener('click', (e) => {
   const span = e.target.closest('.w');
   if (!span) return;

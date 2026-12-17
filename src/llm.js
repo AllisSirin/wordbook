@@ -1,5 +1,6 @@
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 export const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-2.0-flash'];
 
 export class LlmError extends Error {
   constructor(code, message) {
@@ -13,9 +14,10 @@ export function hasKey(cfg) {
 }
 
 async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
-  const model = (cfg.model || DEFAULT_MODEL).trim();
-  const url = `${BASE}${encodeURIComponent(model)}:${endpoint}`;
+  let model = (cfg.model || DEFAULT_MODEL).trim();
+  const url0 = () => `${BASE}${encodeURIComponent(model)}:${endpoint}`;
   const send = async (b) => {
+    const url = url0();
     try {
       const init = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key.trim() }, body: JSON.stringify(b) };
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(timeoutMs);
@@ -30,6 +32,13 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
     await new Promise((r) => setTimeout(r, 500));
     res = await send(body);
   }
+  if (res.status === 404 && !(cfg.model || '').trim()) {
+    for (const m of FALLBACK_MODELS) {
+      model = m;
+      res = await send(body);
+      if (res.status !== 404) break;
+    }
+  }
   if (res.status === 400 && body.generationConfig?.thinkingConfig) {
     let msg = '';
     try { msg = (await res.clone().json())?.error?.message || ''; } catch {}
@@ -43,7 +52,7 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
     try { msg = (await res.json())?.error?.message || ''; } catch {}
     if (res.status === 400 && /api key/i.test(msg)) throw new LlmError('badkey', 'The API key is not valid.');
     if (res.status === 403) throw new LlmError('badkey', 'This API key cannot be used.');
-    if (res.status === 404) throw new LlmError('model', 'Model not found. Check the model name in Settings.');
+    if (res.status === 404) throw new LlmError('model', 'Model not found for this key. Open Settings and type a model name such as gemini-flash-latest.');
     if (res.status === 429) throw new LlmError('quota', 'Free quota reached. Try again later.');
     if (res.status === 503) throw new LlmError('busy', 'The AI server is busy. Try again later.');
     throw new LlmError('http', `Request failed (${res.status})${msg ? ': ' + msg.slice(0, 120) : ''}`);

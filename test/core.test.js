@@ -446,3 +446,18 @@ describe('multiple rounds a day', () => {
     expect(upcomingWords(ws, 100).map((w) => w.id)).toEqual(['b']);
   });
 });
+
+describe('model fallback', () => {
+  const okRes = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+  test('default model 404 falls back; custom model 404 does not', async () => {
+    const urls = [];
+    const f = async (u) => { urls.push(u); return u.includes('flash-lite') ? { ok: false, status: 404, json: async () => ({}) } : okRes; };
+    expect(await geminiCall({ key: 'k' }, 'hi', {}, f)).toBe('ok');
+    expect(urls.length).toBe(2);
+    expect(urls[1]).toContain('gemini-flash-latest');
+    const u2 = [];
+    const g = async (u) => { u2.push(u); return { ok: false, status: 404, json: async () => ({}) }; };
+    await expect(geminiCall({ key: 'k', model: 'x' }, 'hi', {}, g)).rejects.toThrow();
+    expect(u2.length).toBe(1);
+  });
+});
