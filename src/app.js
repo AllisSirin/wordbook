@@ -4,7 +4,7 @@ import { candidates } from './lemma.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
 import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
-import { speak, canSpeak } from './speech.js';
+import { speak, canSpeak, unlockSpeech } from './speech.js';
 import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
 import { runSync, SyncError } from './sync.js';
@@ -16,6 +16,7 @@ import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
+unlockSpeech();
 function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
 const rawBackend = idbBackend();
 let muted = false;
@@ -439,6 +440,26 @@ function renderReader() {
   renderEnd();
 }
 
+function refreshKnown() {
+  const tokens = tokenize(state.text.body);
+  const hits = phraseHits(tokens);
+  let k = 0;
+  tokens.forEach((tk, i) => {
+    if (tk.type !== 'word') return;
+    const el = state.ws[k++];
+    if (el) el.classList.toggle('known', isKnown(tk.text) || hits.has(i));
+  });
+}
+
+function closeKeepingPlace(anchor) {
+  state.restoring = true;
+  closeSheet();
+  const back = () => scrollToPos(anchor.pos, anchor.off);
+  back();
+  requestAnimationFrame(back);
+  setTimeout(() => { back(); state.restoring = false; }, 250);
+}
+
 async function renderEnd() {
   const t = state.text;
   const texts = await store.texts();
@@ -728,7 +749,7 @@ function buildLookupSheet(ctx, data) {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
-  const afterSave = async (msg) => { toast(msg); await refreshSaved(); renderReader(); refreshBadge(); closeSheet(); };
+  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); };
   $('btn-later').onclick = async () => {
     const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
@@ -739,6 +760,7 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
+    const anchor = firstVisible();
     const asRef = $('lk-asref').checked;
     const picU = asRef ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
     let img = '';
@@ -748,9 +770,9 @@ function buildLookupSheet(ctx, data) {
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     toast((r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
-    renderReader();
+    refreshKnown();
     refreshBadge();
-    closeSheet();
+    closeKeepingPlace(anchor);
   };
   const sw = document.querySelector('#sheet-body [data-say]');
   if (sw) sw.onclick = () => say(ctx.phrase, 'en');

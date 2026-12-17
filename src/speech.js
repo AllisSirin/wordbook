@@ -49,3 +49,12 @@ export function speak(text, { lang = 'en', accent = 'US', rate = 0.95, onFail } 
   try { speechSynthesis.resume(); } catch {}
   return true;
 }
+
+export function unlockSpeech() {
+  if (!canSpeak()) return;
+  const once = () => {
+    document.removeEventListener('pointerdown', once, true);
+    try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
+  };
+  document.addEventListener('pointerdown', once, true);
+}
