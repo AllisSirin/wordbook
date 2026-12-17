@@ -784,13 +784,6 @@ function editWord(w, li) {
       $('ed-ctx').value = w.ctx || '';
       $('ed-review').checked = !!w.review;
       paintPhoto(await store.getMeta('img:' + w.key, ''));
-      $('ed-file').onchange = async () => {
-        const f = $('ed-file').files[0];
-        if (!f) return;
-        try { photo = await shrinkImage(f); paintPhoto(photo); } catch { toast('Could not read that picture.'); }
-        $('ed-file').value = '';
-      };
-      $('ed-add').onclick = () => $('ed-file').click();
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
     }
     const done = (ok) => { dlg.hidden = true; document.body.appendChild(dlg); resolve(ok); };
@@ -906,10 +899,6 @@ async function koCandidates(w) {
   return { list, error: dict && !dict.ok ? dict.error : '' };
 }
 
-function refExtraHtml() {
-  return `<div class="photo-row"><button type="button" class="soft" id="kr-add">${ic('plus')}<span>Photo</span></button><img id="kr-photo" class="thumb" alt="" hidden><button type="button" class="soft" id="kr-rm" hidden>${ic('x')}<span>Remove</span></button><input id="kr-file" type="file" accept="image/*" hidden></div>`;
-}
-
 async function koLookup(w) {
   const seq = ++state.lookupSeq;
   const box = $('ko-result');
@@ -928,22 +917,11 @@ async function koLookup(w) {
       : `<p class="muted">${none}</p>`}
     ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    ${isRef ? refExtraHtml() : ''}
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}${isRef ? `<button id="ko-later" title="Save only the name and look it up later">${ic('search')}<span>Later</span></button>` : ''}${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
   if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 브랜드, 음식, 작품, 양식 중 무엇인지도 알려 주세요: ${w}`);
-  if ($('kr-add')) {
-    $('kr-add').onclick = () => $('kr-file').click();
-    $('kr-rm').onclick = () => { koCur.photo = ''; $('kr-photo').hidden = true; $('kr-rm').hidden = true; };
-    $('kr-file').onchange = async () => {
-      const f = $('kr-file').files[0];
-      if (!f) return;
-      try { koCur.photo = await shrinkImage(f); $('kr-photo').src = koCur.photo; $('kr-photo').hidden = false; $('kr-rm').hidden = false; } catch { toast('Could not read that picture.'); }
-      $('kr-file').value = '';
-    };
-  }
   $('ko-meaning').addEventListener('input', sync);
   box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', sync));
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
@@ -977,7 +955,7 @@ async function koSave() {
   const cat = koRememberCat();
   const isRef = koKind === 'ref';
   const ref = isRef ? { rtype: guessRefType(...picks.map((x) => x.text), meaning), ctx: '', url: (picks.find((x) => x.url) || {}).url || '', review: false, pending: false } : null;
-  let img = isRef ? koCur.photo || '' : '';
+  let img = '';
   if (isRef && !img) {
     const u = (picks.find((x) => x.img) || {}).img;
     if (u) { try { img = await fetchShrunk(u); } catch { toast('The picture could not be saved.'); } }

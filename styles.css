@@ -229,3 +229,5 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .actions .grow { flex: 1 1 120px; }
 .cand .thumb { width: 44px; height: 44px; float: left; margin: 0 8px 0 0; }
+#edit-form .chk { display: flex; flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: inherit; }
+#edit-form .chk input { width: 20px; height: 20px; flex: none; }
