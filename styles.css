@@ -203,3 +203,8 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 .settings { grid-template-columns: minmax(0, 1fr); }
 .field .row { flex-wrap: wrap; }
 .field .row > input { flex: 1 1 140px; }
+#ko-result .cand { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; cursor: pointer; }
+#ko-result .cand input { margin-top: 5px; flex: none; }
+#ko-result .cand.weak { opacity: .7; }
+#ko-result .cand:has(input:checked) { border-color: var(--accent); background: var(--sel); }
+#ko-result .meaning { width: 100%; margin: 8px 0; }

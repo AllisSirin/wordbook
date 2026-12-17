@@ -744,41 +744,71 @@ $('ko-word').addEventListener('keydown', (e) => {
   if (w) koLookup(w);
 });
 
+const KO_SRC = { mine: 'Saved', ai: 'AI, check it', dict: 'Dictionary', wiki: 'Wikipedia', mt: 'Machine translation' };
+const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
+async function koCandidates(w) {
+  const [ai, dict, saved] = await Promise.all([
+    hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : null,
+    lookup(w, 'ko'),
+    store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())),
+  ]);
+  const list = [];
+  const seen = new Set();
+  const add = (src, def, pos = '') => {
+    const t = String(def || '').trim();
+    if (!t || seen.has(t)) return;
+    seen.add(t);
+    list.push({ src, text: t, pos: src === 'mt' || src === 'wiki' ? '' : pos });
+  };
+  if (saved) add('mine', saved.meaning, saved.pos);
+  if (ai && ai.ok) ai.senses.forEach((x) => add('ai', x.def, x.pos));
+  if (dict && dict.ok) {
+    const order = { dict: 0, wiki: 1, mt: 2 };
+    [...dict.senses].sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
+  }
+  return { list, error: dict && !dict.ok ? dict.error : '' };
+}
+
 async function koLookup(w) {
   const seq = ++state.lookupSeq;
-  let r = null;
-  if (hasKey(state.settings)) {
-    try { r = await aiKoWord(state.settings, w); } catch (e) { r = null; state.koErr = e.message; }
-  }
-  if (!r) r = await lookup(w, 'ko');
-  if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
-  koCur = { word: w, result: r };
   const box = $('ko-result');
   box.hidden = false;
-  const first = r.ok ? r.senses[0] : null;
+  box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
+  const { list, error } = await koCandidates(w);
+  if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
+  koCur = { word: w, cands: list };
+  const pre = list.findIndex((x) => x.src !== 'mt');
+  const onlyMt = list.length > 0 && pre < 0;
   box.innerHTML = `<div class="word">${esc(w)}</div>
-    ${r.ok ? `<div class="sense"><span class="pos">${esc(first.pos)}</span>${esc(first.def)}</div>
-      ${r.senses.length > 1 ? `<details><summary>More meanings (${r.senses.length - 1})</summary>${senseHtml(r.senses.slice(1), 8)}</details>` : ''}`
-      : `<p class="muted">${NOTE[r.error] || NOTE.notfound} Type your own meaning below, or check Naver.</p>`}
-    <input class="meaning" id="ko-meaning" placeholder="${r.ok ? 'Edit the meaning (optional)' : 'Type the meaning'}" value="${r.ok ? esc(first.def) : ''}" autocomplete="off">
+    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="radio" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span></span></label>`).join('')}</div>`
+      : `<p class="muted">${NOTE[error] || NOTE.notfound}</p>`}
+    ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
+    <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Or type your own meaning' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
+  const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
-  const mi = $('ko-meaning');
-  if (mi) mi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
+  $('ko-meaning').addEventListener('input', () => {
+    if ($('ko-meaning').value.trim()) box.querySelectorAll('input[name=ko-pick]').forEach((r) => { r.checked = false; });
+    sync();
+  });
+  box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', () => { $('ko-meaning').value = ''; sync(); }));
+  $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
+  sync();
 }
 
 async function koSave() {
   const w = $('ko-word').value.trim();
   if (!w) return;
-  if (!koCur || koCur.word !== w) { await koLookup(w); }
-  const r = koCur.result;
+  if (!koCur || koCur.word !== w) { await koLookup(w); return; }
   const my = $('ko-meaning')?.value.trim();
-  const meaning = my || (r.ok ? r.senses[0].def : '');
-  if (!meaning) { $('ko-meaning')?.focus(); return toast('Type a meaning.'); }
+  const picked = $('ko-result').querySelector('input[name=ko-pick]:checked');
+  const c = picked ? koCur.cands[Number(picked.value)] : null;
+  const meaning = my || (c ? c.text : '');
+  if (!meaning) return toast('Pick a meaning or type one.');
   const cat = pickerValue('ko-cat');
   koCat = cat;
   try { localStorage.setItem('wb-kocat', cat); } catch {}
-  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '', book: cat });
+  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: my ? '' : c ? c.pos : '', book: cat });
   toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
   $('ko-word').value = '';
   $('ko-result').hidden = true;
