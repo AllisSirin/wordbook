@@ -304,3 +304,50 @@ export async function lookupKorean(raw, fetchFn = fetch) {
 export function lookup(raw, lang, fetchFn, opts) {
   return lang === 'ko' ? lookupKorean(raw, fetchFn) : lookupEnglish(raw, fetchFn, opts);
 }
+
+const normT = (x) => String(x || '').toLowerCase().replace(/[\s\-_.·'’"()]/g, '');
+
+export function refPick(json, query, wlang) {
+  const pages = (json && json.query && json.query.pages) || [];
+  const q = normT(query);
+  const out = [];
+  for (const p of pages.slice().sort((a, b) => (a.index || 0) - (b.index || 0))) {
+    const t = String(p.title || '');
+    const tn = normT(t.replace(/\(.*?\)/g, '').replace(/,?\s+(inc|corp|co|ltd|llc|plc)\.?$/i, ''));
+    const ex = String(p.extract || '').replace(/\s+/g, ' ').trim();
+    const desc = String(p.description || '').trim();
+    if (!q || tn !== q) continue;
+    if (/may refer to|referred to by the same term|동음이의|disambiguation|를 가리킨다|다음과 같은 뜻/i.test(ex.slice(0, 120) + ' ' + desc)) continue;
+    if (!desc && !ex) continue;
+    const first = ex.length > 160 ? (ex.slice(0, 160).replace(/[^.。다]*$/, '') || ex.slice(0, 160)) : ex;
+    out.push({ title: t, desc, text: desc || first, extract: first, wlang, url: `https://${wlang}.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}` });
+  }
+  return out;
+}
+
+const refMemo = new Map();
+export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']) {
+  const q = String(raw || '').trim();
+  if (!q || q.length > 60) return [];
+  const mk = fetchFn === fetch ? `${langs.join()}:${q.toLowerCase()}` : '';
+  if (mk && refMemo.has(mk)) return refMemo.get(mk);
+  const res = await lookupReferenceRaw(q, fetchFn, langs);
+  if (mk && res.length) refMemo.set(mk, res);
+  return res;
+}
+
+async function lookupReferenceRaw(q, fetchFn, langs) {
+  const base = (wl) => `https://${wl}.wikipedia.org/w/api.php?action=query&prop=extracts%7Cdescription&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*`;
+  const jobs = langs.map(async (wl) => {
+    const run = async (extra) => {
+      try { return refPick(await getJson(fetchFn, base(wl) + extra), q, wl); } catch { return []; }
+    };
+    const [byTitle, bySearch] = await Promise.all([
+      run(`&redirects=1&titles=${encodeURIComponent(q)}`),
+      run(`&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&exlimit=5`),
+    ]);
+    const seen = new Set();
+    return [...byTitle, ...bySearch].filter((x) => !seen.has(x.title) && seen.add(x.title)).slice(0, 2);
+  });
+  return (await Promise.all(jobs)).flat();
+}

@@ -619,3 +619,23 @@ describe('relay', () => {
     expect(cleanRelayUrl('http://a')).toBe('');
   });
 });
+
+import { refPick, lookupReference } from '../src/dict.js';
+describe('reference lookup', () => {
+  const j = { query: { pages: [
+    { index: 2, title: 'Nike (disambiguation)', extract: 'Nike may refer to:', description: '' },
+    { index: 1, title: 'Nike, Inc.', extract: 'Nike, Inc. is an American company.', description: 'American athletic footwear company' },
+    { index: 3, title: 'Nikon', extract: 'x', description: 'Japanese company' },
+  ] } };
+  test('keeps matching names, drops disambiguation and loose matches', () => {
+    const r = refPick(j, 'Nike', 'en');
+    expect(r.map((x) => x.title)).toEqual(['Nike, Inc.']);
+    expect(r[0].text).toBe('American athletic footwear company');
+    expect(r[0].url).toContain('en.wikipedia.org/wiki/Nike%2C_Inc.');
+  });
+  test('survives bad responses', async () => {
+    expect(refPick(null, 'a', 'en')).toEqual([]);
+    expect(await lookupReference('Nike', async () => { throw new Error('x'); })).toEqual([]);
+    expect(await lookupReference('')).toEqual([]);
+  });
+});

@@ -2,7 +2,7 @@ import { koMeaning } from './dict.js';
 
 const split = (s) => String(s || '').split(/\s*[,;]\s*/).map((x) => x.trim()).filter(Boolean);
 
-export function buildCandidates({ ai, ko, senses = [] }) {
+export function buildCandidates({ ai, ko, senses = [], refs = [] }) {
   const list = [];
   const seen = new Set();
   const add = (label, text, pos = '') => {
@@ -20,6 +20,7 @@ export function buildCandidates({ ai, ko, senses = [] }) {
     if (ko.groups?.length) for (const g of ko.groups.slice(0, 4)) add(ai ? 'Dict' : g.pos || 'Translation', g.words.slice(0, 3).join(', '), g.pos);
     else add('Translation', ko.text);
   }
+  for (const r of refs.slice(0, 3)) add(`Ref · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference');
   if (!list.length) for (const s of senses.slice(0, 2)) add('English', s.def, s.pos);
   return list;
 }

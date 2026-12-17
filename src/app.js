@@ -1,7 +1,7 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupReference, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
@@ -618,6 +618,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
+    <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('link')}<span>Look up as a name or brand</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
@@ -663,6 +664,17 @@ function buildLookupSheet(ctx, data) {
     $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
     if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. Check your connection and try again.');
   };
+  $('btn-ref').onclick = async () => {
+    $('btn-ref').disabled = true;
+    data.refs = await lookupReference(ctx.phrase, fetch, ['en', 'ko']);
+    data.refsDone = true;
+    if (!data.refs.length) toast('No Wikipedia page found for this name.');
+    paintLookup(ctx, data);
+  };
+  const capital = /^[A-Z]/.test(phrase) && !sentence.trimStart().startsWith(phrase);
+  if (capital) {
+    lookupReference(ctx.phrase, fetch, ['en', 'ko']).then((refs) => { if (seq !== state.lookupSeq) return; data.refs = refs; data.refsDone = true; paintLookup(ctx, data); });
+  }
   paintLookup(ctx, data);
 }
 
@@ -685,6 +697,7 @@ function paintLookup(ctx, data) {
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
   if (koMissing) st = 'Korean meaning did not load. ' + st;
   $('lk-retry').hidden = !koMissing;
+  $('lk-ref').hidden = !!data.refsDone;
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -735,7 +748,7 @@ $('ko-word').addEventListener('input', () => {
   clearTimeout(koTimer);
   const w = $('ko-word').value.trim();
   if (!w) { koCur = null; $('ko-result').hidden = true; return; }
-  koTimer = setTimeout(() => koLookup(w), 350);
+  koTimer = setTimeout(() => koLookup(w), 700);
 });
 $('ko-word').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing) return;
@@ -745,16 +758,17 @@ $('ko-word').addEventListener('keydown', (e) => {
   if (w) koLookup(w);
 });
 
-const KO_SRC = { mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
+const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
 async function koCandidates(w) {
   const relay = cleanRelayUrl(state.settings.relay);
-  const [ai, dict, saved, std, open] = await Promise.all([
+  const [ai, dict, saved, std, open, refs] = await Promise.all([
     hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : null,
     lookup(w, 'ko'),
     store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())),
     lookupRelay(relay, w, 'std'),
     lookupRelay(relay, w, 'open'),
+    lookupReference(w, fetch, ['ko', 'en']),
   ]);
   const list = [];
   const seen = new Set();
@@ -762,17 +776,18 @@ async function koCandidates(w) {
     const t = String(def || '').trim();
     if (!t || seen.has(t)) return;
     seen.add(t);
-    list.push({ src, text: t, pos: src === 'mt' || src === 'wiki' ? '' : pos });
+    list.push({ src, text: t, pos: src === 'mt' ? '' : pos });
   };
   if (saved) add('mine', saved.meaning, saved.pos);
   std.forEach((x) => add('std', x.def, x.pos));
   if (ai && ai.ok) ai.senses.forEach((x) => add('ai', x.def, x.pos));
   if (dict && dict.ok) {
     const order = { dict: 0, wiki: 1, mt: 2 };
-    [...dict.senses].sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
+    dict.senses.filter((x) => koSrcOf(x) !== 'wiki').sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
   }
   open.forEach((x) => add('open', x.def, x.pos));
-  const rank = { mine: 0, std: 1, ai: 2, dict: 3, open: 4, wiki: 5, mt: 6 };
+  refs.forEach((r) => add('ref', r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference'));
+  const rank = { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
   list.sort((a, b) => rank[a.src] - rank[b.src]);
   return { list, error: dict && !dict.ok ? dict.error : '' };
 }
@@ -785,7 +800,7 @@ async function koLookup(w) {
   const { list, error } = await koCandidates(w);
   if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
   koCur = { word: w, cands: list };
-  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open');
+  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && x.src !== 'ref');
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="radio" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span></span></label>`).join('')}</div>`
