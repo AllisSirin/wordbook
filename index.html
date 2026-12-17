@@ -132,7 +132,7 @@
   <button data-tab="settings"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Settings</span></button>
 </nav>
 <script type="module" src="src/app.js"></script>
-<dialog id="edit-dlg"><form method="dialog" id="edit-form">
+<div id="edit-dlg" hidden><form id="edit-form">
   <h2 id="ed-title">Edit</h2>
   <label>Word<input id="ed-word" autocomplete="off"></label>
   <label>Meaning<textarea id="ed-meaning" rows="3"></textarea></label>
@@ -140,6 +140,6 @@
   <datalist id="ed-books"></datalist>
   <label id="ed-chap-l">Chapter<input id="ed-chap" autocomplete="off"></label>
   <div class="actions"><button type="button" class="btn" id="ed-cancel">Cancel</button><button class="primary" id="ed-save" type="submit">Save</button></div>
-</form></dialog>
+</form></div>
 </body>
 </html>

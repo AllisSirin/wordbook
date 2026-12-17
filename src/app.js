@@ -657,7 +657,7 @@ function paintLookup(ctx, data) {
 }
 
 /* ---------- edit dialog (all words) ---------- */
-function editWord(w) {
+function editWord(w, li) {
   return new Promise(async (resolve) => {
     const dlg = $('edit-dlg');
     const all = await store.words();
@@ -668,7 +668,7 @@ function editWord(w) {
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
     $('ed-title').textContent = w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
-    const done = (ok) => { dlg.onclose = null; if (dlg.open) dlg.close(); resolve(ok); };
+    const done = (ok) => { dlg.hidden = true; document.body.appendChild(dlg); resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
@@ -682,13 +682,15 @@ function editWord(w) {
       await store.updateWord(w);
       done(true);
     };
-    dlg.onclose = () => resolve(false);
-    dlg.showModal();
+    li.appendChild(dlg);
+    dlg.hidden = false;
+    $('ed-meaning').focus();
   });
 }
 
 /* ---------- korean quick tab ---------- */
 let koCat = '';
+let koAdding = false;
 try { koCat = localStorage.getItem('wb-kocat') || ''; } catch {}
 let koTimer;
 let koCur = null;
@@ -753,7 +755,21 @@ async function renderKoRecent() {
   const all = (await store.words()).filter((w) => w.lang === 'ko');
   const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
   if (koCat && !cats.includes(koCat)) cats.push(koCat);
-  $('ko-cats').innerHTML = '<span class="muted">Category</span>' + cats.map((c) => `<button type="button" class="chip${c === koCat ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') + '<button type="button" class="chip dim" data-newcat>+ New</button>';
+  $('ko-cats').innerHTML = '<span class="muted">Category</span>' + cats.map((c) => `<button type="button" class="chip${c === koCat ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') + `${koAdding ? '<input id="ko-newcat" class="chip-in" placeholder="New category, Enter" autocomplete="off">' : '<button type="button" class="chip dim" data-newcat>+ New</button>'}`;
+  const ni = $('ko-newcat');
+  if (ni) {
+    ni.focus();
+    ni.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { koAdding = false; renderKoRecent(); }
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      const n = ni.value.trim();
+      koAdding = false;
+      if (n) { koCat = n; try { localStorage.setItem('wb-kocat', koCat); } catch {} }
+      renderKoRecent();
+    });
+    ni.addEventListener('blur', () => { if (koAdding) { koAdding = false; renderKoRecent(); } });
+  }
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
@@ -763,8 +779,8 @@ async function renderKoRecent() {
 $('ko-cats').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.hasAttribute('data-newcat')) { const n = prompt('New category'); if (!n || !n.trim()) return; koCat = n.trim(); }
-  else koCat = koCat === b.dataset.cat ? '' : b.dataset.cat;
+  if (b.hasAttribute('data-newcat')) { koAdding = true; renderKoRecent(); return; }
+  koCat = koCat === b.dataset.cat ? '' : b.dataset.cat;
   try { localStorage.setItem('wb-kocat', koCat); } catch {}
   renderKoRecent();
 });
@@ -774,7 +790,7 @@ $('ko-recent').addEventListener('click', async (e) => {
   if (!id) return;
   const w = (await store.words()).find((x) => x.id === id);
   if (!w) return;
-  if (e.target.closest('[data-edit]')) { if (await editWord(w)) renderKoRecent(); return; }
+  if (e.target.closest('[data-edit]')) { if (await editWord(w, e.target.closest('li'))) renderKoRecent(); return; }
   if (!e.target.closest('[data-del]') || !confirm(`Delete “${w.word}”?`)) return;
   await store.deleteWord(id);
   renderKoRecent();
@@ -848,20 +864,8 @@ $('w-list').addEventListener('click', async (e) => {
     renderWords();
     refreshBadge();
   }
-  if (btn.dataset.act === 'group') {
-    const b = prompt('Book (empty = none)', bookOf(w));
-    if (b === null) return;
-    const c = prompt('Chapter (empty = none)', chapterOf(w));
-    if (c === null) return;
-    w.book = b.trim();
-    w.chapter = c.trim();
-    delete w.group;
-    await store.updateWord(w);
-    await refreshSaved();
-    renderWords();
-    return;
-  }
-  if (btn.dataset.act === 'edit') { if (await editWord(w)) { await refreshSaved(); renderWords(); } }
+  if (btn.dataset.act === 'group') { if (await editWord(w, btn.closest('li'))) { await refreshSaved(); renderWords(); } return; }
+  if (btn.dataset.act === 'edit') { if (await editWord(w, btn.closest('li'))) { await refreshSaved(); renderWords(); } }
 });
 
 $('set-limit').addEventListener('change', async () => {

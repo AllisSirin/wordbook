@@ -181,7 +181,7 @@ export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}
 }
 
 const KO_JUNK = /IPA|발음\s*:|\(표준어|\(경상|\(전라|\[[^\]]*[ɛəʌɯɐɔʰ̩͈][^\]]*\]/;
-const KO_META = /^(어원|파생어|합성어|유의어|반의어|관련|참고|발음|IPA|상위어|하위어|속담|활용|번역|같이 보기)/;
+const KO_META = /^(문형|어원|파생어|합성어|유의어|반의어|관련|참고|발음|IPA|상위어|하위어|속담|활용|번역|같이 보기)/;
 
 export function parseKoExtract(text) {
   const t = String(text || '');
@@ -221,7 +221,7 @@ export function parseKoExtract(text) {
     block.push(line);
   }
   flush();
-  const good = senses.filter((x) => !/^같이 보기/.test(x.pos));
+  const good = senses.filter((x) => !/^(같이 보기|어원|발음)/.test(x.pos));
   return good.length ? { phonetic: '', audio: '', senses: good.slice(0, 12) } : null;
 }
 
@@ -231,9 +231,31 @@ export function koCandidates(word) {
   const add = (x) => { if (x && x.length > 1 && !out.includes(x)) out.push(x); };
   if (/(했다|해요|했어요|합니다|하는|한)$/.test(w) && w.length > 2) add(w.replace(/(했다|해요|했어요|합니다|하는|한)$/, '하다'));
   if (!w.endsWith('다')) add(w + '다');
+  const last = w.charCodeAt(w.length - 1) - 0xac00;
+  if (w.length > 1 && last >= 0 && last < 11172 && last % 28 === 16) add(w.slice(0, -1) + String.fromCharCode(0xac00 + last - 16) + '다');
   const j = w.replace(/(으로|에서|에게|이다|은|는|이|가|을|를|에|의|도|과|와|로)$/, '');
   if (j !== w && j.length >= 2) add(j);
   return out.slice(0, 4);
+}
+
+export function koStems(word) {
+  const w = word.trim();
+  const out = [];
+  const m = w.match(/^(.{2,}?)(스럽다|롭다|스러운|적인|적으로|적|하게|히|성|화|들|님|하다|되다|시키다)$/);
+  if (m) out.push(m[1], m[1] + '하다');
+  return out.filter((x) => x.length > 1 && x !== w);
+}
+
+export function koWikiPick(json, word) {
+  const pages = (json && json.query && json.query.pages) || [];
+  const stem = word.replace(/(스럽다|롭다|적인|적으로|적|하다|되다|다)$/, '') || word;
+  for (const p of pages) {
+    const t = String(p.title || '');
+    const ex = String(p.extract || '').replace(/\s+/g, ' ').trim();
+    if (!ex || /동음이의|may refer|다음과 같|를 가리킨다|를 의미할 수/.test(ex.slice(0, 80)) || (t !== word && t !== stem)) continue;
+    return { title: t, text: ex.length > 220 ? ex.slice(0, 220).replace(/[^.。]*$/, '') || ex.slice(0, 220) : ex };
+  }
+  return null;
 }
 
 export async function lookupKorean(raw, fetchFn = fetch) {
@@ -253,10 +275,28 @@ export async function lookupKorean(raw, fetchFn = fetch) {
       if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
     }
   }
+  for (const cand of koStems(word)) {
+    try {
+      const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(cand)}&format=json&formatversion=2&origin=*`);
+      const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
+      if (parsed) {
+        const sfx = word.slice(cand.replace(/하다$/, '').length);
+        parsed.senses = parsed.senses.map((x) => ({ ...x, def: x.def }));
+        return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: `${cand} + ${sfx}`, def: '' }, ...parsed.senses].filter((x) => x.def) };
+      }
+    } catch { net = true; }
+  }
+  for (const q of [word, ...koStems(word)]) {
+    try {
+      const json = await getJson(fetchFn, `https://ko.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*`);
+      const pick = koWikiPick(json, q);
+      if (pick) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: '위키백과', def: pick.text, example: '' }] };
+    } catch { net = true; }
+  }
   const en = await translateGoogle(word, 'ko', 'en', fetchFn);
   if (en && en.text.toLowerCase() !== word.toLowerCase()) {
     const text = en.groups.length ? en.groups.slice(0, 3).map((g) => g.words.slice(0, 3).join(', ')).join('; ') : en.text;
-    if (text) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: 'English', def: text, example: '' }] };
+    if (text) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: 'machine translation', def: text, example: '' }] };
   }
   return { ok: false, error: net ? 'network' : 'notfound', tried: [word] };
 }
