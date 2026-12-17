@@ -4,7 +4,9 @@ import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
-import { hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
+import { renderMd } from '../src/md.js';
+import { buildCandidates, joinMeanings } from '../src/cands.js';
+import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
@@ -283,7 +285,7 @@ describe('google gtx 영한', () => {
 describe('구문별 해석 질문', () => {
   test('끊어서 해석, 짚을 점, 전체 번역을 요구한다', () => {
     const p = aiPrompt({ mode: 'grammar', text: 'He ended up giving in to her.', context: 'Ctx.' });
-    for (const k of ['구(phrase)와 절(clause)', '한국어 번역', '관용표현·구동사', '전치사', '전체', '굵은 글씨(**)']) expect(p).toContain(k);
+    for (const k of ['구(phrase)와 절(clause)', '한국어 번역', '관용표현·구동사', '전치사', '전체', '서론이나 인사말 없이']) expect(p).toContain(k);
     expect(ASK_MODES.grammar.label).toBe('구문별 해석');
   });
 });
@@ -312,7 +314,7 @@ describe('llm (Gemini)', () => {
   });
   test('aiWord 는 필드를 정리해 돌려준다', async () => {
     const r = await aiWord(cfg, { word: 'running', sentence: 'She was running.' }, reply({ lemma: 'Run', pos: '동사', meaning: ' 달리다 ', other: '운영하다', note: '' }));
-    expect(r).toEqual({ lemma: 'run', pos: '동사', meaning: '달리다', other: '운영하다', note: '' });
+    expect(r).toEqual({ lemma: 'run', pos: '동사', meaning: '달리다', basic: '', other: '운영하다', note: '' });
     await expect(aiWord(cfg, { word: 'x' }, reply({ pos: 'a' }))).rejects.toThrow();
   });
   test('aiKoWord 는 사전 결과 꼴로 돌려준다', async () => {
@@ -329,5 +331,63 @@ describe('llm (Gemini)', () => {
     expect(await code(st(429, 'quota'))).toBe('quota');
     expect(await code(async () => { throw new Error('x'); })).toBe('network');
     expect(await code(async () => ({ ok: true, json: async () => ({ candidates: [] }) }))).toBe('empty');
+  });
+});
+
+describe('읽기 좋은 결과 · 뜻 고르기 · 빠른 응답', () => {
+  test('renderMd: 제목·굵게·목록·구분선, HTML 은 이스케이프', () => {
+    const h = renderMd('### 1. 구조\n* **주어:** `He`\n  * 하위 <b>x</b>\n---\n> 참고\n1. 첫째\n일반 줄');
+    expect(h).toContain('<h4>1. 구조</h4>');
+    expect(h).toContain('<b>주어:</b> <code>He</code>');
+    expect(h).toContain('margin-left:14px');
+    expect(h).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(h).toContain('<hr>');
+    expect(h).toContain('<blockquote>참고</blockquote>');
+    expect(h).toContain('<p class="num">1. 첫째</p>');
+    expect(h).not.toContain('**');
+    expect(renderMd('<script>alert(1)</script>')).not.toContain('<script>');
+  });
+  test('buildCandidates: 문맥 뜻이 맨 위, 기본·다른 뜻, 중복 제거', () => {
+    const ai = { meaning: '운영하다', basic: '달리다', other: '흐르다, 달리다', pos: '동사' };
+    const ko = { text: '달리다', groups: [{ pos: '명사', words: ['달리기', '연속', '득점', 'x'] }] };
+    const c = buildCandidates({ ai, ko, senses: [] });
+    expect(c.map((x) => [x.label, x.text])).toEqual([['이 문맥', '운영하다'], ['기본 뜻', '달리다'], ['다른 뜻', '흐르다'], ['사전', '달리기, 연속, 득점']]);
+    expect(buildCandidates({ ai: null, ko: { text: '안녕', groups: [] }, senses: [] })[0].text).toBe('안녕');
+    expect(buildCandidates({ ai: null, ko: null, senses: [{ pos: 'n', def: 'a fruit' }] })[0]).toEqual({ label: '영영', text: 'a fruit', pos: 'n' });
+    expect(joinMeanings(['달리다', '운영하다'], ' 흐르다 ')).toBe('달리다 / 운영하다 / 흐르다');
+    expect(joinMeanings([], '')).toBe('');
+  });
+  test('이미 있는 단어에 새 뜻을 더한다', async () => {
+    const s = createStore(memoryBackend(), () => 1);
+    await s.saveWord({ lang: 'en', word: 'run', meaning: '달리다', sentence: 'I run.' });
+    const b = await s.saveWord({ lang: 'en', word: 'run', meaning: '운영하다', sentence: 'They run a shop.' });
+    expect(b.addedMeaning).toBe(true);
+    expect(b.word.meaning).toBe('달리다 / 운영하다');
+    const c = await s.saveWord({ lang: 'en', word: 'run', meaning: '운영하다', sentence: 'x.' });
+    expect(c.addedMeaning).toBe(false);
+    expect(c.word.meaning).toBe('달리다 / 운영하다');
+  });
+  test('생각 시간 끄기 요청, 거부되면 빼고 재시도', async () => {
+    const bodies = [];
+    const f = async (url, init) => {
+      const b = JSON.parse(init.body);
+      bodies.push(b);
+      if (b.generationConfig.thinkingConfig) return { ok: false, status: 400, clone() { return this; }, json: async () => ({ error: { message: 'thinking not supported' } }) };
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+    };
+    expect(await geminiCall({ key: 'K' }, 'hi', {}, f)).toBe('ok');
+    expect(bodies.length).toBe(2);
+    expect(bodies[0].generationConfig.thinkingConfig.thinkingBudget).toBe(0);
+    expect(bodies[1].generationConfig.thinkingConfig).toBeUndefined();
+  });
+  test('스트리밍은 조각이 올 때마다 전체 글을 넘긴다', async () => {
+    const enc = new TextEncoder();
+    const chunks = ['data: {"candidates":[{"content":{"parts":[{"text":"안"}]}}]}\n\ndata: {"candidates":[{"content":{"parts":[{"te', 'xt":"녕"}]}}]}\n\n'];
+    let i = 0;
+    const f = async () => ({ ok: true, status: 200, body: { getReader: () => ({ read: async () => (i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true }) }) } });
+    const seen = [];
+    const full = await geminiStream({ key: 'K' }, 'x', (t) => seen.push(t), f);
+    expect(seen).toEqual(['안', '안녕']);
+    expect(full).toBe('안녕');
   });
 });

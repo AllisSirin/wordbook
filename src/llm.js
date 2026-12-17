@@ -12,21 +12,24 @@ export function hasKey(cfg) {
   return !!(cfg && cfg.key && cfg.key.trim());
 }
 
-export async function geminiCall(cfg, prompt, { json = false } = {}, fetchFn = fetch) {
-  if (!hasKey(cfg)) throw new LlmError('nokey', 'API 키가 없어요.');
+async function post(cfg, endpoint, body, fetchFn) {
   const model = (cfg.model || DEFAULT_MODEL).trim();
-  let res;
-  try {
-    res = await fetchFn(`${BASE}${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key.trim() },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, ...(json ? { responseMimeType: 'application/json' } : {}) },
-      }),
-    });
-  } catch {
-    throw new LlmError('network', '연결하지 못했어요.');
+  const url = `${BASE}${encodeURIComponent(model)}:${endpoint}`;
+  const send = async (b) => {
+    try {
+      return await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key.trim() }, body: JSON.stringify(b) });
+    } catch {
+      throw new LlmError('network', '연결하지 못했어요.');
+    }
+  };
+  let res = await send(body);
+  if (res.status === 400 && body.generationConfig?.thinkingConfig) {
+    let msg = '';
+    try { msg = (await res.clone().json())?.error?.message || ''; } catch {}
+    if (/think/i.test(msg)) {
+      const { thinkingConfig, ...rest } = body.generationConfig;
+      res = await send({ ...body, generationConfig: rest });
+    }
   }
   if (!res.ok) {
     let msg = '';
@@ -37,10 +40,64 @@ export async function geminiCall(cfg, prompt, { json = false } = {}, fetchFn = f
     if (res.status === 429) throw new LlmError('quota', '무료 사용 한도에 도달했어요. 잠시 뒤 다시 해 보세요.');
     throw new LlmError('http', `요청에 실패했어요 (${res.status}).`);
   }
-  const data = await res.json();
-  const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+  return res;
+}
+
+function bodyOf(prompt, { json = false, max } = {}) {
+  return {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.2,
+      thinkingConfig: { thinkingBudget: 0 },
+      ...(max ? { maxOutputTokens: max } : {}),
+      ...(json ? { responseMimeType: 'application/json' } : {}),
+    },
+  };
+}
+
+const textOf = (data) => (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+
+export async function geminiCall(cfg, prompt, opts = {}, fetchFn = fetch) {
+  if (!hasKey(cfg)) throw new LlmError('nokey', 'API 키가 없어요.');
+  const res = await post(cfg, 'generateContent', bodyOf(prompt, opts), fetchFn);
+  const text = textOf(await res.json()).trim();
   if (!text) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
   return text;
+}
+
+export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
+  if (!hasKey(cfg)) throw new LlmError('nokey', 'API 키가 없어요.');
+  const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn);
+  if (!res.body || !res.body.getReader) {
+    const t = textOf(await res.json()).trim();
+    if (!t) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
+    onText(t);
+    return t;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let full = '';
+  const eat = (line) => {
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    try {
+      const t = textOf(JSON.parse(payload));
+      if (t) { full += t; onText(full); }
+    } catch {}
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const l of lines) eat(l.replace(/\r$/, ''));
+  }
+  if (buf) eat(buf.replace(/\r$/, ''));
+  if (!full.trim()) throw new LlmError('empty', '답이 비어 있어요. 다시 시도해 주세요.');
+  return full;
 }
 
 export function parseJson(text) {
@@ -66,7 +123,7 @@ export function wordPrompt({ word, sentence, context }) {
     context && context !== sentence ? `앞뒤 문맥: ${context}` : '',
     '',
     '다음 JSON 한 개만 출력하세요. 다른 글은 쓰지 마세요.',
-    '{"lemma":"사전 표제어(기본형, 소문자)","pos":"품사(한국어, 예: 동사)","meaning":"이 문맥에서의 뜻(짧게)","other":"자주 쓰이는 다른 뜻 1~2개(쉼표로 구분, 없으면 빈 문자열)","note":"뉘앙스나 쓰임 한 줄(없으면 빈 문자열)"}',
+    '{"lemma":"사전 표제어(기본형, 소문자)","pos":"품사(한국어, 예: 동사)","meaning":"이 문맥에서의 뜻(짧은 낱말이나 구)","basic":"이 낱말의 가장 기본적인 뜻(문맥 뜻과 같으면 빈 문자열)","other":"자주 쓰이는 다른 뜻 1~2개(쉼표로 구분, 없으면 빈 문자열)","note":"뉘앙스나 쓰임 한 줄(없으면 빈 문자열)"}',
   ].filter(Boolean).join('\n');
 }
 
@@ -80,16 +137,23 @@ export function koWordPrompt(word) {
   ].join('\n');
 }
 
+const wordCache = new Map();
+
 export async function aiWord(cfg, args, fetchFn) {
-  const j = parseJson(await geminiCall(cfg, wordPrompt(args), { json: true }, fetchFn));
+  const ck = `${cfg.model || ''}|${args.word}|${args.sentence || ''}`;
+  if (wordCache.has(ck)) return wordCache.get(ck);
+  const j = parseJson(await geminiCall(cfg, wordPrompt(args), { json: true, max: 400 }, fetchFn));
   if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', '답을 읽지 못했어요. 다시 시도해 주세요.');
-  return {
+  const out = {
     lemma: String(j.lemma || '').toLowerCase().trim(),
     pos: String(j.pos || '').trim(),
     meaning: j.meaning.trim(),
+    basic: String(j.basic || '').trim(),
     other: String(j.other || '').trim(),
     note: String(j.note || '').trim(),
   };
+  wordCache.set(ck, out);
+  return out;
 }
 
 export async function aiKoWord(cfg, word, fetchFn) {
@@ -100,6 +164,6 @@ export async function aiKoWord(cfg, word, fetchFn) {
   return { ok: true, lemma: word, word, phonetic: '', audio: '', senses };
 }
 
-export function aiAsk(cfg, prompt, fetchFn) {
-  return geminiCall(cfg, prompt, {}, fetchFn);
+export function aiAsk(cfg, prompt, onText, fetchFn) {
+  return geminiStream(cfg, prompt, onText || (() => {}), fetchFn);
 }

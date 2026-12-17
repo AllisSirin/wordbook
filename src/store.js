@@ -66,7 +66,7 @@ export function createStore(backend, now = () => Date.now()) {
         if (sentence && !sentences.some((s) => s.text === sentence)) sentences.push({ text: sentence, textId, textTitle });
         const merged = {
           ...existing,
-          meaning: meaning || existing.meaning,
+          meaning: meaning && !String(existing.meaning).includes(meaning) ? (existing.meaning ? existing.meaning + ' / ' + meaning : meaning) : existing.meaning,
           pos: pos || existing.pos,
           phonetic: phonetic || existing.phonetic,
           surface: surface || existing.surface,
@@ -74,7 +74,7 @@ export function createStore(backend, now = () => Date.now()) {
           sentences,
         };
         await backend.put('words', merged);
-        return { word: merged, created: false };
+        return { word: merged, created: false, addedMeaning: merged.meaning !== existing.meaning };
       }
       const w = {
         id: uid(),
