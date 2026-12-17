@@ -526,6 +526,17 @@ describe('quota fallback', () => {
   });
 });
 
+describe('English definitions are pickable', () => {
+  test('English senses come after Korean ones, up to 3, with the example', () => {
+    const ko = { text: '등대', groups: [] };
+    const senses = [{ pos: 'noun', def: 'a tower with a light', example: 'The lighthouse was lit.' }, { pos: 'noun', def: 'b' }, { pos: 'noun', def: 'c' }, { pos: 'noun', def: 'd' }];
+    const c = buildCandidates({ ko, senses });
+    expect(c.map((x) => x.label)).toEqual(['Translation', 'English', 'English', 'English']);
+    expect(c[1].ex).toBe('The lighthouse was lit.');
+    expect(c[0].text).toBe('등대');
+  });
+});
+
 describe('reference candidates keep the picture', () => {
   test('wiki candidate carries img so English save can store it', () => {
     const c = buildCandidates({ refs: [{ wlang: 'en', title: 'Tokyo', desc: 'capital', url: 'u', img: 'http://x/i.jpg' }] });

@@ -664,13 +664,6 @@ function openAsk({ text, index, mode = 'grammar' }) {
   refresh();
 }
 
-function senseHtml(senses, n = 3) {
-  return senses
-    .slice(0, n)
-    .map((s) => `<div class="sense"><span class="pos">${esc(s.pos)}</span>${esc(s.def)}${s.example ? `<div class="ex">“${esc(s.example)}”</div>` : ''}</div>`)
-    .join('');
-}
-
 const NOTE = {
   network: 'Dictionary unreachable. Use the Naver button or type a meaning.',
   offline: 'Offline, and not looked up before. Tap Later and it fills in when you are back online.',
@@ -687,7 +680,6 @@ function buildLookupSheet(ctx, data) {
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this name in context' : 'Look up this name'}</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
-    <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <label class="chk"><input type="checkbox" id="lk-asref"> Save as a name (brand, place, person…)</label>
@@ -782,7 +774,7 @@ function paintLookup(ctx, data) {
   $('lk-ph').textContent = data.phonetic || '';
   if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference'))) $('lk-asref').checked = true;
   $('lk-cands').innerHTML = data.cands
-    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
+    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
@@ -801,8 +793,6 @@ function paintLookup(ctx, data) {
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
   if (data.saved) sv.innerHTML = `Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Pick another meaning to add it.</span>`;
-  $('lk-en').hidden = !data.senses?.length;
-  if (data.senses?.length) $('lk-en-body').innerHTML = senseHtml(data.senses, 3);
   const w = data.lemma || ctx.phrase;
   $('lk-naver').href = naverUrl(w, ctx.lang);
   if ($('lk-search')) $('lk-search').href = refSearchUrl(ctx.phrase);
