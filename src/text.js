@@ -1,9 +1,12 @@
-const WORD = /[A-Za-z]+(?:['’\u2010\u2011\u2012-][A-Za-z]+)*/g;
+// Hyphens and apostrophes split words ("well-known", "Mary's"); only n't contractions stay whole ("don't").
+const WORD = /[A-Za-z]*n['’]t(?![A-Za-z])|[A-Za-z]+/g;
 
 export function tokenize(text) {
   const out = [];
   let last = 0;
   for (const m of text.matchAll(WORD)) {
+    // the tail of "Mary's", "we'll", "I'm" is not a word of its own
+    if (m[0].length <= 2 && /[A-Za-z]['’]$/.test(text.slice(Math.max(0, m.index - 2), m.index))) continue;
     if (m.index > last) out.push({ type: 'other', text: text.slice(last, m.index), start: last });
     out.push({ type: 'word', text: m[0], start: m.index });
     last = m.index + m[0].length;

@@ -249,7 +249,8 @@ async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   $('text-title').value = text ? text.title : '';
   await renderBookChips(text ? text.book || '' : book);
   $('compose-title').textContent = text ? 'Edit text' : 'New text';
-  $('btn-start').querySelector('span').textContent = text ? 'Save' : 'Save and read';
+  $('btn-start').querySelector('span').textContent = 'Save';
+  $('btn-saveread').hidden = !!text;
   closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
@@ -285,14 +286,20 @@ $('text-list').addEventListener('click', async (e) => {
   }
 });
 
-$('btn-start').addEventListener('click', async () => {
+async function saveCompose(readNow) {
   const body = $('text-body').value;
   if (!body.trim()) return toast('Paste some text first.');
+  const was = state.editing;
   const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: pickerValue('text-book'), body });
   state.editing = false;
   clearForm();
-  openReader(t);
-});
+  if (readNow || was) return openReader(t);
+  showCompose(false);
+  await renderTextList();
+  toast(`Saved “${t.title}”.`);
+}
+$('btn-start').addEventListener('click', () => saveCompose(false));
+$('btn-saveread').addEventListener('click', () => saveCompose(true));
 function clearForm() {
   $('text-body').value = '';
   $('text-title').value = '';
@@ -482,12 +489,17 @@ function handleSelection(e) {
     const sel = window.getSelection();
     const reader = $('reader');
     if (sel && !sel.isCollapsed && reader.contains(sel.anchorNode) && reader.contains(sel.focusNode)) {
-      const phrase = sel.toString().replace(/\s+/g, ' ').trim();
-      if (!phrase || phrase.length > 4000) return;
-      const first = (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode).closest?.('.w');
-      const last = (sel.focusNode.nodeType === 3 ? sel.focusNode.parentElement : sel.focusNode).closest?.('.w');
-      const starts = [first, last].filter(Boolean).map((n) => Number(n.dataset.start));
+      const rawPhrase = sel.toString().replace(/\s+/g, ' ').trim();
+      if (!rawPhrase || rawPhrase.length > 4000) return;
+      const range = sel.getRangeAt(0);
+      const hit = [...reader.querySelectorAll('.w')].filter((n) => range.intersectsNode(n));
+      const starts = hit.map((n) => Number(n.dataset.start));
       const index = starts.length ? Math.min(...starts) : 0;
+      let phrase = rawPhrase;
+      if (hit.length) {
+        const last = hit[hit.length - 1];
+        phrase = state.text.body.slice(index, Number(last.dataset.start) + last.textContent.length).replace(/\s+/g, ' ').trim();
+      }
       sel.removeAllRanges();
       if (isPassage(phrase)) openAsk({ text: phrase, index });
       else openLookup({ phrase, index });

@@ -76,7 +76,7 @@ describe('text', () => {
     const t = "Hello, world! It's well-known — isn't it?\n\nNew para.";
     const toks = tokenize(t);
     expect(toks.map((x) => x.text).join('')).toBe(t);
-    expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['Hello', 'world', "It's", 'well-known', "isn't", 'it', 'New', 'para']);
+    expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['Hello', 'world', 'It', 'well', 'known', "isn't", 'it', 'New', 'para']);
     for (const x of toks) expect(t.slice(x.start, x.start + x.text.length)).toBe(x.text);
   });
   test('sentenceAt 는 해당 문장만', () => {
@@ -542,8 +542,10 @@ describe('gist sync', () => {
     await expect(runSync({ token: 'x', store: s, fetchFn: f })).rejects.toBeInstanceOf(SyncError);
   });
 
-  test('하이픈 단어와 특수 하이픈은 한 단어, normKey 는 하이픈=공백', () => {
-    expect(tokenize('a well-known and self\u2011driving car').filter((t) => t.type === 'word').map((t) => t.text)).toEqual(['a', 'well-known', 'and', 'self\u2011driving', 'car']);
+  test('하이픈과 소유격 어포스트로피는 따로 나누고, n\'t 축약만 한 낱말', () => {
+    const w = (t) => tokenize(t).filter((x) => x.type === 'word').map((x) => x.text);
+    expect(w('a well-known and self\u2011driving car')).toEqual(['a', 'well', 'known', 'and', 'self', 'driving', 'car']);
+    expect(w("Mary's San Pellegrino-style, don't can\u2019t")).toEqual(['Mary', 'San', 'Pellegrino', 'style', "don't", 'can\u2019t']);
     expect(normKey('Well-Known')).toBe('well known');
     expect(normKey('well\u2011known')).toBe(normKey('well known'));
   });
