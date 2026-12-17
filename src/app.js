@@ -1205,7 +1205,7 @@ async function fillFound(w) {
     if (!r || !r.ok) return false;
     const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
     if (!text) return false;
-    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '' };
+    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '' };
   }
   await store.updateWord(w);
   return true;
@@ -1307,6 +1307,8 @@ $('w-list').addEventListener('click', async (e) => {
     if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(w.found.text);
     else { w.pos = w.found.pos || w.pos; w.phonetic = w.found.phonetic || w.phonetic; }
     w.url = w.found.url || w.url;
+    const lem = w.found.lemma;
+    if (lem && lem !== w.word && !(await store.words()).some((x) => x.lang === w.lang && x.id !== w.id && x.word === lem)) { await store.tombstone('w:' + w.key); w.word = lem; w.key = wordKey(w.lang, lem); }
     w.pending = false;
     delete w.found;
     await store.updateWord(w);

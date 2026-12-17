@@ -160,6 +160,15 @@ describe('dict', () => {
     expect(r.lemma).toBe('run');
     expect(calls.filter((u) => u.includes('dictionaryapi'))[0].endsWith('/running')).toBe(true);
   });
+  test('사전에 활용형도 올라 있어도 저장은 원형으로', async () => {
+    const adj = { ok: true, json: async () => [{ word: 'x', phonetics: [], meanings: [{ partOfSpeech: 'adjective', definitions: [{ definition: 'dull' }] }] }] };
+    const make = (words) => async (url) => (words.some((w) => url.endsWith('/' + w)) ? { ok: true, json: async () => (url.endsWith('/interesting') ? adj.json() : enJson) } : { ok: false, status: 404, json: async () => ({}) });
+    const all = ['running', 'run', 'studies', 'study', 'hoping', 'hope', 'hop', 'carried', 'carry', 'wolves', 'wolf', 'children', 'child', 'made', 'make', 'news', 'new', 'water', 'wate', 'bed', 'be', 'feed', 'fee', 'interesting', 'interest', 'evening', 'even', 'interested', 'interest'];
+    const f = make(all);
+    for (const [raw, want] of [['running', 'run'], ['studies', 'study'], ['hoping', 'hope'], ['carried', 'carry'], ['wolves', 'wolf'], ['children', 'child'], ['made', 'make'], ['news', 'news'], ['water', 'water'], ['bed', 'bed'], ['feed', 'feed'], ['interesting', 'interesting'], ['evening', 'evening'], ['interested', 'interested']]) {
+      expect([raw, (await lookupEnglish(raw, f, { google: false })).lemma]).toEqual([raw, want]);
+    }
+  });
   test('네트워크 실패와 없는 단어를 구분', async () => {
     const boom = async () => { throw new Error('x'); };
     expect((await lookupEnglish('zzz', boom)).error).toBe('network');

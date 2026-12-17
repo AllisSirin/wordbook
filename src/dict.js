@@ -1,4 +1,4 @@
-import { candidates } from './lemma.js';
+import { candidates, baseForms } from './lemma.js';
 import { cget, cset, isOffline } from './offline.js';
 
 const DAY = 864e5;
@@ -177,7 +177,10 @@ async function lookupEnglishNet(raw, fetchFn, { google }) {
       }
     }),
   );
-  const found = results.find((r) => r.parsed);
+  const bases = baseForms(raw);
+  const surf = results.find((r) => r.c === first);
+  const adjective = surf && surf.parsed && /(ing|ed)$/.test(first) && surf.parsed.senses[0] && surf.parsed.senses[0].pos === 'adjective';
+  const found = (!adjective && results.find((r) => r.parsed && r.c !== first && bases.includes(r.c))) || results.find((r) => r.parsed);
   if (found) { hit = { lemma: found.c, parsed: found.parsed }; net = false; }
   const lemma = hit ? hit.lemma : first;
   const ko = !google ? null : lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
