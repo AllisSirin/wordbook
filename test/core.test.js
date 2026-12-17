@@ -215,6 +215,10 @@ describe('store', () => {
     expect((await s2.texts()).length).toBe(1);
     await expect(s2.importJson('{"x":1}')).rejects.toThrow();
   });
+  test('날짜 없는 단어가 있어도 CSV 내보내기는 끝까지 된다, 깨진 파일은 알아듣는 오류', async () => {
+    expect(() => toCsv([{ word: 'a', meaning: 'b', lang: 'en' }])).not.toThrow();
+    await expect(createStore(memoryBackend()).importJson('not json')).rejects.toThrow('Not a valid wordbook file.');
+  });
   test('CSV 는 따옴표·쉼표 이스케이프, Anki 는 탭 제거', () => {
     const w = [{ word: 'a,b', meaning: 'say "hi"\nnow', pos: '', phonetic: '', sentence: 'S.', lang: 'en', createdAt: 0 }];
     const csv = toCsv(w);

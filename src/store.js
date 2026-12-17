@@ -196,7 +196,8 @@ export function createStore(backend, now = () => Date.now()) {
     },
 
     async importJson(str) {
-      const data = JSON.parse(str);
+      let data;
+      try { data = JSON.parse(str); } catch { throw new Error('Not a valid wordbook file.'); }
       if (!data || !Array.isArray(data.words)) throw new Error('Not a valid wordbook file.');
       const have = new Map((await backend.all('words')).map((w) => [w.key, w]));
       let added = 0;
@@ -225,7 +226,7 @@ function csvCell(v) {
 
 export function toCsv(words) {
   const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created', 'group'];
-  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, new Date(w.createdAt).toISOString().slice(0, 10), w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '']);
+  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, (Number.isFinite(+w.createdAt) && w.createdAt ? new Date(w.createdAt).toISOString().slice(0, 10) : ''), w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '']);
   return '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 
