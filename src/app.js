@@ -16,7 +16,7 @@ import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
-function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('Speech is not supported in this browser.'); }
+function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
 const rawBackend = idbBackend();
 let muted = false;
 const NOISY = new Set(['settings']);
@@ -69,16 +69,28 @@ async function refreshBadge() {
 }
 
 /* ---------- tabs ---------- */
+try { history.scrollRestoration = 'manual'; } catch {}
+const tabY = {};
 function showTab(name) {
+  const curEl = [...document.querySelectorAll('.tab')].find((s) => !s.hidden);
+  const cur = curEl ? curEl.id.slice(4) : '';
+  if (cur && cur !== name) { if (cur === 'read') savePos(); else tabY[cur] = window.scrollY; }
   try { localStorage.setItem('wb-tab', name); } catch {}
   document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   closeSheet();
-  if (name === 'words' || name === 'settings') renderWords();
-  if (name === 'settings') window.scrollTo(0, 0);
-  if (name === 'review') renderReviewHome();
-  if (name === 'ko') renderKoRecent();
-  if (name === 'read') renderTextList();
+  const jobs = [];
+  if (name === 'words' || name === 'settings') jobs.push(renderWords());
+  if (name === 'review') jobs.push(renderReviewHome());
+  if (name === 'ko') jobs.push(renderKoRecent());
+  if (name === 'read') jobs.push(renderTextList());
+  const back = () => {
+    if (name === 'settings') return window.scrollTo(0, 0);
+    if (name === 'read' && state.text && !$('read-view').hidden && state.hold) return scrollToPos(state.hold.pos, state.hold.off);
+    window.scrollTo(0, tabY[name] || 0);
+  };
+  back();
+  Promise.all(jobs).then(back, back);
 }
 $('nav').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
@@ -135,10 +147,10 @@ function openTextSettings() {
     ${row('rp-size', 'Size', 14, 32, 1, p.size)}${row('rp-ls', 'Letter spacing', 0, 0.12, 0.01, p.ls)}${row('rp-lh', 'Line spacing', 1.4, 2.6, 0.1, p.lh)}
     <div class="actions"><button id="rp-reset">Reset</button></div>`);
   const save = async (patch) => {
-    const pos = firstVisiblePos();
+    const at = firstVisible();
     state.settings.reader = { ...readerPrefs(), ...patch };
     applyReaderPrefs();
-    if (!$('read-view').hidden) scrollToPos(pos);
+    if (!$('read-view').hidden) scrollToPos(at.pos, at.off);
     await store.setMeta('settings', state.settings);
   };
   for (const [id, key] of [['rp-size', 'size'], ['rp-ls', 'ls'], ['rp-lh', 'lh']]) {
@@ -320,9 +332,10 @@ async function readingMeta() {
   return r && r.pos ? r : { open: null, pos: {} };
 }
 
-async function openReader(t, { resume = false } = {}) {
+async function openReader(t, { resume = false, quiet = false } = {}) {
   state.text = t;
-  if (!(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
+  state.restoring = true;
+  if (!quiet && !(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
@@ -332,15 +345,20 @@ async function openReader(t, { resume = false } = {}) {
   rd.open = t.id;
   await store.setMeta('reading', rd);
   const pos = rd.pos[t.id] || 0;
-  window.scrollTo(0, 0);
-  if (pos > 0) {
-    scrollToPos(pos);
-    if (!resume) toast('Resumed where you left off.');
+  const off = (rd.off && rd.off[t.id]) || 84;
+  state.hold = { pos, off };
+  if (!quiet) {
+    window.scrollTo(0, 0);
+    if (pos > 0) {
+      scrollToPos(pos, off);
+      if (!resume) toast('Resumed where you left off.');
+    }
   }
   updateProgress(pos);
+  setTimeout(() => { state.restoring = false; }, 200);
 }
 
-function scrollToPos(pos) {
+function scrollToPos(pos, off = 84) {
   const ws = state.ws;
   if (!ws || !ws.length) return;
   let lo = 0, hi = ws.length - 1;
@@ -348,18 +366,19 @@ function scrollToPos(pos) {
     const mid = (lo + hi + 1) >> 1;
     if (Number(ws[mid].dataset.start) <= pos) lo = mid; else hi = mid - 1;
   }
-  window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - 84);
+  window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - Math.max(64, Number(off) || 84));
 }
 
-function firstVisiblePos() {
+function firstVisiblePos() { return firstVisible().pos; }
+function firstVisible() {
   const ws = state.ws;
-  if (!ws || !ws.length) return 0;
+  if (!ws || !ws.length) return { pos: 0, off: 84 };
   let lo = 0, hi = ws.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (ws[mid].getBoundingClientRect().top >= 64) hi = mid; else lo = mid + 1;
   }
-  return Number(ws[lo].dataset.start);
+  return { pos: Number(ws[lo].dataset.start), off: Math.round(ws[lo].getBoundingClientRect().top) };
 }
 
 function updateProgress(pos) {
@@ -370,12 +389,15 @@ function updateProgress(pos) {
 let posTimer;
 async function savePos() {
   clearTimeout(posTimer);
-  if (!state.text || $('read-view').hidden || $('tab-read').hidden) return;
-  const pos = firstVisiblePos();
+  if (!state.text || $('read-view').hidden || $('tab-read').hidden || state.restoring) return;
+  const { pos, off } = firstVisible();
+  state.hold = { pos, off };
   updateProgress(pos);
   const rd = await readingMeta();
-  if (rd.pos[state.text.id] === pos && rd.open === state.text.id) return;
+  if (rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
   rd.pos[state.text.id] = pos;
+  rd.off = rd.off || {};
+  rd.off[state.text.id] = off;
   rd.at = rd.at || {};
   rd.at[state.text.id] = Date.now();
   rd.open = state.text.id;
@@ -1733,9 +1755,9 @@ paintOnline();
   try { last = localStorage.getItem('wb-tab') || 'read'; } catch {}
   if (last !== 'read' && $('tab-' + last)) showTab(last);
   const rd = await readingMeta();
-  if (rd.open && last === 'read') {
+  if (rd.open) {
     const t = (await store.texts()).find((x) => x.id === rd.open);
-    if (t) await openReader(t, { resume: true });
+    if (t) await openReader(t, { resume: true, quiet: last !== 'read' });
   }
   keepStorage().then((s) => { keepState = s; paintOffInfo(); });
   setTimeout(() => ctrim(), 8000);

@@ -17,15 +17,35 @@ export function canSpeak() {
   return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
 }
 
-export function speak(text, { lang = 'en', accent = 'US', rate = 0.95 } = {}) {
+let cached = [];
+if (typeof speechSynthesis !== 'undefined' && speechSynthesis.addEventListener) {
+  const load = () => { try { cached = speechSynthesis.getVoices() || []; } catch {} };
+  load();
+  speechSynthesis.addEventListener('voiceschanged', load);
+}
+
+export function speak(text, { lang = 'en', accent = 'US', rate = 0.95, onFail } = {}) {
   const t = String(text || '').trim();
   if (!t || !canSpeak()) return false;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(t);
-  u.lang = speechLang(lang, accent);
-  u.rate = rate;
-  const v = pickVoice(speechSynthesis.getVoices(), lang, accent);
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
+  const go = (useVoice) => {
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = speechLang(lang, accent);
+    u.rate = rate;
+    if (useVoice) {
+      const v = pickVoice(speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached, lang, accent);
+      if (v) u.voice = v;
+    }
+    let started = false;
+    u.onstart = () => { started = true; };
+    u.onerror = (e) => {
+      if (e && (e.error === 'canceled' || e.error === 'interrupted')) return;
+      if (useVoice && !started) go(false);
+      else if (onFail) onFail(e && e.error);
+    };
+    speechSynthesis.speak(u);
+  };
+  const busy = speechSynthesis.speaking || speechSynthesis.pending;
+  if (busy) { speechSynthesis.cancel(); setTimeout(() => go(true), 80); } else go(true);
+  try { speechSynthesis.resume(); } catch {}
   return true;
 }

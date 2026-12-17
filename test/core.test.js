@@ -891,3 +891,25 @@ describe('offline answers', () => {
     expect(dueWords(await s.words(), Date.now() + DAY * 400).length).toBe(1);
   });
 });
+
+describe('speech on phones', () => {
+  test('a voice that fails silently is retried without the voice; real failure is reported', async () => {
+    const { speak } = await import('../src/speech.js');
+    const spoken = [];
+    globalThis.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+    globalThis.speechSynthesis = {
+      speaking: false, pending: false, cancel() {}, resume() {},
+      getVoices: () => [{ name: 'Google US English', lang: 'en-US', localService: false }],
+      speak(u) { spoken.push(u); },
+    };
+    let failed = null;
+    speak('hello', { onFail: (e) => { failed = e; } });
+    expect(spoken[0].voice).toBeTruthy();
+    spoken[0].onerror({ error: 'synthesis-failed' });
+    expect(spoken.length).toBe(2);
+    expect(spoken[1].voice).toBeUndefined();
+    spoken[1].onerror({ error: 'not-allowed' });
+    expect(failed).toBe('not-allowed');
+    delete globalThis.speechSynthesis; delete globalThis.SpeechSynthesisUtterance;
+  });
+});

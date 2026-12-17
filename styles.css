@@ -195,7 +195,7 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 .picker > select, .picker > input { width: 100%; min-width: 0; margin: 0; }
 #edit-form .fl { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 #compose .fld .picker { font-weight: 400; }
-.field { display: grid; gap: 6px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .settings label.fl { display: block; font-size: 14px; font-weight: 600; }
 .field .row > input { flex: 1; }
 .field .row > button { flex: none; }
@@ -228,6 +228,11 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 #ed-img { width: 80px; height: 80px; object-fit: cover; border-radius: 10px; }
 #ed-ref { display: grid; gap: 8px; margin: 8px 0; }
 #w-kind { max-width: 100%; }
+#tab-words .row { flex-wrap: wrap; }
+#tab-words .row > * { min-width: 0; max-width: 100%; }
+#tab-words .row > input { flex: 1 1 140px; }
+.list li .acts { flex-wrap: wrap; }
+.list li { overflow-wrap: anywhere; }
 
 button.soft { background: var(--sel); border-color: transparent; color: var(--accent); min-height: 36px; padding: 4px 12px; font-size: 14px; }
 .photo-row { display: flex; gap: 10px; align-items: center; margin: 10px 0 0; }
