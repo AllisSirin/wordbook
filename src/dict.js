@@ -376,3 +376,20 @@ export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']
   }
   return out;
 }
+
+const TYPE_RULES = [
+  ['Person', /\b(actor|actress|singer|rapper|footballer|player|coach|politician|president|minister|author|writer|poet|painter|artist|director|businessman|businesswoman|chef|born \d{4}|died \d{4}|musician|composer|scientist|philosopher|king|queen|emperor|model)\b|배우|가수|래퍼|선수|감독|정치인|작가|시인|화가|배우|사업가|요리사|작곡가|과학자|철학자|왕|황제/i],
+  ['Food', /\b(dish|food|soup|stew|cuisine|beverage|drink|water brand|mineral water|cheese|wine|champagne(?! house)|beer|cocktail|pastry|dessert|sauce|bread|noodle|snack|candy|chocolate|cake|tea|coffee drink)\b|요리|음식|찌개|국|음료|술|과자|빵|디저트|치즈|와인/i],
+  ['Brand', /\b(company|brand|manufacturer|retailer|chain|champagne house|watchmaker|corporation|conglomerate|startup|label|fashion house|restaurant|airline|bank|automaker|car maker|marque)\b|기업|회사|브랜드|제조|체인|패션|식당|은행|항공사/i],
+  ['Work', /\b(film|movie|novel|album|song|single|television series|tv series|series|book|play|musical|opera|painting|video game|poem|magazine|newspaper)\b|영화|소설|앨범|노래|드라마|시리즈|책|연극|뮤지컬|게임|잡지/i],
+  ['Style', /\b(style|architecture|architectural|movement|genre|fashion|design|art form|school of)\b|양식|건축|사조|장르|스타일|디자인/i],
+  ['Event', /\b(war|battle|festival|election|treaty|revolution|ceremony|tournament|championship|conference|incident|massacre)\b|전쟁|전투|축제|선거|혁명|대회|사건/i],
+  ['Place', /\b(city|town|village|comune|commune|country|state|province|region|county|district|island|river|mountain|lake|sea|ocean|bay|street|square|park|palace|castle|museum|university|airport|station|capital|neighbourhood|neighborhood|borough|municipality|hotel|church|cathedral)\b|도시|마을|나라|국가|지역|섬|강|산|호수|바다|거리|광장|공원|궁전|성|박물관|대학|공항|역|수도|구|읍|면/i],
+];
+// Guess what kind of name this is from a short description (Wikipedia line or AI note). Empty when unsure.
+export function guessRefType(...texts) {
+  const t = texts.filter(Boolean).join(' ').slice(0, 400);
+  if (!t) return '';
+  for (const [name, re] of TYPE_RULES) if (re.test(t)) return name;
+  return '';
+}

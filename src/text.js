@@ -99,3 +99,39 @@ export function canBePhrase(text) {
   const t = text.trim();
   return t.split(/\s+/).length <= 8 && t.length <= 80;
 }
+
+const NAME_JOIN = new Set(['of', 'de', 'di', 'da', 'del', 'della', 'la', 'le', 'van', 'von', 'der', 'den', 'du', 'des', 'and', '&']);
+const COMMON_START = new Set('the a an and but or so then there here this that these those he she it they we you i his her its their our my your in on at to for from with when while after before as if because however also now one some all what who how why where which'.split(' '));
+const isCap = (w) => /^[A-Z]/.test(w);
+
+// When a capitalised word is tapped, widen it to the whole name around it: "San Pellegrino", "Bank of America".
+// A capitalised word that only starts the sentence is not treated as part of a name.
+export function nameSpan(text, start, len) {
+  const toks = tokenize(text).filter((t) => t.type === 'word');
+  const i = toks.findIndex((t) => t.start === start);
+  if (i < 0 || !isCap(toks[i].text)) return { start, text: text.slice(start, start + len) };
+  const sentStart = (t) => /(^|[.!?…]["”’')\]]*\s+|\n\s*)$/.test(text.slice(0, t.start)) || t.start === 0;
+  const gap = (a, b) => text.slice(a.start + a.text.length, b.start);
+  const sameLine = (g) => /^ {1,2}$/.test(g);
+  const nameWord = (t) => isCap(t.text) && !(sentStart(t) && COMMON_START.has(t.text.toLowerCase()));
+  if (!nameWord(toks[i])) return { start, text: text.slice(start, start + len) };
+  let a = i;
+  let b = i;
+  for (;;) {
+    const p = toks[a - 1];
+    if (p && sameLine(gap(p, toks[a])) && nameWord(p) && !sentStart(toks[a])) { a--; continue; }
+    const pp = toks[a - 2];
+    if (p && pp && NAME_JOIN.has(p.text.toLowerCase()) && sameLine(gap(p, toks[a])) && sameLine(gap(pp, p)) && nameWord(pp) && !sentStart(toks[a])) { a -= 2; continue; }
+    break;
+  }
+  for (;;) {
+    const n = toks[b + 1];
+    if (n && sameLine(gap(toks[b], n)) && isCap(n.text) && !sentStart(n)) { b++; continue; }
+    const nn = toks[b + 2];
+    if (n && nn && NAME_JOIN.has(n.text.toLowerCase()) && sameLine(gap(toks[b], n)) && sameLine(gap(n, nn)) && isCap(nn.text) && !sentStart(nn)) { b += 2; continue; }
+    break;
+  }
+  const s = toks[a].start;
+  const e = toks[b].start + toks[b].text.length;
+  return { start: s, text: text.slice(s, e) };
+}

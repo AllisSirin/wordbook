@@ -1,7 +1,7 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, lookupReference, refSearchUrl, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupReference, refSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
@@ -501,7 +501,13 @@ $('reader').addEventListener('click', (e) => {
   if (!window.getSelection().isCollapsed) return;
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
   span.classList.add('on');
-  openLookup({ phrase: span.textContent, index: Number(span.dataset.start), single: true });
+  const st = Number(span.dataset.start);
+  const nm = nameSpan(state.text.body, st, span.textContent.length);
+  if (nm.text !== span.textContent) {
+    document.querySelectorAll('.w').forEach((n) => { const k = Number(n.dataset.start); if (k >= nm.start && k < nm.start + nm.text.length) n.classList.add('on'); });
+    return openLookup({ phrase: nm.text, index: nm.start });
+  }
+  openLookup({ phrase: span.textContent, index: st, single: true });
 });
 
 async function openLookup({ phrase, index }) {
@@ -641,7 +647,7 @@ function buildLookupSheet(ctx, data) {
   });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
-    return { rtype: '', ctx: '', url: u ? u.url : '', review: false, pending: false };
+    return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
   const afterSave = async (msg) => { toast(msg); await refreshSaved(); renderReader(); refreshBadge(); closeSheet(); };
   $('btn-later').onclick = async () => {
@@ -773,7 +779,7 @@ function editWord(w, li) {
       if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim() || null;
       delete w.group;
       if (isRef) {
-        w.rtype = $('ed-rtype').value;
+        w.rtype = $('ed-rtype').value || guessRefType(w.meaning);
         w.ctx = $('ed-ctx').value.trim();
         w.review = $('ed-review').checked;
         if (w.meaning) { w.pending = false; delete w.found; }
@@ -868,7 +874,6 @@ async function koCandidates(w) {
 function refExtraHtml(list) {
   const img = (list.find((x) => x.img) || {}).img || '';
   return `<div class="refx">
-    <select id="kr-type" aria-label="Type"><option value="">Type (optional)</option>${REF_TYPES.map((t) => `<option>${t}</option>`).join('')}</select>
     <input id="kr-ctx" placeholder="What it means in this book (optional)" autocomplete="off">
     <label class="chk"><input type="checkbox" id="kr-rev"> Add to review</label>
     <div class="photo">${img ? `<label class="chk"><input type="checkbox" id="kr-wimg" checked><img src="${esc(img)}" alt="" class="thumb"> Save this picture</label>` : ''}<img id="kr-photo" class="thumb" alt="" hidden><label class="btn" for="kr-file">Add photo</label><input id="kr-file" type="file" accept="image/*" hidden></div>
@@ -936,7 +941,7 @@ async function koSave() {
   if (!meaning) return toast('Pick a meaning or type one.');
   const cat = koRememberCat();
   const isRef = koKind === 'ref';
-  const ref = isRef ? { rtype: $('kr-type')?.value || '', ctx: $('kr-ctx')?.value.trim() || '', url: (picks.find((x) => x.url) || {}).url || '', review: !!$('kr-rev')?.checked, pending: false } : null;
+  const ref = isRef ? { rtype: guessRefType(...picks.map((x) => x.text), meaning), ctx: $('kr-ctx')?.value.trim() || '', url: (picks.find((x) => x.url) || {}).url || '', review: !!$('kr-rev')?.checked, pending: false } : null;
   let img = isRef ? koCur.photo || '' : '';
   if (isRef && !img && $('kr-wimg')?.checked) {
     const u = (koCur.cands.find((x) => x.img) || {}).img;
@@ -952,7 +957,7 @@ async function koLater() {
   const w = $('ko-word').value.trim();
   if (!w) return;
   const cat = koRememberCat();
-  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning: '', book: cat, ref: { rtype: $('kr-type')?.value || '', ctx: $('kr-ctx')?.value.trim() || '', pending: true } });
+  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning: '', book: cat, ref: { rtype: '', ctx: $('kr-ctx')?.value.trim() || '', pending: true } });
   toast(res.created ? `“${w}” saved to look up later.` : `“${w}” is already saved.`);
   koDone();
 }
@@ -1200,6 +1205,7 @@ $('w-list').addEventListener('click', async (e) => {
   if (btn.dataset.act === 'use' && w.found) {
     const img = w.found.img;
     w.meaning = w.found.text;
+    w.rtype = w.rtype || guessRefType(w.found.text);
     w.url = w.found.url || w.url;
     w.pending = false;
     delete w.found;

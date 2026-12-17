@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
-import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
 import { pickVoice, speechLang } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings } from '../src/cands.js';
@@ -680,5 +680,41 @@ describe('references and to-look-up names', () => {
   test('위키 결과에 대표 그림 주소가 담긴다', () => {
     const json = { query: { pages: [{ title: 'Starbucks', extract: 'Starbucks is a coffee chain.', description: 'coffee chain', thumbnail: { source: 'https://u/x.jpg' } }] } };
     expect(refPick(json, 'Starbucks', 'en')[0].img).toBe('https://u/x.jpg');
+  });
+});
+
+describe('name span', () => {
+  const T = 'She ordered a San Pellegrino at the Tudor style house. Then Bollinger arrived. Bank of America opened.';
+  const at = (w) => T.indexOf(w);
+  test('대문자 이름을 앞뒤로 묶는다', () => {
+    expect(nameSpan(T, at('Pellegrino'), 10).text).toBe('San Pellegrino');
+    expect(nameSpan(T, at('San'), 3).text).toBe('San Pellegrino');
+  });
+  test('문장 첫머리 흔한 낱말은 이름에 안 붙는다', () => {
+    expect(nameSpan(T, at('Bollinger'), 9).text).toBe('Bollinger');
+    expect(nameSpan(T, at('Then'), 4).text).toBe('Then');
+  });
+  test('of 같은 이음말은 두 대문자 사이에서만 묶는다', () => {
+    expect(nameSpan(T, at('Bank'), 4).text).toBe('Bank of America');
+    expect(nameSpan(T, at('America'), 7).text).toBe('Bank of America');
+  });
+  test('소문자나 문장 첫 대문자 한 낱말은 그대로', () => {
+    expect(nameSpan(T, at('house'), 5).text).toBe('house');
+    expect(nameSpan(T, at('Tudor'), 5).text).toBe('Tudor');
+    expect(nameSpan(T, at('She'), 3).text).toBe('She');
+  });
+});
+
+describe('reference type guess', () => {
+  test('위키 한 줄 설명으로 종류를 짐작한다', () => {
+    expect(guessRefType('S.Pellegrino: Italian natural mineral water brand')).toBe('Food');
+    expect(guessRefType('Bollinger: French Champagne house')).toBe('Brand');
+    expect(guessRefType('Nike, Inc.: American athletic equipment company')).toBe('Brand');
+    expect(guessRefType('Mark Pellegrino: American actor (born 1965)')).toBe('Person');
+    expect(guessRefType('Tudor Revival architecture: British domestic building style')).toBe('Style');
+    expect(guessRefType('San Pellegrino Terme: Comune in Lombardy, Italy')).toBe('Place');
+    expect(guessRefType('김치찌개: 한국의 찌개 요리')).toBe('Food');
+    expect(guessRefType('')).toBe('');
+    expect(guessRefType('something unclear')).toBe('');
   });
 });
