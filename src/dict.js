@@ -122,25 +122,37 @@ export function koMeaning(ko, perPos = 3, maxPos = 3) {
   return parts.join(' · ');
 }
 
-const GOOGLE_HOSTS = ['translate.googleapis.com', 'translate.google.com'];
+const GOOGLE_HOSTS = ['translate.googleapis.com', 'translate.google.com', 'clients5.google.com'];
 
-export async function translateGoogle(text, sl, tl, fetchFn = fetch, { cache = fetchFn === fetch } = {}) {
+// The third address answers with a plain list of strings and no parts of speech; still enough for a meaning.
+export function parseGoogleLite(json) {
+  if (!Array.isArray(json)) return null;
+  const text = json.map((x) => (Array.isArray(x) ? x[0] : x)).filter((x) => typeof x === 'string').join(' ').trim();
+  return text ? { text, groups: [] } : null;
+}
+
+export async function translateGoogle(text, sl, tl, fetchFn = fetch, { cache = fetchFn === fetch, tries = 3 } = {}) {
   const q = String(text).trim();
   if (!q) return null;
   const ck = `tr:${sl}>${tl}:${q.toLowerCase()}`;
   const short = cache && q.length <= 300;
   if (short) { const hit = await cget(ck); if (hit) return hit.v; }
-  for (let i = 0; i < 3; i++) {
+  const order = [0, 1, 2];
+  for (let i = 0; i < tries; i++) {
     if (isOffline()) break;
     try {
-      const url = `https://${GOOGLE_HOSTS[i === 2 ? 1 : 0]}/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
-      const r = parseGoogle(await getJson(fetchFn, url));
+      const h = order[i % order.length];
+      const url = h === 2
+        ? `https://${GOOGLE_HOSTS[2]}/translate_a/t?client=dict-chrome-ex&sl=${sl}&tl=${tl}&q=${encodeURIComponent(q)}`
+        : `https://${GOOGLE_HOSTS[h]}/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
+      const json = await getJson(fetchFn, url);
+      const r = parseGoogle(json) || (h === 2 ? parseGoogleLite(json) : null);
       if (r) {
         if (short) await cset(ck, r);
         return r;
       }
     } catch {}
-    if (i < 2 && cache) await new Promise((res) => setTimeout(res, 350 * (i + 1)));
+    if (i < tries - 1 && cache) await new Promise((res) => setTimeout(res, 350 * (i + 1)));
   }
   return null;
 }

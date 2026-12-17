@@ -108,7 +108,8 @@ button.say { min-height: 32px; padding: 2px 10px; font-size: 13px; margin-left: 
 
 .sheet-body { padding: 10px 12px; }
 .sheet-body .sent { margin: 6px 0; padding: 6px 8px; font-size: 14px; max-height: 4.6em; overflow: auto; }
-.sheet-body .actions { margin-top: 8px; gap: 6px; }
+.sheet-body .actions { margin-top: 8px; gap: 8px; }
+.sheet-body .row + .row, .sheet-body .row + details, .sheet-body .row + .sent { margin-top: 8px; }
 .sheet-body .actions button, .sheet-body .actions a.btn { min-height: 36px; padding: 4px 10px; font-size: 14px; }
 .sheet-body .cands { margin: 6px 0 2px; gap: 4px; }
 .sheet-body .cand { padding: 4px 8px; }
@@ -138,7 +139,7 @@ button, a.btn { display: inline-flex; align-items: center; justify-content: cent
 .list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .list li > div:not(.acts):not(.grow) { flex: 1 0 100%; }
 .list li .grow { flex: 1; min-width: 0; }
-.list li .acts { display: flex; gap: 6px; margin-left: auto; }
+.list li .acts { display: flex; gap: 8px; margin-left: auto; }
 .list li .grow .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav button { flex-direction: column; gap: 0; font-size: 11px; min-height: 54px; justify-content: center; }
 nav button.on { font-weight: 600; }

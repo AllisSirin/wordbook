@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
+import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
@@ -233,6 +234,32 @@ describe('store', () => {
     const csv = toCsv(w);
     expect(csv).toContain('"a,b","say ""hi""\nnow"');
     expect(toAnkiTsv(w)).toBe('a,b\tsay "hi" now<br><i>S.</i>');
+  });
+});
+
+describe('review sentences', () => {
+  const card = { id: 'a', lang: 'en', word: 'hesitate', surface: 'hesitated', meaning: '망설이다', sentence: 'She hesitated at the door.', sentences: [{ text: 'She hesitated at the door.' }], examples: ['Do not hesitate to ask.', 'No example here.'] };
+  const others = ['x1', 'x2', 'x3'].map((w, i) => ({ id: 'o' + i, lang: 'en', word: w, meaning: 'm' + i }));
+  test('원래 문장과 사전 예문이 함께 풀에 들어가고, 단어가 없는 예문은 빠진다', () => {
+    expect(sentencePool(card).map((x) => x.text)).toEqual(['She hesitated at the door.', 'Do not hesitate to ask.']);
+  });
+  test('직전에 낸 문장은 피해서 번갈아 나온다', () => {
+    const a = buildQuestion({ ...card, lastSent: 'She hesitated at the door.' }, [card, ...others], 'cloze', () => 0);
+    expect(a.sentence).toBe('Do not hesitate to ask.');
+    expect(a.prompt).toBe('Do not _____ to ask.');
+    expect(isCorrect(a, 'hesitate')).toBe(true);
+    const b = buildQuestion({ ...card, lastSent: 'Do not hesitate to ask.' }, [card, ...others], 'cloze', () => 0);
+    expect(b.sentence).toBe('She hesitated at the door.');
+  });
+  test('활용형으로 쓰인 예문도 빈칸이 되고 활용형 정답을 받는다', () => {
+    const c = { id: 'b', lang: 'en', word: 'run', surface: 'run', meaning: '달리다', sentence: '', sentences: [], examples: ['He was running home.'] };
+    const q = buildQuestion(c, [c, ...others], 'cloze', () => 0);
+    expect(q.prompt).toBe('He was _____ home.');
+    expect(isCorrect(q, 'running')).toBe(true);
+  });
+  test('문장이 하나뿐이어도 그 문장으로 낸다', () => {
+    const c = { ...card, examples: [] };
+    expect(buildQuestion({ ...c, lastSent: c.sentence }, [c, ...others], 'cloze', () => 0).sentence).toBe(c.sentence);
   });
 });
 
@@ -586,6 +613,17 @@ describe('gist sync', () => {
     const r = await translateGoogle('bucket', 'en', 'ko', f, { cache: false });
     expect(r.text).toBe('버킷');
     expect(n).toBe(3);
+  });
+  test('translateGoogle: 앞 두 주소가 막혀도 세 번째 주소의 짧은 답으로 성공, 다시 시도는 더 오래 시도', async () => {
+    const urls = [];
+    const f = async (u) => { urls.push(String(u)); return String(u).includes('clients5') ? { ok: true, json: async () => ['망설이다'] } : { ok: false, status: 429, json: async () => null }; };
+    const r = await translateGoogle('hesitate', 'en', 'ko', f, { cache: false });
+    expect(r).toEqual({ text: '망설이다', groups: [] });
+    expect(urls.length).toBe(3);
+    let n = 0;
+    const g = async () => { n++; return { ok: false, status: 429, json: async () => null }; };
+    expect(await translateGoogle('x', 'en', 'ko', g, { cache: false, tries: 6 })).toBe(null);
+    expect(n).toBe(6);
   });
   test('lookupKorean: 위키낱말사전이 비면 구글 영어 뜻으로', async () => {
     const f = async (u) => (String(u).includes('wiktionary') ? { ok: true, json: async () => ({ query: { pages: [{ missing: true }] } }) } : { ok: true, json: async () => [[['apple', '사과']], [['noun', ['apple', 'apology']]]] });

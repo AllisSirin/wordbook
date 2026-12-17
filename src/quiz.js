@@ -16,6 +16,28 @@ export function makeCloze(sentence, forms) {
   return null;
 }
 
+// Forms a word can take inside an example sentence (run: runs, running, ran...).
+export function inflections(word) {
+  const w = String(word || '').toLowerCase();
+  if (!w || /\s/.test(w)) return [];
+  const out = new Set([w, w + 's', w + 'es', w + 'ed', w + 'd', w + 'ing']);
+  if (/[^aeiou]y$/.test(w)) { out.add(w.slice(0, -1) + 'ies'); out.add(w.slice(0, -1) + 'ied'); }
+  if (w.endsWith('e')) out.add(w.slice(0, -1) + 'ing');
+  if (/[^aeiou][aeiou][^aeiouwxy]$/.test(w)) { out.add(w + w.slice(-1) + 'ed'); out.add(w + w.slice(-1) + 'ing'); }
+  if (/f$|fe$/.test(w)) out.add(w.replace(/fe?$/, 'ves'));
+  return [...out];
+}
+
+const formsOf = (card) => [card.surface, card.word, ...inflections(card.word)];
+
+// Every sentence that can hold this word as a blank: the one you read, plus dictionary and AI examples.
+export function sentencePool(card) {
+  const own = [...(card.sentences || []).map((s) => s.text), card.sentence].filter(Boolean).map((text) => ({ text, src: 'own' }));
+  const more = (card.examples || []).map((x) => (typeof x === 'string' ? { text: x, src: 'dict' } : x));
+  const seen = new Set();
+  return [...own, ...more].filter((x) => x.text && !seen.has(x.text) && seen.add(x.text) && makeCloze(x.text, formsOf(card)));
+}
+
 function shuffle(arr, rng) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -40,7 +62,7 @@ export function shortMeaning(m) {
 export function availableTypes(card, all) {
   const types = [];
   const enough = pickDistractors(card, all, 'word', 3, () => 0).length >= 3;
-  if (card.lang === 'en' && makeCloze(card.sentence, [card.surface, card.word])) types.push('cloze');
+  if (card.lang === 'en' && sentencePool(card).length) types.push('cloze');
   if (enough) types.push('def2word', 'word2def');
   types.push('typing');
   return types;
@@ -50,9 +72,12 @@ export function buildQuestion(card, all, type, rng = Math.random) {
   const types = availableTypes(card, all);
   const t = types.includes(type) ? type : types[0];
   if (t === 'cloze') {
-    const c = makeCloze(card.sentence, [card.surface, card.word]);
+    const pool = sentencePool(card);
+    const fresh = pool.filter((x) => x.text !== card.lastSent);
+    const pick = (fresh.length ? fresh : pool)[Math.floor(rng() * (fresh.length || pool.length))];
+    const c = makeCloze(pick.text, formsOf(card));
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: c.text, hint: shortMeaning(card.meaning), answer: card.word, accept: [card.word, c.answer], options: opts.map((o) => o.word) };
+    return { type: t, prompt: c.text, hint: shortMeaning(card.meaning), answer: card.word, accept: [card.word, c.answer], options: opts.map((o) => o.word), sentence: pick.text, src: pick.src };
   }
   if (t === 'def2word') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);

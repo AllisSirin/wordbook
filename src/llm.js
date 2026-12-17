@@ -198,6 +198,12 @@ export async function aiWord(cfg, args, fetchFn) {
   return out;
 }
 
+export async function aiExample(cfg, { word, meaning, pos }, fetchFn) {
+  const p = `Write one natural English sentence (8 to 16 words) that uses the word "${word}"${pos ? ` as a ${pos}` : ''}${meaning ? ` in the sense "${String(meaning).slice(0, 80)}"` : ''}. Use the word itself or a regular inflection of it. Do not explain anything. Reply with the sentence only.`;
+  const t = (await geminiCall(cfg, p, { max: 80, timeout: 5000 }, fetchFn)).split('\n')[0].replace(/^["'\s]+|["'\s]+$/g, '');
+  return t.split(/\s+/).length >= 4 ? t : '';
+}
+
 export async function aiKoWord(cfg, word, fetchFn) {
   const j = parseJson(await geminiCall(cfg, koWordPrompt(word), { json: true }, fetchFn));
   if (!j || typeof j.meaning !== 'string' || !j.meaning.trim()) throw new LlmError('parse', 'Could not read the answer. Try again.');

@@ -58,7 +58,7 @@ export function createStore(backend, now = () => Date.now()) {
       return backend.all('words');
     },
 
-    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', book = '', ref = null }) {
+    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', book = '', ref = null, examples = [] }) {
       const key = wordKey(lang, word);
       const existing = (await backend.all('words')).find((w) => w.key === key);
       if (existing) {
@@ -72,6 +72,7 @@ export function createStore(backend, now = () => Date.now()) {
           surface: surface || existing.surface,
           sentence: existing.sentence || sentence,
           sentences,
+          examples: [...new Set([...(existing.examples || []), ...examples])].slice(0, 6),
           updatedAt: now(),
         };
         if (existing.pending && meaning) { merged.pending = false; delete merged.found; }
@@ -97,6 +98,7 @@ export function createStore(backend, now = () => Date.now()) {
         phonetic,
         sentence,
         sentences: sentence ? [{ text: sentence, textId, textTitle }] : [],
+        examples: examples.slice(0, 6),
         createdAt: now(),
         updatedAt: now(),
         srs: newCard(now()),

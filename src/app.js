@@ -3,7 +3,7 @@ import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, 
 import { candidates } from './lemma.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
 import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
-import { hasKey, aiWord, aiRef, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
+import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
@@ -12,7 +12,7 @@ import { buildCandidates, joinMeanings } from './cands.js';
 import { lookupRelay, cleanRelayUrl } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
-import { buildQuestion, pickType, isCorrect } from './quiz.js';
+import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
@@ -722,7 +722,7 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? refOf(chosen) : null });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
     await refreshSaved();
     renderReader();
@@ -741,9 +741,9 @@ function buildLookupSheet(ctx, data) {
   if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'grammar' });
   $('btn-retry-ko').onclick = async () => {
     $('btn-retry-ko').disabled = true;
-    const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko');
+    const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko', fetch, { tries: 6 });
     $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
-    if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. Check your connection and try again.');
+    if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. The translation service may be busy or blocked on this network. Try Naver under More, or Look up later.');
   };
   const runRef = async ({ ai }) => {
     $('btn-ref').disabled = true;
@@ -1450,6 +1450,27 @@ $('r-chap').addEventListener('change', renderReviewHome);
 $('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
 
+// A card with only the sentence you read is too easy: you remember the sentence, not the word.
+// Before asking, add one or two other sentences from the dictionary, then an AI sentence if a key is set. Tried once a week at most.
+async function ensureExamples(card) {
+  if (card.lang !== 'en' || card.kind === 'ref' || !navigator.onLine) return;
+  if (sentencePool(card).length >= 2 || Date.now() - (card.exTried || 0) < 7 * 864e5) return;
+  const add = [];
+  const job = (async () => {
+    try {
+      const r = await lookup(card.word, 'en');
+      for (const x of (r && r.senses) || []) if (x.example && x.example.length < 160 && x.example.split(/\s+/).length >= 5) add.push(x.example);
+    } catch {}
+    card.examples = [...new Set([...(card.examples || []), ...add])].slice(0, 6);
+    if (sentencePool(card).length < 2 && hasKey(state.settings)) {
+      try { const t = await aiExample(state.settings, { word: card.word, meaning: card.meaning, pos: card.pos }); if (t) card.examples = [...(card.examples || []), t].slice(0, 6); } catch {}
+    }
+  })();
+  await Promise.race([job, new Promise((r) => setTimeout(r, 4500))]);
+  card.exTried = Date.now();
+  await store.updateWord(card).catch(() => {});
+}
+
 async function nextCard() {
   const s = state.session;
   if (!s) return;
@@ -1468,7 +1489,9 @@ async function nextCard() {
   s.all = words;
   const card = words.find((w) => w.id === s.queue[0]);
   if (!card) { s.queue.shift(); return nextCard(); }
+  await ensureExamples(card);
   const q = buildQuestion(card, words, pickType(card, words));
+  if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.updateWord(card).catch(() => {}); }
   s.cur = { card, q };
   $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
   const label = { cloze: 'Fill in the blank', def2word: 'Which word matches this meaning?', word2def: 'What does this word mean?', typing: 'Type the word for this meaning' }[q.type];
