@@ -24,7 +24,7 @@ export function buildCandidates({ ai, ko, senses = [], refs = [], refAi = null }
     const t = [refAi.type ? `[${refAi.type}] ` : '', refAi.what, refAi.meaning ? ` ${refAi.meaning}` : ''].join('');
     add(refAi.uncertain ? 'AI ref · unsure' : 'AI ref', t, 'reference');
   }
-  for (const r of refs.slice(0, 3)) add(`Wiki · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', r.url);
+  for (const r of refs.slice(0, 3)) add(r.loose ? `Wiki · ${r.wlang} · closest` : `Wiki · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', r.url);
   if (!list.length) for (const s of senses.slice(0, 2)) add('English', s.def, s.pos);
   return list;
 }

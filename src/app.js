@@ -718,6 +718,7 @@ function paintLookup(ctx, data) {
   $('lk-retry').hidden = !koMissing;
   $('lk-ref').hidden = !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the name…';
+  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy) st += ' No Wikipedia page found for this name. Try the search icon, or tap Look up later.';
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;

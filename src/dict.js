@@ -310,19 +310,23 @@ const normT = (x) => String(x || '').toLowerCase().replace(/[\s\-_.·'’"()]/g,
 export function refPick(json, query, wlang) {
   const pages = (json && json.query && json.query.pages) || [];
   const q = normT(query);
-  const out = [];
+  const toks = String(query || '').toLowerCase().split(/[\s\-_.·]+/).filter((t) => t.length >= 3);
+  const exact = [];
+  const loose = [];
   for (const p of pages.slice().sort((a, b) => (a.index || 0) - (b.index || 0))) {
     const t = String(p.title || '');
     const tn = normT(t.replace(/\(.*?\)/g, '').replace(/,?\s+(inc|corp|co|ltd|llc|plc)\.?$/i, ''));
     const ex = String(p.extract || '').replace(/\s+/g, ' ').trim();
     const desc = String(p.description || '').trim();
-    if (!q || tn !== q) continue;
-    if (/may refer to|referred to by the same term|동음이의|disambiguation|를 가리킨다|다음과 같은 뜻/i.test(ex.slice(0, 120) + ' ' + desc)) continue;
+    if (!q) continue;
+    if (/may refer to|referred to by the same term|동음이의|disambiguation|를 가리킨다|다음과 같은 뜻|most commonly refers/i.test(ex.slice(0, 120) + ' ' + desc)) continue;
     if (!desc && !ex) continue;
     const first = ex.length > 160 ? (ex.slice(0, 160).replace(/[^.。다]*$/, '') || ex.slice(0, 160)) : ex;
-    out.push({ title: t, desc, text: desc || first, extract: first, img: (p.thumbnail && p.thumbnail.source) || '', wlang, url: `https://${wlang}.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}` });
+    const item = { title: t, desc, text: desc || first, extract: first, img: (p.thumbnail && p.thumbnail.source) || '', wlang, url: `https://${wlang}.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}` };
+    if (tn === q) exact.push(item);
+    else if (toks.some((k) => t.toLowerCase().includes(k))) loose.push({ ...item, loose: true });
   }
-  return out;
+  return exact.length ? exact : loose.slice(0, 3);
 }
 
 const REF_KEY = 'wb-refcache';
@@ -360,7 +364,7 @@ export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']
       const res = await fetchFn(url, withTimeout(6000));
       if (res.status === 429) { refCool = Date.now() + 60000; failed = true; break; }
       if (!res.ok) { failed = true; continue; }
-      out = refPick(await res.json(), q, wl).slice(0, 2);
+      out = refPick(await res.json(), q, wl).slice(0, 3);
     } catch { failed = true; }
     if (out.length) break;
   }
