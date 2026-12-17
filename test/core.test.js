@@ -519,6 +519,14 @@ describe('quota fallback', () => {
   });
 });
 
+describe('reference candidates keep the picture', () => {
+  test('wiki candidate carries img so English save can store it', () => {
+    const c = buildCandidates({ refs: [{ wlang: 'en', title: 'Tokyo', desc: 'capital', url: 'u', img: 'http://x/i.jpg' }] });
+    expect(c[0].img).toBe('http://x/i.jpg');
+    expect(c[0].pos).toBe('reference');
+  });
+});
+
 describe('backup AI', () => {
   const ok = (t) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: t } }] }) });
   const st = (c) => ({ ok: false, status: c, json: async () => ({}) });

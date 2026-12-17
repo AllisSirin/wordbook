@@ -5,11 +5,11 @@ const split = (s) => String(s || '').split(/\s*[,;]\s*/).map((x) => x.trim()).fi
 export function buildCandidates({ ai, ko, senses = [], refs = [], refAi = null }) {
   const list = [];
   const seen = new Set();
-  const add = (label, text, pos = '', url = '') => {
+  const add = (label, text, pos = '', url = '', img = '') => {
     const t = String(text || '').trim();
     if (!t || seen.has(t)) return;
     seen.add(t);
-    list.push(url ? { label, text: t, pos, url } : { label, text: t, pos });
+    list.push(url ? { label, text: t, pos, url, ...(img ? { img } : {}) } : { label, text: t, pos });
   };
   if (ai) {
     add('Context', ai.meaning, ai.pos);
@@ -24,7 +24,7 @@ export function buildCandidates({ ai, ko, senses = [], refs = [], refAi = null }
     const t = [refAi.type ? `[${refAi.type}] ` : '', refAi.what, refAi.meaning ? ` ${refAi.meaning}` : ''].join('');
     add(refAi.uncertain ? 'AI ref · unsure' : 'AI ref', t, 'reference');
   }
-  for (const r of refs.slice(0, 3)) add(r.loose ? `Wiki · ${r.wlang} · closest` : `Wiki · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', r.url);
+  for (const r of refs.slice(0, 3)) add(r.loose ? `Wiki · ${r.wlang} · closest` : `Wiki · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', r.url, r.img || '');
   if (!list.length) for (const s of senses.slice(0, 2)) add('English', s.def, s.pos);
   return list;
 }

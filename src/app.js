@@ -700,12 +700,15 @@ function buildLookupSheet(ctx, data) {
       <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
       <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('globe')}</a>
       <button class="ib" id="btn-copy" aria-label="Copy the question for an AI app" title="Copy the question for an AI app">${ic('copy')}</button>
+      <a class="ib" id="lk-img" href="${imgSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>
       ${sentence ? `<button class="ib" id="btn-ask-s" aria-label="Ask AI about the sentence" title="Ask AI about the sentence">${ic('chat')}</button>` : ''}
     </div>`);
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
     if (!c) return;
     data.picked = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
+    const onlyRef = data.picked.length && data.picked.every((t) => (data.cands || []).some((x) => x.text === t && x.pos === 'reference'));
+    if (onlyRef) $('lk-asref').checked = true;
   });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
@@ -722,8 +725,14 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
+    const asRef = $('lk-asref').checked;
+    const picU = asRef ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
+    let img = '';
+    let imgFail = false;
+    if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
-    toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
+    if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
+    toast((r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     renderReader();
     refreshBadge();
@@ -771,6 +780,7 @@ function paintLookup(ctx, data) {
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = data.phonetic || '';
+  if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference'))) $('lk-asref').checked = true;
   $('lk-cands').innerHTML = data.cands
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
