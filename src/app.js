@@ -624,9 +624,11 @@ function buildLookupSheet(ctx, data) {
     <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="lk-asref"> Save as reference (name, brand, place…)</label>
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-ai">${ic('sparkle')}<span>Ask AI</span></button>
+      <button id="btn-later">${ic('search')}<span>Look up later</span></button>
       <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
       <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a>
       ${iconBtn('copy', 'Copy question', 'id="btn-copy"')}
@@ -637,13 +639,22 @@ function buildLookupSheet(ctx, data) {
     if (!c) return;
     data.picked = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
   });
+  const refOf = (chosen) => {
+    const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
+    return { rtype: '', ctx: '', url: u ? u.url : '', review: false, pending: false };
+  };
+  const afterSave = async (msg) => { toast(msg); await refreshSaved(); renderReader(); refreshBadge(); closeSheet(); };
+  $('btn-later').onclick = async () => {
+    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: { pending: true } });
+    await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
+  };
   $('btn-save').onclick = async () => {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '' });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? refOf(chosen) : null });
     toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
     await refreshSaved();
     renderReader();
