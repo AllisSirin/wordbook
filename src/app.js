@@ -570,9 +570,12 @@ $('sheet-body').addEventListener('click', (e) => {
 });
 
 let selTimer;
-function handleSelection(e) {
+let lastScrollAt = 0;
+window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
+function handleSelection(e, tries = 0) {
   clearTimeout(selTimer);
   selTimer = setTimeout(() => {
+    if (Date.now() - lastScrollAt < 500 && tries < 8) return handleSelection(e, tries + 1);
     const sel = window.getSelection();
     const reader = $('reader');
     if (sel && !sel.isCollapsed && reader.contains(sel.anchorNode) && reader.contains(sel.focusNode)) {
@@ -587,14 +590,25 @@ function handleSelection(e) {
         const last = hit[hit.length - 1];
         phrase = state.text.body.slice(index, Number(last.dataset.start) + last.textContent.length).replace(/\s+/g, ' ').trim();
       }
+      const anchorEl = hit[0];
+      const top0 = anchorEl ? anchorEl.getBoundingClientRect().top : 0;
       sel.removeAllRanges();
+      state.restoring = true;
       if (isPassage(phrase)) openAsk({ text: phrase, index });
       else openLookup({ phrase, index });
+      const keep = () => {
+        if (!anchorEl) return;
+        const d = anchorEl.getBoundingClientRect().top - top0;
+        if (Math.abs(d) > 1) window.scrollBy(0, d);
+      };
+      keep();
+      requestAnimationFrame(keep);
+      setTimeout(() => { keep(); state.restoring = false; }, 300);
     }
   }, 120);
 }
-$('reader').addEventListener('pointerup', handleSelection);
-document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) { clearTimeout(selTimer); selTimer = setTimeout(handleSelection, 450); } });
+$('reader').addEventListener('pointerup', (e) => handleSelection(e));
+document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) { clearTimeout(selTimer); selTimer = setTimeout(() => handleSelection(), 700); } });
 $('reader').addEventListener('click', (e) => {
   const span = e.target.closest('.w');
   if (!span) { if (window.getSelection().isCollapsed && !$('sheet').hidden) closeSheet(); return; }
