@@ -32,11 +32,11 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
     await new Promise((r) => setTimeout(r, 500));
     res = await send(body);
   }
-  if (res.status === 404 && !(cfg.model || '').trim()) {
+  if ((res.status === 404 || res.status === 429) && !(cfg.model || '').trim()) {
     for (const m of FALLBACK_MODELS) {
       model = m;
       res = await send(body);
-      if (res.status !== 404) break;
+      if (res.status !== 404 && res.status !== 429) break;
     }
   }
   if (res.status === 400 && body.generationConfig?.thinkingConfig) {

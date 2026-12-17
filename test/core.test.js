@@ -502,6 +502,23 @@ describe('model fallback', () => {
   });
 });
 
+describe('quota fallback', () => {
+  test('429 on the default model tries the next model; a custom model is left alone; all busy gives the quota message', async () => {
+    const urls = [];
+    const f = async (u) => { urls.push(u); return u.includes('flash-lite') ? { ok: false, status: 429, json: async () => ({}) } : { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) }; };
+    expect(await geminiCall({ key: 'k' }, 'hi', {}, f)).toBe('ok');
+    expect(urls.length).toBe(2);
+    const u2 = [];
+    const g = async (u) => { u2.push(u); return { ok: false, status: 429, json: async () => ({}) }; };
+    await expect(geminiCall({ key: 'k', model: 'x' }, 'hi', {}, g)).rejects.toThrow('Free quota reached');
+    expect(u2.length).toBe(1);
+    const u3 = [];
+    const h = async (u) => { u3.push(u); return { ok: false, status: 429, json: async () => ({}) }; };
+    await expect(geminiCall({ key: 'k' }, 'hi', {}, h)).rejects.toThrow('Free quota reached');
+    expect(u3.length).toBe(3);
+  });
+});
+
 describe('book and chapter', () => {
   test('text keeps its book; word keeps book and chapter', async () => {
     const s = createStore(memoryBackend(), () => 1000);

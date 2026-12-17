@@ -1142,7 +1142,7 @@ const wordLi = (w) => {
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
   const tags = w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
   const found = w.pending && w.found ? `<div class="s">Found: ${esc(w.found.text)} <a href="${esc(w.found.url || '#')}" target="_blank" rel="noopener">source</a> <button class="chip" data-act="use">Use this</button></div>` : '';
-  const stat = !ref || w.review ? `<div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>` : '';
+  const stat = !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : '',
