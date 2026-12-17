@@ -8,7 +8,7 @@ import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parse
 import { pickVoice, speechLang } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings } from '../src/cands.js';
-import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError } from '../src/llm.js';
+import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
@@ -344,7 +344,7 @@ describe('llm (Gemini)', () => {
     let seen;
     const f = async (url, init) => { seen = { url, init }; return reply('ok')(url, init); };
     expect(await geminiCall(cfg, 'hi', {}, f)).toBe('ok');
-    expect(seen.url).toContain('/models/gemini-2.5-flash-lite:generateContent');
+    expect(seen.url).toContain('/models/gemini-3.5-flash-lite:generateContent');
     expect(seen.url).not.toContain('key=');
     expect(seen.init.headers['x-goog-api-key']).toBe('K');
   });
@@ -491,10 +491,16 @@ describe('model fallback', () => {
   const okRes = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
   test('default model 404 falls back; custom model 404 does not', async () => {
     const urls = [];
-    const f = async (u) => { urls.push(u); return u.includes('flash-lite') ? { ok: false, status: 404, json: async () => ({}) } : okRes; };
+    forgetModel();
+    const dead = (u) => /3\.5-flash-lite|3\.1-flash-lite|flash-lite-latest/.test(u);
+    const f = async (u) => { urls.push(u); return dead(u) ? { ok: false, status: 404, json: async () => ({}) } : okRes; };
     expect(await geminiCall({ key: 'k' }, 'hi', {}, f)).toBe('ok');
-    expect(urls.length).toBe(2);
-    expect(urls[1]).toContain('gemini-flash-latest');
+    expect(urls.length).toBe(4);
+    expect(urls[3]).toContain('gemini-flash-latest');
+    await geminiCall({ key: 'k' }, 'hi', {}, f);
+    expect(urls.length).toBe(5);
+    expect(urls[4]).toContain('gemini-flash-latest');
+    forgetModel();
     const u2 = [];
     const g = async (u) => { u2.push(u); return { ok: false, status: 404, json: async () => ({}) }; };
     await expect(geminiCall({ key: 'k', model: 'x' }, 'hi', {}, g)).rejects.toThrow();
@@ -505,7 +511,8 @@ describe('model fallback', () => {
 describe('quota fallback', () => {
   test('429 on the default model tries the next model; a custom model is left alone; all busy gives the quota message', async () => {
     const urls = [];
-    const f = async (u) => { urls.push(u); return u.includes('flash-lite') ? { ok: false, status: 429, json: async () => ({}) } : { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) }; };
+    forgetModel();
+    const f = async (u) => { urls.push(u); return u.includes('3.5-flash-lite') ? { ok: false, status: 429, json: async () => ({}) } : { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) }; };
     expect(await geminiCall({ key: 'k' }, 'hi', {}, f)).toBe('ok');
     expect(urls.length).toBe(2);
     const u2 = [];
@@ -515,7 +522,7 @@ describe('quota fallback', () => {
     const u3 = [];
     const h = async (u) => { u3.push(u); return { ok: false, status: 429, json: async () => ({}) }; };
     await expect(geminiCall({ key: 'k' }, 'hi', {}, h)).rejects.toThrow('Free quota reached');
-    expect(u3.length).toBe(3);
+    expect(u3.length).toBe(5);
   });
 });
 

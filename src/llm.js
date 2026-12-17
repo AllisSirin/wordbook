@@ -1,6 +1,10 @@
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
-export const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
-const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-2.0-flash'];
+// New free keys can no longer use the 2.5 models, so the 3.x Flash-Lite models come first.
+// A model that answers is remembered for the session so later calls do not retry the dead ones.
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash-lite'];
+let lastGood = '';
+export const forgetModel = () => { lastGood = ''; };
 
 export class LlmError extends Error {
   constructor(code, message) {
@@ -18,7 +22,7 @@ export function hasKey(cfg) {
 // Second free AI. Groq speaks the common chat format and allows calls from a web page.
 // Each model has its own daily allowance, so a full one passes the request to the next.
 const BACKUP_URL = 'https://api.groq.com/openai/v1/chat/completions';
-export const BACKUP_MODELS = ['openai/gpt-oss-20b', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+export const BACKUP_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
 
 export async function backupCall(cfg, prompt, opts = {}, fetchFn = fetch) {
   if (!hasBackup(cfg)) throw new LlmError('nokey', 'No backup AI key.');
@@ -57,7 +61,7 @@ async function withBackup(cfg, primary, backup) {
 }
 
 async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
-  let model = (cfg.model || DEFAULT_MODEL).trim();
+  let model = (cfg.model || '').trim() || (lastGood && FALLBACK_MODELS.concat(DEFAULT_MODEL).includes(lastGood) ? lastGood : DEFAULT_MODEL);
   const url0 = () => `${BASE}${encodeURIComponent(model)}:${endpoint}`;
   const send = async (b) => {
     const url = url0();
@@ -76,12 +80,13 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
     res = await send(body);
   }
   if ((res.status === 404 || res.status === 429) && !(cfg.model || '').trim()) {
-    for (const m of FALLBACK_MODELS) {
+    for (const m of [DEFAULT_MODEL, ...FALLBACK_MODELS].filter((x) => x !== model)) {
       model = m;
       res = await send(body);
       if (res.status !== 404 && res.status !== 429) break;
     }
   }
+  if (res.ok && !(cfg.model || '').trim()) lastGood = model;
   if (res.status === 400 && body.generationConfig?.thinkingConfig) {
     let msg = '';
     try { msg = (await res.clone().json())?.error?.message || ''; } catch {}
