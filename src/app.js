@@ -57,14 +57,13 @@ function showTab(name) {
   document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   closeSheet();
-  if (name === 'words') renderWords();
+  if (name === 'words' || name === 'settings') renderWords();
+  if (name === 'settings') window.scrollTo(0, 0);
   if (name === 'review') renderReviewHome();
   if (name === 'ko') renderKoRecent();
   if (name === 'read') renderTextList();
 }
 $('nav').addEventListener('click', (e) => {
-  const g = e.target.closest('button[data-settings]');
-  if (g) { showTab('words'); $('settings').hidden = false; $('settings').scrollIntoView(); return; }
   const b = e.target.closest('button[data-tab]');
   if (b) showTab(b.dataset.tab);
 });
@@ -432,7 +431,7 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = (!ctx.multi && data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, group: ctx.textTitle });
     toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
     await refreshSaved();
     renderReader();
@@ -541,23 +540,39 @@ async function renderKoRecent() {
 }
 
 /* ---------- word list ---------- */
+const groupOf = (w) => w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
+function groupList(words) {
+  const m = new Map();
+  for (const w of words) { const g = groupOf(w); if (g) m.set(g, (m.get(g) || 0) + 1); }
+  return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+}
+function fillGroupSelect(sel, words, keep) {
+  const gs = groupList(words);
+  const none = words.filter((w) => !groupOf(w)).length;
+  sel.innerHTML = `<option value="">All groups</option>` + gs.map(([g, n]) => `<option value="g:${esc(g)}">${esc(g)} (${n})</option>`).join('') + (none && gs.length ? `<option value="-">No group (${none})</option>` : '');
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+}
+const inGroup = (w, v) => !v || (v === '-' ? !groupOf(w) : groupOf(w) === v.slice(2));
+
 async function renderWords() {
   const words = await store.words();
   const q = $('w-search').value.trim().toLowerCase();
   const lang = $('w-lang').value;
+  fillGroupSelect($('w-group'), words, $('w-group').value);
+  const gv = $('w-group').value;
   const list = words
-    .filter((w) => (!lang || w.lang === lang) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
+    .filter((w) => (!lang || w.lang === lang) && inGroup(w, gv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
   $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}`;
   $('w-list').innerHTML = list.length
     ? list
         .slice(0, 300)
         .map(
-          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span></div>
+          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${groupOf(w) ? `<button class="chip" data-act="group" title="Change group">${esc(groupOf(w))}</button>` : `<button class="chip dim" data-act="group" title="Add to a group">+ group</button>`}</div>
           <div>${esc(w.meaning)}</div>
           ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
           <div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>
-          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
+          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('folder', 'Group', 'data-act="group"', 'sm')}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
         )
         .join('')
     : '<li class="muted">No words yet.</li>';
@@ -567,6 +582,7 @@ async function renderWords() {
 }
 $('w-search').addEventListener('input', renderWords);
 $('w-lang').addEventListener('change', renderWords);
+$('w-group').addEventListener('change', renderWords);
 $('w-list').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -579,13 +595,24 @@ $('w-list').addEventListener('click', async (e) => {
     renderWords();
     refreshBadge();
   }
+  if (btn.dataset.act === 'group') {
+    const all = await store.words();
+    const names = groupList(all).map(([g]) => g);
+    const cur = groupOf(w);
+    const v = prompt('Group (a book or topic). Empty = none.' + (names.length ? '\nExisting: ' + names.join(', ') : ''), cur);
+    if (v === null) return;
+    w.group = v.trim();
+    if (!w.group) w.group = '';
+    await store.updateWord(w);
+    renderWords();
+    return;
+  }
   if (btn.dataset.act === 'edit') {
     const m = prompt('Edit meaning', w.meaning);
     if (m && m.trim()) { w.meaning = m.trim(); await store.updateWord(w); renderWords(); }
   }
 });
 
-$('btn-gear').onclick = () => { $('settings').hidden = !$('settings').hidden; if (!$('settings').hidden) $('settings').scrollIntoView({ behavior: 'smooth' }); };
 $('set-limit').addEventListener('change', async () => {
   const v = Math.min(200, Math.max(5, Number($('set-limit').value) || 20));
   state.settings.limit = v;
@@ -632,8 +659,12 @@ $('x-file').onchange = async () => {
 async function renderReviewHome() {
   $('review-home').hidden = false;
   $('review-run').hidden = true;
-  const { n, words, done } = await refreshBadge();
-  const up = upcomingWords(words, Date.now(), state.settings.limit).length;
+  const { n: nAll, words, done } = await refreshBadge();
+  fillGroupSelect($('r-group'), words, $('r-group').value);
+  $('r-group').parentElement.hidden = groupList(words).length === 0;
+  const gv = $('r-group').value;
+  const n = dueWords(words.filter((w) => inGroup(w, gv))).length;
+  const up = upcomingWords(words.filter((w) => inGroup(w, gv)), Date.now(), state.settings.limit).length;
   $('due-line').textContent = n ? `${n} due` : 'All caught up';
   $('btn-review').hidden = n === 0;
   $('btn-review').querySelector('span').textContent = n > state.settings.limit ? `Start (${state.settings.limit} of ${n})` : 'Start';
@@ -645,7 +676,8 @@ async function renderReviewHome() {
 }
 
 async function startRound(kind) {
-  const words = await store.words();
+  const all = await store.words();
+  const words = all.filter((w) => inGroup(w, $('r-group').value));
   const now = Date.now();
   const list = kind === 'ahead' ? upcomingWords(words, now, state.settings.limit) : dueWords(words, now, state.settings.limit);
   const queue = list.map((w) => w.id);
@@ -656,6 +688,7 @@ async function startRound(kind) {
   nextCard();
 }
 $('btn-review').addEventListener('click', () => startRound('due'));
+$('r-group').addEventListener('change', renderReviewHome);
 $('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
 

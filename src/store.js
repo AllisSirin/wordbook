@@ -58,7 +58,7 @@ export function createStore(backend, now = () => Date.now()) {
       return backend.all('words');
     },
 
-    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '' }) {
+    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', group = '' }) {
       const key = wordKey(lang, word);
       const existing = (await backend.all('words')).find((w) => w.key === key);
       if (existing) {
@@ -91,6 +91,7 @@ export function createStore(backend, now = () => Date.now()) {
         srs: newCard(now()),
         stats: { right: 0, wrong: 0 },
         note: '',
+        group,
       };
       await backend.put('words', w);
       return { word: w, created: true };
@@ -169,8 +170,8 @@ function csvCell(v) {
 }
 
 export function toCsv(words) {
-  const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created'];
-  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, new Date(w.createdAt).toISOString().slice(0, 10)]);
+  const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created', 'group'];
+  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, new Date(w.createdAt).toISOString().slice(0, 10), w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '']);
   return '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 
