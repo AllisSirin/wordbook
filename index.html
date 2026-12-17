@@ -76,6 +76,16 @@
         <div class="row"><button id="set-test">Test connection</button><a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></div>
         <p id="set-msg" class="muted">With a key, meanings are written in context. The key stays on this device and is not in backups.</p>
       </div>
+      <h2>Sync</h2>
+      <div id="sync-off" class="settings">
+        <p class="muted">Keep your phone and PC in step through a private GitHub Gist. On each device, paste the same token and tap Connect. Create the token at the link below: tick only the <b>gist</b> permission.</p>
+        <label>GitHub token <input id="sync-token" type="password" autocomplete="off" placeholder="ghp_..."></label>
+        <div class="row"><button id="sync-connect" class="primary">Connect</button><a class="btn" href="https://github.com/settings/tokens/new?scopes=gist&description=wordbook" target="_blank" rel="noopener">Create token</a></div>
+      </div>
+      <div id="sync-on" class="settings" hidden>
+        <div class="row"><button id="sync-now">Sync now</button><button id="sync-off-btn">Disconnect</button></div>
+      </div>
+      <p id="sync-msg" class="muted"></p>
       <h2>Data</h2>
       <div class="row wrap">
         <button id="x-json">Backup (JSON)</button>

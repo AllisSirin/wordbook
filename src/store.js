@@ -72,6 +72,7 @@ export function createStore(backend, now = () => Date.now()) {
           surface: surface || existing.surface,
           sentence: existing.sentence || sentence,
           sentences,
+          updatedAt: now(),
         };
         await backend.put('words', merged);
         return { word: merged, created: false, addedMeaning: merged.meaning !== existing.meaning };
@@ -88,6 +89,7 @@ export function createStore(backend, now = () => Date.now()) {
         sentence,
         sentences: sentence ? [{ text: sentence, textId, textTitle }] : [],
         createdAt: now(),
+        updatedAt: now(),
         srs: newCard(now()),
         stats: { right: 0, wrong: 0 },
         note: '',
@@ -99,10 +101,18 @@ export function createStore(backend, now = () => Date.now()) {
     },
 
     async updateWord(w) {
+      w.updatedAt = now();
       await backend.put('words', w);
     },
     async deleteWord(id) {
+      const w = await backend.get('words', id);
+      if (w) await this.tombstone('w:' + w.key);
       await backend.delete('words', id);
+    },
+    async tombstone(k) {
+      const tomb = await this.getMeta('tomb', {});
+      tomb[k] = now();
+      await this.setMeta('tomb', tomb);
     },
 
     async texts() {
@@ -114,6 +124,7 @@ export function createStore(backend, now = () => Date.now()) {
       return text;
     },
     async deleteText(id) {
+      await this.tombstone('t:' + id);
       await backend.delete('texts', id);
     },
 
@@ -123,6 +134,37 @@ export function createStore(backend, now = () => Date.now()) {
     },
     async setMeta(key, value) {
       await backend.put('meta', { key, value });
+    },
+
+    async snapshot() {
+      const rd = await this.getMeta('reading', null);
+      const pos = {};
+      if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0 };
+      return {
+        v: 1,
+        words: await backend.all('words'),
+        texts: await backend.all('texts'),
+        log: await this.getMeta('log', {}),
+        pos,
+        tomb: await this.getMeta('tomb', {}),
+      };
+    },
+
+    async applySnapshot(doc) {
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      for (const [store, list] of [['words', doc.words], ['texts', doc.texts]]) {
+        const have = new Map((await backend.all(store)).map((r) => [r.id, r]));
+        const ids = new Set(list.map((r) => r.id));
+        for (const r of have.values()) if (!ids.has(r.id)) await backend.delete(store, r.id);
+        for (const r of list) if (!have.has(r.id) || !same(have.get(r.id), r)) await backend.put(store, r);
+      }
+      await this.setMeta('log', doc.log || {});
+      await this.setMeta('tomb', doc.tomb || {});
+      const rd = (await this.getMeta('reading', null)) || { open: null, pos: {} };
+      rd.pos = {};
+      rd.at = {};
+      for (const [id, v] of Object.entries(doc.pos || {})) { rd.pos[id] = v.p; rd.at[id] = v.t; }
+      await this.setMeta('reading', rd);
     },
 
     async logReview(ts) {

@@ -473,3 +473,72 @@ describe('book and chapter', () => {
     expect(r.word.chapter).toBe('Ch 1');
   });
 });
+
+import { mergeDocs, sameDoc, runSync, SyncError } from '../src/sync.js';
+
+describe('gist sync', () => {
+  const W = (key, updatedAt, extra = {}) => ({ id: 'id-' + key + updatedAt, key, word: key.slice(3), meaning: 'm', createdAt: 1, updatedAt, sentences: [], ...extra });
+  const D = (o = {}) => ({ v: 1, words: [], texts: [], log: {}, pos: {}, tomb: {}, ...o });
+
+  test('newer word wins, sentences are united', () => {
+    const a = D({ words: [W('en:run', 10, { meaning: 'old', sentences: [{ text: 'A' }] })] });
+    const b = D({ words: [W('en:run', 20, { meaning: 'new', sentences: [{ text: 'B' }] })] });
+    const m = mergeDocs(a, b, 100);
+    expect(m.words.length).toBe(1);
+    expect(m.words[0].meaning).toBe('new');
+    expect(m.words[0].sentences.map((s) => s.text).sort()).toEqual(['A', 'B']);
+    expect(sameDoc(mergeDocs(a, b, 100), mergeDocs(b, a, 100))).toBe(true);
+  });
+
+  test('delete on one device removes the word everywhere, unless re-saved later', () => {
+    const a = D({ tomb: { 'w:en:run': 50 } });
+    const b = D({ words: [W('en:run', 40)] });
+    expect(mergeDocs(a, b, 100).words.length).toBe(0);
+    const c = D({ words: [W('en:run', 60)] });
+    expect(mergeDocs(a, c, 100).words.length).toBe(1);
+  });
+
+  test('log takes the larger count, reading position the later one, orphans dropped', () => {
+    const t = { id: 't1', title: 'x', body: 'y', updatedAt: 5 };
+    const a = D({ texts: [t], log: { d1: 3, d2: 1 }, pos: { t1: { p: 10, t: 1 }, gone: { p: 5, t: 1 } } });
+    const b = D({ texts: [t], log: { d1: 2, d3: 4 }, pos: { t1: { p: 99, t: 2 } } });
+    const m = mergeDocs(a, b, 100);
+    expect(m.log).toEqual({ d1: 3, d2: 1, d3: 4 });
+    expect(m.pos).toEqual({ t1: { p: 99, t: 2 } });
+  });
+
+  test('two devices converge through a fake gist; first run creates it', async () => {
+    const gist = { id: null, content: null };
+    const f = async (url, init = {}) => {
+      const j = (o, status = 200) => ({ ok: status < 300, status, json: async () => o, text: async () => '' });
+      if (!init.method && url.includes('/gists?')) return j(gist.id ? [{ id: gist.id, description: 'wordbook-sync', files: { 'wordbook.json': {} } }] : []);
+      if (init.method === 'POST') { gist.id = 'g1'; gist.content = JSON.parse(init.body).files['wordbook.json'].content; return j({ id: 'g1' }, 201); }
+      if (init.method === 'PATCH') { gist.content = JSON.parse(init.body).files['wordbook.json'].content; return j({}); }
+      return j({ files: { 'wordbook.json': { content: gist.content } } });
+    };
+    const A = createStore(memoryBackend(), () => 1000);
+    const B = createStore(memoryBackend(), () => 2000);
+    await A.saveWord({ lang: 'en', word: 'apple', meaning: 'red' });
+    const r1 = await runSync({ token: 't', store: A, fetchFn: f, now: 3000 });
+    expect(r1.created).toBe(true);
+    await B.saveWord({ lang: 'en', word: 'pear', meaning: 'green' });
+    const r2 = await runSync({ token: 't', store: B, fetchFn: f, now: 3000 });
+    expect(r2.gistId).toBe('g1');
+    expect((await B.words()).map((w) => w.word).sort()).toEqual(['apple', 'pear']);
+    await runSync({ token: 't', gistId: 'g1', store: A, fetchFn: f, now: 3000 });
+    expect((await A.words()).map((w) => w.word).sort()).toEqual(['apple', 'pear']);
+    const w = (await A.words()).find((x) => x.word === 'apple');
+    await A.deleteWord(w.id);
+    await runSync({ token: 't', gistId: 'g1', store: A, fetchFn: f, now: 4000 });
+    await runSync({ token: 't', gistId: 'g1', store: B, fetchFn: f, now: 4000 });
+    expect((await B.words()).map((x) => x.word)).toEqual(['pear']);
+    const again = await runSync({ token: 't', gistId: 'g1', store: B, fetchFn: f, now: 4000 });
+    expect(again.pulled || again.pushed).toBe(false);
+  });
+
+  test('bad token gives a readable error', async () => {
+    const f = async () => ({ ok: false, status: 401, json: async () => ({}) });
+    const s = createStore(memoryBackend());
+    await expect(runSync({ token: 'x', store: s, fetchFn: f })).rejects.toBeInstanceOf(SyncError);
+  });
+});

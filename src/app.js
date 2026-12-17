@@ -6,6 +6,7 @@ import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './ll
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
+import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings } from './cands.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
@@ -13,7 +14,15 @@ import { buildQuestion, pickType, isCorrect } from './quiz.js';
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
 function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('Speech is not supported in this browser.'); }
-const store = createStore(idbBackend());
+const rawBackend = idbBackend();
+let muted = false;
+const NOISY = new Set(['settings']);
+const backend = {
+  ...rawBackend,
+  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && NOISY.has(v.key))) scheduleSync(); return r; },
+  delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
+};
+const store = createStore(backend);
 const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, bookByText: {} };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
@@ -210,6 +219,8 @@ async function savePos() {
   const rd = await readingMeta();
   if (rd.pos[state.text.id] === pos && rd.open === state.text.id) return;
   rd.pos[state.text.id] = pos;
+  rd.at = rd.at || {};
+  rd.at[state.text.id] = Date.now();
   rd.open = state.text.id;
   await store.setMeta('reading', rd);
 }
@@ -839,6 +850,78 @@ async function grade(g, ok) {
   nextCard();
 }
 
+/* ---------- sync ---------- */
+let syncTimer, syncing = false, syncAgain = false;
+const canSync = () => !!(state.settings.gistToken && state.settings.gistToken.trim());
+function scheduleSync(delay = 12000) {
+  if (!canSync()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow(), delay);
+}
+function syncStatus(msg, bad = false) {
+  const el = $('sync-msg');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('bad', bad);
+}
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}
+function paintSync() {
+  const on = canSync();
+  $('sync-off').hidden = on;
+  $('sync-on').hidden = !on;
+  if (on && !$('sync-msg').classList.contains('bad')) syncStatus(state.settings.lastSync ? `Synced ${ago(state.settings.lastSync)}.` : 'Connected.');
+}
+async function syncNow({ quiet = true } = {}) {
+  if (!canSync()) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  syncStatus('Syncing…');
+  try {
+    const muteStore = { ...store, applySnapshot: async (d) => { muted = true; try { return await store.applySnapshot(d); } finally { muted = false; } } };
+    const r = await runSync({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: muteStore });
+    state.settings.gistId = r.gistId;
+    state.settings.lastSync = Date.now();
+    await rawBackend.put('meta', { key: 'settings', value: state.settings });
+    if (r.pulled) {
+      await refreshSaved();
+      refreshBadge();
+      if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
+      if (!$('tab-words').hidden) renderWords();
+      if (!$('tab-review').hidden && $('review-run').hidden) renderReviewHome();
+    }
+    syncStatus(r.created ? 'Sync created. Connect your other devices with the same token.' : r.pulled ? 'Synced. Updates from another device were applied.' : 'Synced just now.');
+  } catch (e) {
+    syncStatus(e instanceof SyncError ? e.message : 'Sync failed: ' + (e.message || e), true);
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(2000); }
+  }
+}
+$('sync-connect').onclick = async () => {
+  const t = $('sync-token').value.trim();
+  if (!t) return syncStatus('Paste a GitHub token first.', true);
+  state.settings.gistToken = t;
+  state.settings.gistId = '';
+  await store.setMeta('settings', state.settings);
+  $('sync-token').value = '';
+  paintSync();
+  await syncNow();
+};
+$('sync-now').onclick = () => syncNow();
+$('sync-off-btn').onclick = async () => {
+  if (!confirm('Disconnect sync on this device? Your words stay here and in the cloud copy.')) return;
+  delete state.settings.gistToken;
+  delete state.settings.gistId;
+  delete state.settings.lastSync;
+  await store.setMeta('settings', state.settings);
+  paintSync();
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (canSync()) syncNow(); } else if (canSync() && Date.now() - (state.settings.lastSync || 0) > 60000) syncNow(); });
+window.addEventListener('online', () => scheduleSync(1000));
+
 /* ---------- boot ---------- */
 (async function boot() {
   const saved = await store.getMeta('settings', null);
@@ -853,6 +936,8 @@ async function grade(g, ok) {
   await refreshSaved();
   renderTextList();
   refreshBadge();
+  paintSync();
+  if (canSync()) syncNow();
   const rd = await readingMeta();
   if (rd.open) {
     const t = (await store.texts()).find((x) => x.id === rd.open);
