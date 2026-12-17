@@ -118,15 +118,38 @@ export function koMeaning(ko, perPos = 3, maxPos = 3) {
   return parts.join(' · ');
 }
 
-export async function translateGoogle(text, sl, tl, fetchFn = fetch) {
+const CACHE_KEY = 'wb-trcache';
+function cacheRead() {
+  try { return JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(CACHE_KEY)) || '{}'); } catch { return {}; }
+}
+function cacheWrite(c) {
+  try {
+    const keys = Object.keys(c);
+    if (keys.length > 500) for (const k of keys.slice(0, keys.length - 400)) delete c[k];
+    if (typeof localStorage !== 'undefined') localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+  } catch {}
+}
+
+const GOOGLE_HOSTS = ['translate.googleapis.com', 'translate.google.com'];
+
+export async function translateGoogle(text, sl, tl, fetchFn = fetch, { cache = fetchFn === fetch } = {}) {
   const q = String(text).trim();
   if (!q) return null;
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
-    return parseGoogle(await getJson(fetchFn, url));
-  } catch {
-    return null;
+  const ck = `${sl}>${tl}:${q.toLowerCase()}`;
+  const short = cache && q.length <= 60;
+  if (short) { const hit = cacheRead()[ck]; if (hit) return hit; }
+  for (let i = 0; i < 3; i++) {
+    try {
+      const url = `https://${GOOGLE_HOSTS[i === 2 ? 1 : 0]}/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
+      const r = parseGoogle(await getJson(fetchFn, url));
+      if (r) {
+        if (short) { const c = cacheRead(); delete c[ck]; c[ck] = r; cacheWrite(c); }
+        return r;
+      }
+    } catch {}
+    if (i < 2 && cache) await new Promise((res) => setTimeout(res, 350 * (i + 1)));
   }
+  return null;
 }
 
 export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}) {
@@ -157,17 +180,70 @@ export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}
   return { ok: false, error: net ? 'network' : 'notfound', tried };
 }
 
+const KO_META = /^(어원|파생어|합성어|유의어|반의어|관련|참고|발음|IPA|상위어|하위어|속담|활용|번역|같이 보기)/;
+
+export function parseKoExtract(text) {
+  const t = String(text || '');
+  const start = t.indexOf('== 한국어 ==');
+  if (start < 0) return null;
+  let body = t.slice(start + '== 한국어 =='.length);
+  const next = body.search(/\n== [^=]/);
+  if (next >= 0) body = body.slice(0, next);
+  const senses = [];
+  let pos = '';
+  let skip = false;
+  let block = [];
+  const flush = () => {
+    if (!pos || !block.length) { block = []; return; }
+    const lines = block.map((l) => l.trim()).filter(Boolean);
+    const numbered = lines.some((l) => /^\d+\.\s/.test(l));
+    if (skip && !numbered) { block = []; return; }
+    let cur = null;
+    for (const l of lines) {
+      if (KO_META.test(l)) { cur = null; continue; }
+      if (numbered) {
+        const m = l.match(/^\d+\.\s*(.+)$/);
+        if (m) { cur = { pos, def: m[1], example: '' }; senses.push(cur); } else if (cur && !cur.example) cur.example = l;
+      } else if (!cur) { cur = { pos, def: l, example: '' }; senses.push(cur); } else if (!cur.example) cur.example = l;
+    }
+    block = [];
+  };
+  for (const line of body.split('\n')) {
+    const h = line.match(/^=+\s*(.+?)\s*=+\s*$/);
+    if (h) {
+      flush();
+      const name = h[1].replace(/\s*\d+$/, '');
+      skip = /^(관련|참고|번역|파생|각주)/.test(name);
+      if (!skip && /[가-힣]/.test(name)) pos = name;
+      continue;
+    }
+    block.push(line);
+  }
+  flush();
+  return senses.length ? { phonetic: '', audio: '', senses: senses.slice(0, 12) } : null;
+}
+
 export async function lookupKorean(raw, fetchFn = fetch) {
   const word = raw.trim();
   if (!word) return { ok: false, error: 'empty', tried: [] };
-  try {
-    const json = await getJson(fetchFn, `https://ko.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`);
-    const parsed = parseKoWiktionary(json);
-    if (parsed) return { ok: true, lemma: word, word, ...parsed };
-  } catch {
-    return { ok: false, error: 'network', tried: [word] };
+  let net = false;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const json = await getJson(fetchFn, `https://ko.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(word)}&format=json&formatversion=2&origin=*`);
+      const parsed = parseKoExtract(json && json.query && json.query.pages && json.query.pages[0] && json.query.pages[0].extract);
+      if (parsed) return { ok: true, lemma: word, word, ...parsed };
+      if (json) { net = false; break; }
+    } catch {
+      net = true;
+    }
+    if (i === 0 && fetchFn === fetch) await new Promise((res) => setTimeout(res, 400));
   }
-  return { ok: false, error: 'notfound', tried: [word] };
+  const en = await translateGoogle(word, 'ko', 'en', fetchFn);
+  if (en && en.text.toLowerCase() !== word.toLowerCase()) {
+    const text = en.groups.length ? en.groups.slice(0, 3).map((g) => g.words.slice(0, 3).join(', ')).join('; ') : en.text;
+    if (text) return { ok: true, lemma: word, word, phonetic: '', audio: '', senses: [{ pos: 'English', def: text, example: '' }] };
+  }
+  return { ok: false, error: net ? 'network' : 'notfound', tried: [word] };
 }
 
 export function lookup(raw, lang, fetchFn, opts) {

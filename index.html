@@ -14,24 +14,31 @@
 <main>
   <section id="tab-read" class="tab">
     <div id="read-input">
-      <h1>Read</h1>
-      <textarea id="text-body" placeholder="Paste an English article or book text." rows="8"></textarea>
-      <div class="row">
-        <input id="text-book" placeholder="Book (optional)">
-        <input id="text-title" placeholder="Chapter or title">
-        <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/></svg><span>Start</span></button><button id="btn-cancel" hidden>Cancel</button>
+      <div id="lib">
+        <div class="row between"><h1>Read</h1><button id="btn-new" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New text</span></button></div>
+        <input id="lib-search" type="search" placeholder="Search your texts" autocomplete="off">
+        <ul id="text-list" class="list"></ul>
       </div>
-      <h2>Library</h2>
-      <ul id="text-list" class="list"></ul>
+      <div id="compose" hidden>
+        <h1 id="compose-title">New text</h1>
+        <textarea id="text-body" placeholder="Paste an English article or book text." rows="8"></textarea>
+        <label class="fld">Book <span class="muted">(optional)</span><input id="text-book" placeholder="Pick one below or type a new one" autocomplete="off"></label>
+        <div id="book-chips" class="chips"></div>
+        <label class="fld">Chapter or title<input id="text-title" placeholder="e.g. Chapter 1" autocomplete="off"></label>
+        <div class="row">
+          <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Save and read</span></button><button id="btn-cancel">Cancel</button>
+        </div>
+      </div>
     </div>
     <div id="read-view" hidden>
-      <div class="bar">
+      <div class="rbar"><div class="bar">
         <button id="btn-back" class="ib " aria-label="Back to library" title="Back to library"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
         <h1 id="read-title"></h1>
-        <button id="btn-preview" class="ib " aria-label="Preview unknown words" title="Preview unknown words"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <button id="btn-preview" class="ib " aria-label="Words I may not know" title="Words I may not know"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <button id="btn-aa" class="ib " aria-label="Text settings" title="Text settings"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19l5-14 5 14M5 14h6M15 19l3.5-9 3.5 9M16.2 16h4.6"/></svg></button>
         <button id="btn-edit" class="ib " aria-label="Edit text" title="Edit text"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
       </div>
-      <div class="prog"><i id="read-prog"></i></div>
+      <div class="prog"><i id="read-prog"></i></div></div>
       <article id="reader" lang="en"></article>
     </div>
   </section>

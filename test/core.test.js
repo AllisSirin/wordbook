@@ -3,7 +3,7 @@ import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewInterv
 import { candidates } from '../src/lemma.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
-import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
+import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
 import { pickVoice, speechLang } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings } from '../src/cands.js';
@@ -551,5 +551,31 @@ describe('gist sync', () => {
     expect(canBePhrase('a piece of cake')).toBe(true);
     expect(canBePhrase('let the cat out of the bag')).toBe(true);
     expect(canBePhrase('x '.repeat(12))).toBe(false);
+  });
+
+  test('parseKoExtract: 번호 없는 뜻·번호 있는 뜻·메타 줄 건너뜀', () => {
+    const apple = '\n== 한국어 ==\n(표준어/서울) IPA(표기): [x]\n\n\n=== 명사 1 ===\n\n어원: 한자 沙果\n사과나무의 열매.\n사과가 몹시 시다.\n파생어: 풋사과\n\n\n=== 명사 2 ===\n어원: 한자 謝過\n스스로의 잘못을 비는 일.\n유의어: 잘못을 빌다\n\n== 제주어 ==\n\n=== 명사 ===\n사과.';
+    const r = parseKoExtract(apple);
+    expect(r.senses.map((x) => x.def)).toEqual(['사과나무의 열매.', '스스로의 잘못을 비는 일.']);
+    expect(r.senses[0].example).toBe('사과가 몹시 시다.');
+    expect(r.senses[0].pos).toBe('명사');
+    const eat = '\n== 한국어 ==\n=== 동사 ===\n==== 동사 1 ====\n1. 입에 넣어 씹어서 넘기다.\n동료들과 같이 밥을 먹었다.\n===== 관련 표현 =====\n속담\n먹기는 아귀같이: 설명\n2. 마음을 품다.\n마음을 독하게 먹고 공부하다.\n유의어: 품다';
+    const e = parseKoExtract(eat);
+    expect(e.senses.map((x) => x.def)).toEqual(['입에 넣어 씹어서 넘기다.', '마음을 품다.']);
+    expect(parseKoExtract('== 영어 ==\nx')).toBeNull();
+    expect(parseKoExtract('')).toBeNull();
+  });
+  test('translateGoogle: 첫 두 번 실패해도 세 번째로 성공', async () => {
+    let n = 0;
+    const f = async () => { n++; if (n < 3) throw new Error('x'); return { ok: true, json: async () => [[['버킷', 'bucket']]] }; };
+    const r = await translateGoogle('bucket', 'en', 'ko', f, { cache: false });
+    expect(r.text).toBe('버킷');
+    expect(n).toBe(3);
+  });
+  test('lookupKorean: 위키낱말사전이 비면 구글 영어 뜻으로', async () => {
+    const f = async (u) => (String(u).includes('wiktionary') ? { ok: true, json: async () => ({ query: { pages: [{ missing: true }] } }) } : { ok: true, json: async () => [[['apple', '사과']], [['noun', ['apple', 'apology']]]] });
+    const r = await lookupKorean('사과', f);
+    expect(r.ok).toBe(true);
+    expect(r.senses[0].def).toContain('apple');
   });
 });

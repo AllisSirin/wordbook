@@ -112,27 +112,133 @@ function closeSheet() {
 }
 
 /* ---------- reading ---------- */
+const FONTS = { sans: 'system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif', serif: 'Georgia, "Noto Serif", "Times New Roman", "Batang", serif', mono: 'ui-monospace, Consolas, Menlo, monospace' };
+const READER_DEFAULT = { font: 'sans', size: 19, ls: 0, lh: 2 };
+const readerPrefs = () => ({ ...READER_DEFAULT, ...(state.settings.reader || {}) });
+function applyReaderPrefs() {
+  const p = readerPrefs();
+  const st = document.documentElement.style;
+  st.setProperty('--rd-font', FONTS[p.font] || FONTS.sans);
+  st.setProperty('--rd-size', p.size + 'px');
+  st.setProperty('--rd-ls', p.ls + 'em');
+  st.setProperty('--rd-lh', String(p.lh));
+}
+function openTextSettings() {
+  const p = readerPrefs();
+  const row = (id, label, min, max, step, val) => `<label class="rng"><span>${label}</span><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><output id="${id}-o">${val}</output></label>`;
+  openSheet(`<div class="row between"><b>Text settings</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <div class="modes" id="rp-font">${Object.keys(FONTS).map((k) => `<button data-font="${k}" class="${k === p.font ? 'primary' : ''}">${{ sans: 'Sans', serif: 'Serif', mono: 'Mono' }[k]}</button>`).join('')}</div>
+    ${row('rp-size', 'Size', 14, 32, 1, p.size)}${row('rp-ls', 'Letter spacing', 0, 0.12, 0.01, p.ls)}${row('rp-lh', 'Line spacing', 1.4, 2.6, 0.1, p.lh)}
+    <div class="actions"><button id="rp-reset">Reset</button></div>`);
+  const save = async (patch) => {
+    const pos = firstVisiblePos();
+    state.settings.reader = { ...readerPrefs(), ...patch };
+    applyReaderPrefs();
+    if (!$('read-view').hidden) scrollToPos(pos);
+    await store.setMeta('settings', state.settings);
+  };
+  for (const [id, key] of [['rp-size', 'size'], ['rp-ls', 'ls'], ['rp-lh', 'lh']]) {
+    $(id).oninput = () => { const v = Number($(id).value); $(id + '-o').textContent = v; save({ [key]: v }); };
+  }
+  $('rp-font').onclick = (e) => {
+    const b = e.target.closest('[data-font]');
+    if (!b) return;
+    document.querySelectorAll('#rp-font button').forEach((x) => x.classList.toggle('primary', x === b));
+    save({ font: b.dataset.font });
+  };
+  $('rp-reset').onclick = async () => { delete state.settings.reader; applyReaderPrefs(); await store.setMeta('settings', state.settings); openTextSettings(); };
+}
+$('btn-aa').addEventListener('click', openTextSettings);
+
+const FOLD_AFTER = 12;
 async function renderTextList() {
   const texts = await store.texts();
   const rd = await readingMeta();
-  const sorted = [...texts].sort((x, y) => (x.book ? 0 : 1) - (y.book ? 0 : 1) || (x.book || '').localeCompare(y.book || '') || x.title.localeCompare(y.title, undefined, { numeric: true }));
-  let last = null;
-  const rows = sorted.map((t) => {
-    const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
-    const head = t.book && t.book !== last ? `<li class="hd">${esc(t.book)}</li>` : !t.book && last !== '' && sorted.some((x) => x.book) ? '<li class="hd">Other</li>' : '';
-    last = t.book || '';
-    return `${head}<li data-id="${t.id}"><div class="grow"><div class="t">${esc(t.title)}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
-      <div class="acts">${iconBtn('book', pct ? 'Continue' : 'Open', 'data-act="open"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`;
-  });
-  $('text-list').innerHTML = rows.length ? rows.join('') : '<li class="muted">No saved texts yet.</li>';
+  const q = ($('lib-search').value || '').trim().toLowerCase();
+  const curBook = (texts.find((x) => x.id === rd.open) || {}).book || '';
+  const fold = state.settings.libFold || {};
+  const hasBooks = texts.some((x) => x.book);
+  const folded = (key) => (q ? false : key in fold ? fold[key] : texts.length > FOLD_AFTER && key !== curBook);
+  const shown = texts.filter((t) => !q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q));
+  const groups = new Map();
+  for (const t of shown) { const k = t.book || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  const keys = [...groups.keys()].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y));
+  const rows = [];
+  for (const k of keys) {
+    const list = groups.get(k).sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }));
+    const isF = folded(k);
+    if (hasBooks) {
+      const done = list.filter((t) => ((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) > 0.95).length;
+      rows.push(`<li class="hd" data-fold="${esc(k)}" data-folded="${isF ? 1 : 0}">${ic(isF ? 'down' : 'up', 18)}<span class="grow">${esc(k || 'Other')}</span><span class="cnt">${done ? done + '/' : ''}${list.length}</span>${k ? iconBtn('plus', 'Add a chapter to this book', `data-add="${esc(k)}"`, 'sm') : ''}</li>`);
+    }
+    if (isF) continue;
+    for (const t of list) {
+      const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
+      rows.push(`<li data-id="${t.id}"><div class="grow" data-act="open"><div class="t">${esc(t.title || 'Untitled')}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
+      <div class="acts"><button class="primary" data-act="open">${pct ? 'Continue' : 'Read'}</button>${iconBtn('edit', 'Edit', 'data-act="edit"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`);
+    }
+  }
+  $('text-list').innerHTML = rows.length ? rows.join('') : `<li class="muted">${q ? 'No texts match.' : 'No saved texts yet. Tap New text to add one.'}</li>`;
 }
+$('lib-search').addEventListener('input', () => renderTextList());
+
+function showCompose(on) {
+  $('lib').hidden = on;
+  $('compose').hidden = !on;
+  if (on) renderBookChips(); else renderTextList();
+  window.scrollTo(0, 0);
+}
+async function renderBookChips() {
+  const books = [...new Set((await store.texts()).map((t) => t.book).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const cur = $('text-book').value.trim();
+  $('book-chips').innerHTML = books.map((b) => `<button type="button" class="chip${b === cur ? ' on' : ''}" data-book="${esc(b)}">${esc(b)}</button>`).join('');
+  $('book-chips').hidden = !books.length;
+}
+$('book-chips').addEventListener('click', (e) => {
+  const c = e.target.closest('[data-book]');
+  if (!c) return;
+  $('text-book').value = c.classList.contains('on') ? '' : c.dataset.book;
+  renderBookChips();
+});
+$('text-book').addEventListener('input', renderBookChips);
+async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
+  state.editing = !!text;
+  state.editFrom = from;
+  if (text) state.text = text;
+  $('text-body').value = text ? text.body : '';
+  $('text-title').value = text ? text.title : '';
+  $('text-book').value = text ? text.book || '' : book;
+  $('compose-title').textContent = text ? 'Edit text' : 'New text';
+  $('btn-start').querySelector('span').textContent = text ? 'Save' : 'Save and read';
+  closeSheet();
+  $('read-view').hidden = true;
+  $('read-input').hidden = false;
+  showCompose(true);
+}
+$('btn-new').addEventListener('click', async () => {
+  const rd = await readingMeta();
+  const last = (await store.texts()).find((t) => t.id === rd.open);
+  openCompose({ book: last ? last.book || '' : '' });
+});
 
 $('text-list').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button[data-act]');
+  const add = e.target.closest('[data-add]');
+  if (add) return openCompose({ book: add.dataset.add });
+  const hd = e.target.closest('li.hd');
+  if (hd) {
+    const k = hd.dataset.fold;
+    const f = state.settings.libFold || (state.settings.libFold = {});
+    f[k] = hd.dataset.folded !== '1';
+    await store.setMeta('settings', state.settings);
+    return renderTextList();
+  }
+  const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const t = (await store.texts()).find((x) => x.id === id);
+  if (!t) return;
   if (btn.dataset.act === 'open') openReader(t);
+  if (btn.dataset.act === 'edit') openCompose({ text: t, from: 'lib' });
   if (btn.dataset.act === 'del' && confirm('Delete this text? Saved words are kept.')) {
     await store.deleteText(id);
     renderTextList();
@@ -151,14 +257,13 @@ function clearForm() {
   $('text-body').value = '';
   $('text-title').value = '';
   $('text-book').value = '';
-  $('btn-start').querySelector('span').textContent = 'Start';
-  $('btn-cancel').hidden = true;
 }
 $('btn-cancel').addEventListener('click', () => {
+  const back = state.editing && state.editFrom === 'reader';
   state.editing = false;
   clearForm();
-  $('read-input').hidden = true;
-  $('read-view').hidden = false;
+  if (back) { $('read-input').hidden = true; $('read-view').hidden = false; }
+  else showCompose(false);
 });
 
 async function readingMeta() {
@@ -194,7 +299,7 @@ function scrollToPos(pos) {
     const mid = (lo + hi + 1) >> 1;
     if (Number(ws[mid].dataset.start) <= pos) lo = mid; else hi = mid - 1;
   }
-  window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - 72);
+  window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - 84);
 }
 
 function firstVisiblePos() {
@@ -203,7 +308,7 @@ function firstVisiblePos() {
   let lo = 0, hi = ws.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (ws[mid].getBoundingClientRect().top >= 60) hi = mid; else lo = mid + 1;
+    if (ws[mid].getBoundingClientRect().top >= 64) hi = mid; else lo = mid + 1;
   }
   return Number(ws[lo].dataset.start);
 }
@@ -288,22 +393,11 @@ async function doLeave() {
   closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
-  renderTextList();
-  window.scrollTo(0, 0);
+  showCompose(false);
 }
 $('btn-back').addEventListener('click', leaveReader);
 window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(); });
-$('btn-edit').addEventListener('click', () => {
-  $('text-body').value = state.text.body;
-  $('text-title').value = state.text.title;
-  $('text-book').value = state.text.book || '';
-  state.editing = true;
-  $('btn-start').querySelector('span').textContent = 'Save';
-  $('btn-cancel').hidden = false;
-  closeSheet();
-  $('read-view').hidden = true;
-  $('read-input').hidden = false;
-});
+$('btn-edit').addEventListener('click', () => openCompose({ text: state.text, from: 'reader' }));
 
 $('btn-preview').addEventListener('click', async () => {
   await refreshSaved();
@@ -312,7 +406,8 @@ $('btn-preview').addEventListener('click', async () => {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 60);
   openSheet(`<div class="row between"><b>Unknown words (${counts.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <p class="muted">Most frequent first. Tap to look up.</p>
+    <p class="muted">Words from this text that are not saved yet, most frequent first. Tap one to look it up.</p>
+    <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Skipped: words with 1 or 2 letters, very common words (the, and, of...), and anything you saved, including other forms (run, ran, running). Names are included. Shows up to 60. Yellow in the text means saved.</p></details>
     <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>`);
 });
 
@@ -484,6 +579,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
+    <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
@@ -522,6 +618,12 @@ function buildLookupSheet(ctx, data) {
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
   if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'grammar' });
+  $('btn-retry-ko').onclick = async () => {
+    $('btn-retry-ko').disabled = true;
+    const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko');
+    $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
+    if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. Check your connection and try again.');
+  };
   paintLookup(ctx, data);
 }
 
@@ -541,6 +643,9 @@ function paintLookup(ctx, data) {
   if (!wait.length && !data.cands.length) st = NOTE[data.error] || NOTE.notfound;
   if (data.aiError) st += ` AI: ${data.aiError}`;
   if (data.ai?.note) st += ` ${data.ai.note}`;
+  const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
+  if (koMissing) st = 'Korean meaning did not load. ' + st;
+  $('lk-retry').hidden = !koMissing;
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -945,6 +1050,7 @@ window.addEventListener('online', () => scheduleSync(1000));
 (async function boot() {
   const saved = await store.getMeta('settings', null);
   if (saved) Object.assign(state.settings, saved);
+  applyReaderPrefs();
   $('set-limit').value = state.settings.limit;
   $('set-ai').value = state.settings.ai;
   $('set-accent').value = state.settings.accent || 'US';
