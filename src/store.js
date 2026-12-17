@@ -58,7 +58,7 @@ export function createStore(backend, now = () => Date.now()) {
       return backend.all('words');
     },
 
-    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', group = '' }) {
+    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', sentence = '', textId = '', textTitle = '', book = '' }) {
       const key = wordKey(lang, word);
       const existing = (await backend.all('words')).find((w) => w.key === key);
       if (existing) {
@@ -91,7 +91,8 @@ export function createStore(backend, now = () => Date.now()) {
         srs: newCard(now()),
         stats: { right: 0, wrong: 0 },
         note: '',
-        group,
+        book: book || '',
+        chapter: textTitle || '',
       };
       await backend.put('words', w);
       return { word: w, created: true };
@@ -108,7 +109,7 @@ export function createStore(backend, now = () => Date.now()) {
       return (await backend.all('texts')).sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async saveText(t) {
-      const text = { id: t.id || uid(), title: t.title || t.body.trim().slice(0, 30) || 'Untitled', body: t.body, updatedAt: now() };
+      const text = { id: t.id || uid(), title: t.title || t.body.trim().slice(0, 30) || 'Untitled', book: (t.book || '').trim(), body: t.body, updatedAt: now() };
       await backend.put('texts', text);
       return text;
     },

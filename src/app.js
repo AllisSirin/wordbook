@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
 function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('Speech is not supported in this browser.'); }
 const store = createStore(idbBackend());
-const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0 };
+const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, bookByText: {} };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
@@ -38,6 +38,7 @@ function download(name, text, type) {
 async function refreshSaved() {
   const words = await store.words();
   state.savedEn = new Set(words.filter((w) => w.lang === 'en').map((w) => w.word));
+  state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
 
@@ -100,15 +101,16 @@ function closeSheet() {
 async function renderTextList() {
   const texts = await store.texts();
   const rd = await readingMeta();
-  $('text-list').innerHTML = texts.length
-    ? texts
-        .map((t) => {
-          const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
-          return `<li data-id="${t.id}"><div class="grow"><div class="t">${esc(t.title)}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
-          <div class="acts">${iconBtn('book', pct ? 'Continue' : 'Open', 'data-act="open"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`;
-        })
-        .join('')
-    : '<li class="muted">No saved texts yet.</li>';
+  const sorted = [...texts].sort((x, y) => (x.book ? 0 : 1) - (y.book ? 0 : 1) || (x.book || '').localeCompare(y.book || '') || x.title.localeCompare(y.title, undefined, { numeric: true }));
+  let last = null;
+  const rows = sorted.map((t) => {
+    const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
+    const head = t.book && t.book !== last ? `<li class="hd">${esc(t.book)}</li>` : !t.book && last !== '' && sorted.some((x) => x.book) ? '<li class="hd">Other</li>' : '';
+    last = t.book || '';
+    return `${head}<li data-id="${t.id}"><div class="grow"><div class="t">${esc(t.title)}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
+      <div class="acts">${iconBtn('book', pct ? 'Continue' : 'Open', 'data-act="open"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`;
+  });
+  $('text-list').innerHTML = rows.length ? rows.join('') : '<li class="muted">No saved texts yet.</li>';
 }
 
 $('text-list').addEventListener('click', async (e) => {
@@ -126,7 +128,7 @@ $('text-list').addEventListener('click', async (e) => {
 $('btn-start').addEventListener('click', async () => {
   const body = $('text-body').value;
   if (!body.trim()) return toast('Paste some text first.');
-  const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), body });
+  const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: $('text-book').value.trim(), body });
   state.editing = false;
   openReader(t);
 });
@@ -141,7 +143,7 @@ async function openReader(t, { resume = false } = {}) {
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
-  $('read-title').textContent = t.title;
+  $('read-title').textContent = t.book ? `${t.book} · ${t.title}` : t.title;
   renderReader();
   const rd = await readingMeta();
   rd.open = t.id;
@@ -227,6 +229,7 @@ $('btn-back').addEventListener('click', async () => {
 $('btn-edit').addEventListener('click', () => {
   $('text-body').value = state.text.body;
   $('text-title').value = state.text.title;
+  $('text-book').value = state.text.book || '';
   state.editing = true;
   $('read-view').hidden = true;
   $('read-input').hidden = false;
@@ -431,7 +434,7 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = (!ctx.multi && data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, group: ctx.textTitle });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '' });
     toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
     await refreshSaved();
     renderReader();
@@ -540,39 +543,49 @@ async function renderKoRecent() {
 }
 
 /* ---------- word list ---------- */
-const groupOf = (w) => w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
-function groupList(words) {
-  const m = new Map();
-  for (const w of words) { const g = groupOf(w); if (g) m.set(g, (m.get(g) || 0) + 1); }
-  return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+const bookOf = (w) => w.book || state.bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
+const chapterOf = (w) => w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
+function fillScope(bookSel, chapSel, words, status) {
+  const books = new Map();
+  for (const w of words) { const b = bookOf(w); books.set(b, (books.get(b) || 0) + 1); }
+  const named = [...books].filter(([b]) => b).sort((a, b) => a[0].localeCompare(b[0]));
+  const none = books.get('') || 0;
+  const keep = bookSel.value;
+  bookSel.innerHTML = '<option value="*">All books</option>' + named.map(([b, n]) => `<option value="b:${esc(b)}">${esc(b)} (${n})</option>`).join('') + (none && named.length ? `<option value="-">No book (${none})</option>` : '');
+  bookSel.value = [...bookSel.options].some((o) => o.value === keep) ? keep : '*';
+  const inBook = words.filter((w) => bookMatch(w, bookSel.value));
+  const chaps = new Map();
+  for (const w of inBook) { const c = chapterOf(w); if (c) chaps.set(c, (chaps.get(c) || 0) + 1); }
+  const keepC = chapSel.value;
+  chapSel.innerHTML = '<option value="*">All chapters</option>' + [...chaps].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([c, n]) => `<option value="c:${esc(c)}">${esc(c)} (${n})</option>`).join('');
+  chapSel.value = [...chapSel.options].some((o) => o.value === keepC) ? keepC : '*';
+  chapSel.hidden = bookSel.value === '*' || chaps.size === 0;
+  if (chapSel.hidden) chapSel.value = '*';
+  bookSel.hidden = books.size === 1 && !named.length && chaps.size < 2 ? true : false;
+  if (status) status.hidden = bookSel.hidden;
 }
-function fillGroupSelect(sel, words, keep) {
-  const gs = groupList(words);
-  const none = words.filter((w) => !groupOf(w)).length;
-  sel.innerHTML = `<option value="">All groups</option>` + gs.map(([g, n]) => `<option value="g:${esc(g)}">${esc(g)} (${n})</option>`).join('') + (none && gs.length ? `<option value="-">No group (${none})</option>` : '');
-  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
-}
-const inGroup = (w, v) => !v || (v === '-' ? !groupOf(w) : groupOf(w) === v.slice(2));
+const bookMatch = (w, v) => v === '*' || (v === '-' ? !bookOf(w) : bookOf(w) === v.slice(2));
+const inScope = (w, bv, cv) => bookMatch(w, bv) && (cv === '*' || chapterOf(w) === cv.slice(2));
 
 async function renderWords() {
   const words = await store.words();
   const q = $('w-search').value.trim().toLowerCase();
   const lang = $('w-lang').value;
-  fillGroupSelect($('w-group'), words, $('w-group').value);
-  const gv = $('w-group').value;
+  fillScope($('w-book'), $('w-chap'), words);
+  const bv = $('w-book').value, cv = $('w-chap').value;
   const list = words
-    .filter((w) => (!lang || w.lang === lang) && inGroup(w, gv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
+    .filter((w) => (!lang || w.lang === lang) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
   $('w-count').textContent = `${list.length} ${list.length === 1 ? "word" : "words"}`;
   $('w-list').innerHTML = list.length
     ? list
         .slice(0, 300)
         .map(
-          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${groupOf(w) ? `<button class="chip" data-act="group" title="Change group">${esc(groupOf(w))}</button>` : `<button class="chip dim" data-act="group" title="Add to a group">+ group</button>`}</div>
+          (w) => `<li data-id="${w.id}"><div><span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`}</div>
           <div>${esc(w.meaning)}</div>
           ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
           <div class="s">${w.stats.right} right · ${w.stats.wrong} wrong · next ${dayKey(w.srs.due)}</div>
-          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('folder', 'Group', 'data-act="group"', 'sm')}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
+          <div class="acts">${canSpeak() ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : ''}${iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm')}${iconBtn('edit', 'Edit meaning', 'data-act="edit"', 'sm')}<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>${iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger')}</div></li>`,
         )
         .join('')
     : '<li class="muted">No words yet.</li>';
@@ -582,7 +595,8 @@ async function renderWords() {
 }
 $('w-search').addEventListener('input', renderWords);
 $('w-lang').addEventListener('change', renderWords);
-$('w-group').addEventListener('change', renderWords);
+$('w-book').addEventListener('change', () => { $('w-chap').value = '*'; renderWords(); });
+$('w-chap').addEventListener('change', renderWords);
 $('w-list').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -596,14 +610,15 @@ $('w-list').addEventListener('click', async (e) => {
     refreshBadge();
   }
   if (btn.dataset.act === 'group') {
-    const all = await store.words();
-    const names = groupList(all).map(([g]) => g);
-    const cur = groupOf(w);
-    const v = prompt('Group (a book or topic). Empty = none.' + (names.length ? '\nExisting: ' + names.join(', ') : ''), cur);
-    if (v === null) return;
-    w.group = v.trim();
-    if (!w.group) w.group = '';
+    const b = prompt('Book (empty = none)', bookOf(w));
+    if (b === null) return;
+    const c = prompt('Chapter (empty = none)', chapterOf(w));
+    if (c === null) return;
+    w.book = b.trim();
+    w.chapter = c.trim();
+    delete w.group;
     await store.updateWord(w);
+    await refreshSaved();
     renderWords();
     return;
   }
@@ -660,11 +675,11 @@ async function renderReviewHome() {
   $('review-home').hidden = false;
   $('review-run').hidden = true;
   const { n: nAll, words, done } = await refreshBadge();
-  fillGroupSelect($('r-group'), words, $('r-group').value);
-  $('r-group').parentElement.hidden = groupList(words).length === 0;
-  const gv = $('r-group').value;
-  const n = dueWords(words.filter((w) => inGroup(w, gv))).length;
-  const up = upcomingWords(words.filter((w) => inGroup(w, gv)), Date.now(), state.settings.limit).length;
+  fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
+  const bv = $('r-book').value, cv = $('r-chap').value;
+  const scoped = words.filter((w) => inScope(w, bv, cv));
+  const n = dueWords(scoped).length;
+  const up = upcomingWords(scoped, Date.now(), state.settings.limit).length;
   $('due-line').textContent = n ? `${n} due` : 'All caught up';
   $('btn-review').hidden = n === 0;
   $('btn-review').querySelector('span').textContent = n > state.settings.limit ? `Start (${state.settings.limit} of ${n})` : 'Start';
@@ -677,7 +692,7 @@ async function renderReviewHome() {
 
 async function startRound(kind) {
   const all = await store.words();
-  const words = all.filter((w) => inGroup(w, $('r-group').value));
+  const words = all.filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
   const now = Date.now();
   const list = kind === 'ahead' ? upcomingWords(words, now, state.settings.limit) : dueWords(words, now, state.settings.limit);
   const queue = list.map((w) => w.id);
@@ -688,7 +703,8 @@ async function startRound(kind) {
   nextCard();
 }
 $('btn-review').addEventListener('click', () => startRound('due'));
-$('r-group').addEventListener('change', renderReviewHome);
+$('r-book').addEventListener('change', () => { $('r-chap').value = '*'; renderReviewHome(); });
+$('r-chap').addEventListener('change', renderReviewHome);
 $('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
 

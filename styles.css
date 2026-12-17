@@ -142,3 +142,8 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 .chip.dim { color: var(--muted); }
 #r-group, #w-group { max-width: 46vw; }
 #tab-review label { display: block; margin: 0 0 12px; }
+
+.list li.hd { display: block; border: 0; background: none; padding: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#text-book { max-width: 40%; }
+#read-input .row { flex-wrap: wrap; }
+#r-scope { margin: 0 0 12px; }

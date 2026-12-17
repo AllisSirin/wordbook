@@ -17,7 +17,8 @@
       <h1>Read</h1>
       <textarea id="text-body" placeholder="Paste an English article or book text." rows="8"></textarea>
       <div class="row">
-        <input id="text-title" placeholder="Title (optional)">
+        <input id="text-book" placeholder="Book (optional)">
+        <input id="text-title" placeholder="Chapter or title">
         <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/></svg><span>Start</span></button>
       </div>
       <h2>Library</h2>
@@ -47,7 +48,7 @@
     <h1>Words</h1>
     <div class="row">
       <input id="w-search" placeholder="Search" type="search">
-      <select id="w-group" aria-label="Group"></select>
+      <select id="w-book" aria-label="Book"></select><select id="w-chap" aria-label="Chapter" hidden></select>
       <select id="w-lang"><option value="">All</option><option value="en">English</option><option value="ko">Korean</option></select>
     </div>
     <p id="w-count" class="muted"></p>
@@ -89,7 +90,7 @@
     <div id="review-home">
       <h1>Review</h1>
       <p id="due-line" class="big-num"></p>
-      <label class="muted">Group <select id="r-group"></select></label>
+      <div class="row" id="r-scope"><select id="r-book" aria-label="Book"></select><select id="r-chap" aria-label="Chapter" hidden></select></div>
       <div class="row wrap"><button id="btn-review" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg><span>Start</span></button><button id="btn-ahead" hidden><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/></svg><span>Review ahead</span></button></div>
       <p id="review-note" class="muted"></p>
     </div>

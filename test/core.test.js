@@ -461,3 +461,15 @@ describe('model fallback', () => {
     expect(u2.length).toBe(1);
   });
 });
+
+describe('book and chapter', () => {
+  test('text keeps its book; word keeps book and chapter', async () => {
+    const s = createStore(memoryBackend(), () => 1000);
+    const t = await s.saveText({ title: 'Ch 1', book: ' Dune ', body: 'Sand.' });
+    expect(t.book).toBe('Dune');
+    expect((await s.saveText({ title: 'x', body: 'y' })).book).toBe('');
+    const r = await s.saveWord({ lang: 'en', word: 'sand', meaning: 'x', sentence: 'Sand.', textId: t.id, textTitle: 'Ch 1', book: 'Dune' });
+    expect(r.word.book).toBe('Dune');
+    expect(r.word.chapter).toBe('Ch 1');
+  });
+});
