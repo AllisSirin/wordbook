@@ -8,6 +8,7 @@ import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings } from './cands.js';
+import { lookupRelay, cleanRelayUrl } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
@@ -744,13 +745,16 @@ $('ko-word').addEventListener('keydown', (e) => {
   if (w) koLookup(w);
 });
 
-const KO_SRC = { mine: 'Saved', ai: 'AI, check it', dict: 'Dictionary', wiki: 'Wikipedia', mt: 'Machine translation' };
+const KO_SRC = { mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
 async function koCandidates(w) {
-  const [ai, dict, saved] = await Promise.all([
+  const relay = cleanRelayUrl(state.settings.relay);
+  const [ai, dict, saved, std, open] = await Promise.all([
     hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : null,
     lookup(w, 'ko'),
     store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())),
+    lookupRelay(relay, w, 'std'),
+    lookupRelay(relay, w, 'open'),
   ]);
   const list = [];
   const seen = new Set();
@@ -761,11 +765,15 @@ async function koCandidates(w) {
     list.push({ src, text: t, pos: src === 'mt' || src === 'wiki' ? '' : pos });
   };
   if (saved) add('mine', saved.meaning, saved.pos);
+  std.forEach((x) => add('std', x.def, x.pos));
   if (ai && ai.ok) ai.senses.forEach((x) => add('ai', x.def, x.pos));
   if (dict && dict.ok) {
     const order = { dict: 0, wiki: 1, mt: 2 };
     [...dict.senses].sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
   }
+  open.forEach((x) => add('open', x.def, x.pos));
+  const rank = { mine: 0, std: 1, ai: 2, dict: 3, open: 4, wiki: 5, mt: 6 };
+  list.sort((a, b) => rank[a.src] - rank[b.src]);
   return { list, error: dict && !dict.ok ? dict.error : '' };
 }
 
@@ -777,8 +785,8 @@ async function koLookup(w) {
   const { list, error } = await koCandidates(w);
   if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
   koCur = { word: w, cands: list };
-  const pre = list.findIndex((x) => x.src !== 'mt');
-  const onlyMt = list.length > 0 && pre < 0;
+  const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open');
+  const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   box.innerHTML = `<div class="word">${esc(w)}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="radio" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span></span></label>`).join('')}</div>`
       : `<p class="muted">${NOTE[error] || NOTE.notfound}</p>`}
@@ -957,6 +965,27 @@ $('x-file').onchange = async () => {
     toast(err.message || 'Could not import.');
   }
   $('x-file').value = '';
+};
+
+$('set-relay').addEventListener('change', async () => {
+  const v = cleanRelayUrl($('set-relay').value);
+  state.settings.relay = v;
+  $('set-relay').value = v;
+  await store.setMeta('settings', state.settings);
+  $('relay-msg').textContent = v ? 'Saved. Tap Test.' : 'Relay removed.';
+});
+$('set-relay-test').onclick = async () => {
+  const v = cleanRelayUrl($('set-relay').value);
+  if (!v) return ($('relay-msg').textContent = 'Enter an https:// address first.');
+  $('relay-msg').textContent = 'Checking…';
+  const out = [];
+  for (const [src, name] of [['std', 'Standard'], ['open', 'Urimalsaem']]) {
+    try {
+      const r = await fetch(`${v.replace(/\/+$/, '')}/?src=${src}&q=${encodeURIComponent('사과')}`);
+      out.push(`${name}: ${r.ok ? ((await lookupRelay(v, '사과', src)).length ? 'works' : 'no result') : r.status === 501 ? 'no key set' : 'error ' + r.status}`);
+    } catch { out.push(`${name}: cannot reach`); }
+  }
+  $('relay-msg').textContent = out.join(' · ');
 };
 
 ['set-limit', 'set-accent', 'set-auto', 'set-ai', 'set-model'].forEach((id) => $(id).addEventListener('change', () => toast('Saved.')));
@@ -1183,6 +1212,7 @@ window.addEventListener('online', () => scheduleSync(1000));
   if (saved) Object.assign(state.settings, saved);
   applyReaderPrefs();
   $('set-limit').value = state.settings.limit;
+  $('set-relay').value = state.settings.relay || '';
   $('set-ai').value = state.settings.ai;
   $('set-accent').value = state.settings.accent || 'US';
   $('set-auto').checked = !!state.settings.autoSay;

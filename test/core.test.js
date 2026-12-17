@@ -589,3 +589,33 @@ describe('koCandidates', () => {
     expect(koCandidates('먹다')).toEqual(['먹다']);
   });
 });
+
+import { parseDictJson, lookupRelay, cleanRelayUrl } from '../src/relay.js';
+describe('relay', () => {
+  const sample = { channel: { item: [
+    { word: '눈-치', pos: '명사', sense: [{ definition: '<FL>남의 마음을</FL> 알아차리는 힘.' }, { definition: '속셈을 드러냄.' }] },
+    { word: '눈치', sense: { pos: '명사', definition: '한 가지 뜻.', type: '일반어' } },
+    { word: '눈치코치', sense: { definition: '' } },
+  ] } };
+  test('parses list and object senses, strips marks', () => {
+    const r = parseDictJson(JSON.stringify(sample), 'std');
+    expect(r.map((x) => x.def)).toEqual(['남의 마음을 알아차리는 힘.', '속셈을 드러냄.', '한 가지 뜻.']);
+    expect(r[0].word).toBe('눈치');
+    expect(r[2].pos).toBe('명사');
+  });
+  test('bad input gives an empty list', () => {
+    expect(parseDictJson('<xml>', 'open')).toEqual([]);
+    expect(parseDictJson('{}', 'open')).toEqual([]);
+  });
+  test('lookupRelay keeps only exact words and survives failures', async () => {
+    const ok = async () => ({ ok: true, text: async () => JSON.stringify(sample) });
+    expect((await lookupRelay('https://x.example/', '눈치', 'std', ok)).length).toBe(3);
+    expect(await lookupRelay('', '눈치', 'std', ok)).toEqual([]);
+    expect(await lookupRelay('https://x.example', '눈치', 'std', async () => { throw new Error('net'); })).toEqual([]);
+    expect(await lookupRelay('https://x.example', '눈치', 'std', async () => ({ ok: false }))).toEqual([]);
+  });
+  test('relay url must be https', () => {
+    expect(cleanRelayUrl(' https://a.workers.dev ')).toBe('https://a.workers.dev');
+    expect(cleanRelayUrl('http://a')).toBe('');
+  });
+});

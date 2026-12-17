@@ -88,6 +88,14 @@
         <label>Model <input id="set-model" placeholder="gemini-flash-latest" autocomplete="off"></label>
         <p id="set-msg" class="muted"></p>
       </div>
+      <h2>Korean dictionaries</h2>
+      <div class="settings">
+        <div class="field"><label class="fl" for="set-relay">Dictionary relay URL</label>
+          <div class="row"><input id="set-relay" type="url" autocomplete="off" placeholder="https://wordbook-dict.yourname.workers.dev"><button id="set-relay-test">Test</button></div>
+          <p class="hint">Adds the Standard Korean Dictionary and Urimalsaem as meaning choices. Needs a small relay you deploy once (see relay/README.md). Leave empty to skip.</p>
+          <p id="relay-msg" class="muted"></p>
+        </div>
+      </div>
       <h2>Sync</h2>
       <div id="sync-off" class="settings">
         <div class="field"><label class="fl" for="sync-token">GitHub token</label>
