@@ -106,6 +106,8 @@ function syncSheetPad() {
   document.documentElement.style.setProperty('--sheet-h', h + 'px');
 }
 function openSheet(html) {
+  const dlg = $('edit-dlg');
+  if (dlg && $('sheet-body').contains(dlg)) { dlg.hidden = true; document.body.appendChild(dlg); }
   $('sheet-body').innerHTML = html;
   $('sheet-body').classList.remove('folded');
   $('sheet').hidden = false;
@@ -843,7 +845,26 @@ function paintLookup(ctx, data) {
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
-  if (data.saved) sv.innerHTML = `Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Pick another meaning to add it.</span>`;
+  if (data.saved) {
+    sv.innerHTML = `<div>Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Pick another meaning to add it.</span></div><div class="acts2">${iconBtn('edit', 'Edit saved word', 'data-lk-edit', 'sm')}${iconBtn('trash', 'Delete saved word', 'data-lk-del', 'sm danger')}</div>`;
+    sv.onclick = async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const w = data.saved;
+      const after = async () => {
+        await refreshSaved(); refreshKnown(); refreshBadge();
+
+        data.saved = (await store.words()).find((x) => x.id === w.id) || null;
+        paintLookup(ctx, data);
+      };
+      if (b.hasAttribute('data-lk-del')) {
+        if (!confirm(`Delete “${w.word}”?`)) return;
+        await store.deleteWord(w.id);
+        return after();
+      }
+      if (b.hasAttribute('data-lk-edit') && await editWord(w, sv)) after();
+    };
+  }
   const w = data.lemma || ctx.phrase;
   $('lk-naver').href = naverUrl(w, ctx.lang);
   if ($('lk-search')) $('lk-search').href = refSearchUrl(ctx.phrase);
