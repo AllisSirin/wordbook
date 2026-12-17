@@ -1,4 +1,4 @@
-const CACHE = 'wordbook-v7';
+const CACHE = 'wordbook-v8';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'src/app.js', 'src/srs.js', 'src/lemma.js', 'src/text.js', 'src/dict.js', 'src/quiz.js', 'src/store.js', 'src/llm.js', 'src/md.js', 'src/cands.js', 'src/speech.js', 'src/icons.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -10,7 +10,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
