@@ -977,7 +977,7 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}${isRef ? `<button id="ko-later" title="Save only the name and look it up later">${ic('search')}<span>Later</span></button>` : ''}${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('search')}<span>Later</span></button>${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
@@ -989,6 +989,7 @@ async function koLookup(w) {
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
   sync();
   };
+  paint({ list: [], error: '' }, ['all']);
   paint(await koCandidates(w, (g, left) => { if (g.list.length) paint(g, left); }), []);
 }
 
@@ -1034,7 +1035,7 @@ async function koLater() {
   const w = $('ko-word').value.trim();
   if (!w) return;
   const cat = koRememberCat();
-  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning: '', book: cat, ref: { rtype: '', ctx: '', pending: true } });
+  const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning: '', book: cat, ref: koKind === 'ref' ? { rtype: '', ctx: '', pending: true } : { pending: true, plain: true } });
   toast(res.created ? `“${w}” saved to look up later.` : `“${w}” is already saved.`);
   koDone();
 }
