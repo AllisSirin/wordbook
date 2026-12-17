@@ -1,7 +1,7 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, lookupReference, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
@@ -512,6 +512,7 @@ $('reader').addEventListener('click', (e) => {
 });
 
 async function openLookup({ phrase, index }) {
+  state.copyText = phrase;
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
   const [s0, e0] = sentenceBounds(body, at);
@@ -562,11 +563,12 @@ async function streamInto(out, prompt) {
 }
 
 function openAsk({ text, index, mode = 'grammar' }) {
+  state.copyText = text;
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
   const context = paragraphAt(body, at);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
-  openSheet(`<div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+  openSheet(`<div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="sent">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
@@ -622,7 +624,7 @@ const NOTE = {
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
@@ -737,6 +739,18 @@ function paintLookup(ctx, data) {
   if ($('lk-search')) $('lk-search').href = refSearchUrl(ctx.phrase);
 }
 
+$('sheet-body').addEventListener('click', async (e) => {
+  if (!e.target.closest('[data-copytext]')) return;
+  const t = state.copyText || '';
+  try { await navigator.clipboard.writeText(t); toast('Copied.'); }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = t; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('Copied.'); } catch { toast('Could not copy.'); }
+    ta.remove();
+  }
+});
+
 /* ---------- edit dialog (all words) ---------- */
 function editWord(w, li) {
   return new Promise(async (resolve) => {
@@ -847,7 +861,7 @@ async function koCandidates(w) {
     store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())),
     lookupRelay(relay, w, 'std'),
     lookupRelay(relay, w, 'open'),
-    lookupReference(w, fetch, ['ko', 'en']),
+    lookupReferenceDeep(w),
   ]);
   const list = [];
   const seen = new Set();
@@ -865,7 +879,14 @@ async function koCandidates(w) {
     dict.senses.filter((x) => koSrcOf(x) !== 'wiki').sort((a, b) => order[koSrcOf(a)] - order[koSrcOf(b)]).slice(0, 8).forEach((x) => add(koSrcOf(x), x.def, x.pos));
   }
   open.forEach((x) => add('open', x.def, x.pos));
-  refs.forEach((r) => add('ref', r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', { url: r.url, img: r.img || '' }));
+  for (const r of refs) {
+    let line = r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`;
+    if (r.wlang === 'en') {
+      const k = await translateGoogle(r.desc || r.extract, 'en', 'ko').catch(() => null);
+      if (k && k.text) line = `${r.title}: ${k.text}`;
+    }
+    add('ref', line, 'reference', { url: r.url, img: r.img || '' });
+  }
   const rank = koKind === 'ref'
     ? { mine: 0, ref: 1, ai: 2, std: 3, dict: 4, open: 5, wiki: 6, mt: 7 }
     : { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
@@ -896,10 +917,11 @@ async function koLookup(w) {
     ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     ${isRef ? refExtraHtml() : ''}
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef ? `<button id="ko-later" title="Save only the name and look it up later">${ic('search')}<span>Later</span></button>` : ''}${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}${isRef ? `<button id="ko-later" title="Save only the name and look it up later">${ic('search')}<span>Later</span></button>` : ''}${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
+  if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 브랜드, 음식, 작품, 양식 중 무엇인지도 알려 주세요: ${w}`);
   if ($('kr-add')) {
     $('kr-add').onclick = () => $('kr-file').click();
     $('kr-rm').onclick = () => { koCur.photo = ''; $('kr-photo').hidden = true; $('kr-rm').hidden = true; };
@@ -1121,7 +1143,7 @@ async function fetchPending() {
   try {
     const todo = (await store.words()).filter((w) => w.kind === 'ref' && w.pending && !w.found).slice(0, 8);
     for (const w of todo) {
-      const r = await lookupReference(w.surface || w.word, fetch, ['ko', 'en']);
+      const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
       if (r[0]) {
         w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '' };
         await store.updateWord(w);

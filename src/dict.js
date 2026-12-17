@@ -394,3 +394,21 @@ export function guessRefType(...texts) {
   for (const [name, re] of TYPE_RULES) if (re.test(t)) return name;
   return '';
 }
+
+// Korean names often have no Korean Wikipedia page. Ask the Korean site first, then translate the name
+// to English and search the English site ("산펠레그리노" becomes "San Pellegrino").
+export async function lookupReferenceDeep(raw, fetchFn = fetch) {
+  const q = String(raw || '').trim();
+  let r = await lookupReference(q, fetchFn, ['ko']);
+  if (r.length) return r;
+  if (/[\uAC00-\uD7A3]/.test(q)) {
+    const mt = await translateGoogle(q, 'ko', 'en').catch(() => null);
+    const en = mt && mt.text ? String(mt.text).trim() : '';
+    if (en && en.toLowerCase() !== q.toLowerCase()) {
+      r = await lookupReference(en, fetchFn, ['en']);
+      if (r.length) return r.map((x) => ({ ...x, via: en }));
+    }
+    return [];
+  }
+  return lookupReference(q, fetchFn, ['en']);
+}
