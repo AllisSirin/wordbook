@@ -1,4 +1,4 @@
-const WORD = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g;
+const WORD = /[A-Za-z]+(?:['’\u2010\u2011\u2012-][A-Za-z]+)*/g;
 
 export function tokenize(text) {
   const out = [];
@@ -89,4 +89,13 @@ export function wordCounts(text) {
 
 export function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+export function normKey(s) {
+  return String(s).toLowerCase().replace(/[’]/g, "'").replace(/[\u2010-\u2012-]/g, ' ').replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function canBePhrase(text) {
+  const t = text.trim();
+  return t.split(/\s+/).length <= 8 && t.length <= 80;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, lookupEnglish, lookupKorean, aiPrompt, naverUrl } from '../src/dict.js';
 import { pickVoice, speechLang } from '../src/speech.js';
@@ -540,5 +540,16 @@ describe('gist sync', () => {
     const f = async () => ({ ok: false, status: 401, json: async () => ({}) });
     const s = createStore(memoryBackend());
     await expect(runSync({ token: 'x', store: s, fetchFn: f })).rejects.toBeInstanceOf(SyncError);
+  });
+
+  test('하이픈 단어와 특수 하이픈은 한 단어, normKey 는 하이픈=공백', () => {
+    expect(tokenize('a well-known and self\u2011driving car').filter((t) => t.type === 'word').map((t) => t.text)).toEqual(['a', 'well-known', 'and', 'self\u2011driving', 'car']);
+    expect(normKey('Well-Known')).toBe('well known');
+    expect(normKey('well\u2011known')).toBe(normKey('well known'));
+  });
+  test('canBePhrase: 짧은 관용구만 구로 저장', () => {
+    expect(canBePhrase('a piece of cake')).toBe(true);
+    expect(canBePhrase('let the cat out of the bag')).toBe(true);
+    expect(canBePhrase('x '.repeat(12))).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { createStore, idbBackend, toCsv, toAnkiTsv } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, wordCounts, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
@@ -23,7 +23,7 @@ const backend = {
   delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
 };
 const store = createStore(backend);
-const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, bookByText: {} };
+const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, bookByText: {} };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
@@ -46,7 +46,10 @@ function download(name, text, type) {
 
 async function refreshSaved() {
   const words = await store.words();
-  state.savedEn = new Set(words.filter((w) => w.lang === 'en').map((w) => w.word));
+  const en = words.filter((w) => w.lang === 'en');
+  state.savedEn = new Set(en.map((w) => w.word));
+  state.savedNorm = new Set(en.flatMap((w) => [normKey(w.word), normKey(w.surface || '')]).filter(Boolean));
+  state.phrases = [...new Set([...state.savedNorm].filter((k) => k.includes(' ')))].map((k) => k.split(' '));
   state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
@@ -229,14 +232,29 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 window.addEventListener('pagehide', savePos);
 
 function isKnown(raw) {
-  return candidates(raw).some((c) => state.savedEn.has(c));
+  return candidates(raw).some((c) => state.savedEn.has(c)) || state.savedNorm.has(normKey(raw));
+}
+
+function phraseHits(tokens) {
+  const units = [];
+  tokens.forEach((tk, i) => { if (tk.type === 'word') for (const u of normKey(tk.text).split(' ')) if (u) units.push({ u, i }); });
+  const hit = new Set();
+  const same = (a, p) => a === p || candidates(a).includes(p);
+  for (const ph of state.phrases) {
+    for (let k = 0; k + ph.length <= units.length; k++) {
+      if (ph.every((p, j) => same(units[k + j].u, p))) for (let j = 0; j < ph.length; j++) hit.add(units[k + j].i);
+    }
+  }
+  return hit;
 }
 
 function renderReader() {
-  const html = tokenize(state.text.body)
-    .map((tk) =>
+  const tokens = tokenize(state.text.body);
+  const hits = phraseHits(tokens);
+  const html = tokens
+    .map((tk, i) =>
       tk.type === 'word'
-        ? `<span class="w${isKnown(tk.text) ? ' known' : ''}" data-start="${tk.start}">${esc(tk.text)}</span>`
+        ? `<span class="w${isKnown(tk.text) || hits.has(i) ? ' known' : ''}" data-start="${tk.start}">${esc(tk.text)}</span>`
         : esc(tk.text),
     )
     .join('');
@@ -411,7 +429,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button><button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
+    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button>${canBePhrase(text) ? '<button id="ask-phrase">Save as phrase</button>' : ''}<button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -422,6 +440,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   };
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
+  if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
   $('ask-copy').onclick = async () => {
@@ -484,7 +503,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = (!ctx.multi && data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '' });
     toast(r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.');
