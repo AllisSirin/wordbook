@@ -649,6 +649,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
+    if (!navigator.onLine) { out.textContent = 'You are offline. Translating needs a connection. Copy the prompt and ask later.'; return; }
     out.textContent = 'Translating…';
     if (hasKey(state.settings)) return streamInto(out, aiPrompt({ text: text.slice(0, 3000), context, mode: 'translate' }));
     const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
@@ -657,6 +658,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   if ($('ask-run')) $('ask-run').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
+    if (!navigator.onLine) { out.textContent = 'You are offline. The AI answer needs a connection. Copy the prompt and ask later.'; return; }
     streamInto(out, build());
   };
   refresh();
@@ -781,10 +783,10 @@ function paintLookup(ctx, data) {
   if (data.ai?.note) st += ` ${data.ai.note}`;
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
   if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
-  $('lk-retry').hidden = !koMissing;
-  $('lk-ref').hidden = !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
+  $('lk-retry').hidden = !koMissing || !navigator.onLine;
+  $('lk-ref').hidden = !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the name…';
-  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy) st += ' No Wikipedia page found for this name. Try the search icon, or tap Look up later.';
+  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this name. Try Web search under More, or tap Look up later.';
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -972,7 +974,7 @@ async function koLookup(w) {
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}</div>
-    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
+    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
@@ -1021,13 +1023,14 @@ async function koSave() {
   const isRef = koKind === 'ref';
   const ref = isRef ? { rtype: guessRefType(...picks.map((x) => x.text), meaning), ctx: '', url: (picks.find((x) => x.url) || {}).url || '', review: false, pending: false } : null;
   let img = '';
+  let imgFail = false;
   if (isRef && !img) {
     const u = (picks.find((x) => x.img) || {}).img;
-    if (u) { try { img = await fetchShrunk(u); } catch { toast('The picture could not be saved.'); } }
+    if (u) { try { img = await fetchShrunk(u); } catch { imgFail = true; } }
   }
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
-  toast(res.created ? `Saved “${w}”.` : `“${w}” already exists.`);
+  toast((res.created ? `Saved “${w}”.` : `“${w}” already exists.`) + (imgFail ? ' The picture could not be saved.' : ''));
   koDone();
 }
 
@@ -1041,8 +1044,8 @@ async function koLater() {
 }
 
 function resolveRef(w) {
-  koKind = 'ref';
-  try { localStorage.setItem('wb-kokind', 'ref'); } catch {}
+  koKind = w.kind === 'ref' ? 'ref' : 'word';
+  try { localStorage.setItem('wb-kokind', koKind); } catch {}
   paintKoKind();
   showTab('ko');
   $('ko-word').value = w.surface || w.word;
@@ -1307,8 +1310,9 @@ $('w-list').addEventListener('click', async (e) => {
     w.pending = false;
     delete w.found;
     await store.updateWord(w);
-    if (img) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch {} }
-    toast('Saved.');
+    let imgFail = false;
+    if (img) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch { imgFail = true; } }
+    toast(imgFail ? 'Saved. The picture could not be saved.' : 'Saved.');
     return renderWords();
   }
   if (btn.dataset.act === 'del' && confirm(`Delete “${w.word}”?`)) {
@@ -1340,6 +1344,7 @@ $('set-test').onclick = async () => {
   state.settings.key = $('set-key').value.trim();
   state.settings.model = $('set-model').value.trim();
   await store.setMeta('settings', state.settings);
+  if (!navigator.onLine) { $('set-msg').textContent = 'You are offline. Test again when you are connected.'; return; }
   $('set-msg').textContent = 'Checking…';
   try { await geminiCall(state.settings, 'Answer with a single digit: 1+1'); $('set-msg').textContent = 'Connected.'; }
   catch (e) { $('set-msg').textContent = e.message; }
@@ -1373,6 +1378,7 @@ $('set-relay').addEventListener('change', async () => {
 $('set-relay-test').onclick = async () => {
   const v = cleanRelayUrl($('set-relay').value);
   if (!v) return ($('relay-msg').textContent = 'Enter an https:// address first.');
+  if (!navigator.onLine) return ($('relay-msg').textContent = 'You are offline. Test again when you are connected.');
   $('relay-msg').textContent = 'Checking…';
   const out = [];
   for (const [src, name] of [['std', 'Standard'], ['open', 'Urimalsaem']]) {
@@ -1556,6 +1562,7 @@ function paintSync() {
 }
 async function syncNow({ quiet = true } = {}) {
   if (!canSync()) return;
+  if (!navigator.onLine) { syncStatus('Offline. It syncs when you are back online.'); return; }
   if (syncing) { syncAgain = true; return; }
   syncing = true;
   syncStatus('Syncing…');
