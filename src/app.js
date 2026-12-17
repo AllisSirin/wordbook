@@ -3,7 +3,7 @@ import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, 
 import { candidates } from './lemma.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
 import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
-import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
+import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
@@ -672,10 +672,10 @@ function senseHtml(senses, n = 3) {
 }
 
 const NOTE = {
-  network: 'Dictionary is unreachable. Check Naver or type a meaning.',
-  offline: 'You are offline and have not looked this up before. Tap Look up later. It fills in when you are back online.',
-  notfound: 'No automatic meaning found. Check Naver or type one.',
-  phrase: 'Phrases are not looked up automatically. Check Naver or an AI, then type the meaning.',
+  network: 'Dictionary unreachable. Use the Naver button or type a meaning.',
+  offline: 'Offline, and not looked up before. Tap Later and it fills in when you are back online.',
+  notfound: 'No meaning found. Use the Naver button or type one.',
+  phrase: 'Phrases are not looked up automatically. Use Naver or Ask AI, then type the meaning.',
 };
 
 function buildLookupSheet(ctx, data) {
@@ -690,18 +690,18 @@ function buildLookupSheet(ctx, data) {
     <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
-    <label class="chk"><input type="checkbox" id="lk-asref"> Save as reference (name, brand, place…)</label>
+    <label class="chk"><input type="checkbox" id="lk-asref"> Save as a name (brand, place, person…)</label>
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
-      <button id="btn-ai">Ask AI</button>
-      <button id="btn-later">Look up later</button>
+      <button id="btn-ai" title="Open an AI app with a ready question">${ic('sparkle')}<span>Ask AI</span></button>
+      <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
     </div>
-    <details class="pvw more"><summary>More</summary><div class="actions">
-      <a class="btn" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener">Naver</a>
-      <a class="btn" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener">Web search</a>
-      <button id="btn-copy">Copy question</button>
-      ${sentence ? '<button id="btn-ask-s">Ask about the sentence</button>' : ''}
-    </div></details>`);
+    <div class="actions tools">
+      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
+      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('globe')}</a>
+      <button class="ib" id="btn-copy" aria-label="Copy the question for an AI app" title="Copy the question for an AI app">${ic('copy')}</button>
+      ${sentence ? `<button class="ib" id="btn-ask-s" aria-label="Ask AI about the sentence" title="Ask AI about the sentence">${ic('chat')}</button>` : ''}
+    </div>`);
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
     if (!c) return;
@@ -743,7 +743,7 @@ function buildLookupSheet(ctx, data) {
     $('btn-retry-ko').disabled = true;
     const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko', fetch, { tries: 6 });
     $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
-    if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. The translation service may be busy or blocked on this network. Try Naver under More, or Look up later.');
+    if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. The translation service may be busy or blocked on this network. Try the Naver button, or tap Later.');
   };
   const runRef = async ({ ai }) => {
     $('btn-ref').disabled = true;
@@ -786,7 +786,7 @@ function paintLookup(ctx, data) {
   $('lk-retry').hidden = !koMissing || !navigator.onLine;
   $('lk-ref').hidden = !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the name…';
-  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this name. Try Web search under More, or tap Look up later.';
+  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this name. Try the web search button, or tap Later.';
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -979,7 +979,7 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('search')}<span>Later</span></button>${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
@@ -1341,12 +1341,23 @@ $('set-ai').addEventListener('change', async () => {
   await store.setMeta('settings', state.settings);
 });
 $('set-key').addEventListener('change', async () => { state.settings.key = $('set-key').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.key ? 'Saved. Tap Test.' : 'Key removed.'; });
+$('set-bkey').addEventListener('change', async () => { state.settings.backupKey = $('set-bkey').value.trim(); await store.setMeta('settings', state.settings); $('set-msg').textContent = state.settings.backupKey ? 'Saved. Tap Test.' : 'Backup key removed.'; });
+$('set-btest').onclick = async () => {
+  state.settings.backupKey = $('set-bkey').value.trim();
+  await store.setMeta('settings', state.settings);
+  if (!navigator.onLine) { $('set-msg').textContent = 'You are offline. Test again when you are connected.'; return; }
+  if (!state.settings.backupKey) { $('set-msg').textContent = 'Paste a Groq key first.'; return; }
+  $('set-msg').textContent = 'Checking…';
+  try { await backupCall(state.settings, 'Answer with a single digit: 1+1'); $('set-msg').textContent = 'Backup connected.'; }
+  catch (e) { $('set-msg').textContent = e.message; }
+};
 $('set-model').addEventListener('change', async () => { state.settings.model = $('set-model').value.trim(); await store.setMeta('settings', state.settings); });
 $('set-test').onclick = async () => {
   state.settings.key = $('set-key').value.trim();
   state.settings.model = $('set-model').value.trim();
   await store.setMeta('settings', state.settings);
   if (!navigator.onLine) { $('set-msg').textContent = 'You are offline. Test again when you are connected.'; return; }
+  if (!state.settings.key) { $('set-msg').textContent = 'Paste a Gemini key first.'; return; }
   $('set-msg').textContent = 'Checking…';
   try { await geminiCall(state.settings, 'Answer with a single digit: 1+1'); $('set-msg').textContent = 'Connected.'; }
   catch (e) { $('set-msg').textContent = e.message; }
@@ -1667,6 +1678,7 @@ paintOnline();
   $('set-accent').value = state.settings.accent || 'US';
   $('set-auto').checked = !!state.settings.autoSay;
   $('set-key').value = state.settings.key || '';
+  $('set-bkey').value = state.settings.backupKey || '';
   $('set-model').value = state.settings.model || '';
   $('set-model').placeholder = DEFAULT_MODEL;
   await refreshSaved();

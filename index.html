@@ -91,6 +91,10 @@
           <div class="row"><input id="set-key" type="password" autocomplete="off" placeholder="AIza..."><button id="set-test">Test</button></div>
           <p class="hint">Meanings are written in context. The key stays on this device and is not in backups. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></p>
         </div>
+        <div class="field"><label class="fl" for="set-bkey">Backup AI key (Groq)</label>
+          <div class="row"><input id="set-bkey" type="password" autocomplete="off" placeholder="gsk_..."><button id="set-btest">Test</button></div>
+          <p class="hint">Used only when Gemini is out of quota or busy, so meanings keep working. Free, kept on this device, not in backups. <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a free key</a></p>
+        </div>
         <label>Model <input id="set-model" placeholder="gemini-flash-latest" autocomplete="off"></label>
         <p id="set-msg" class="muted"></p>
       </div>

@@ -519,6 +519,26 @@ describe('quota fallback', () => {
   });
 });
 
+describe('backup AI', () => {
+  const ok = (t) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: t } }] }) });
+  const st = (c) => ({ ok: false, status: c, json: async () => ({}) });
+  const gemOk = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'gem' }] } }] }) };
+  test('Gemini out of quota hands over to the backup; no backup key keeps the old error', async () => {
+    const f = async (u) => (u.includes('groq.com') ? ok('backup answer') : st(429));
+    expect(await geminiCall({ key: 'k', backupKey: 'g' }, 'hi', {}, f)).toBe('backup answer');
+    await expect(geminiCall({ key: 'k' }, 'hi', {}, async () => st(429))).rejects.toThrow('Free quota reached');
+    expect(await geminiCall({ key: 'k', backupKey: 'g' }, 'hi', {}, async (u) => (u.includes('groq.com') ? ok('no') : gemOk))).toBe('gem');
+  });
+  test('backup only works alone; a full backup model passes to the next; a bad key stops', async () => {
+    const seen = [];
+    const f = async (u, init) => { const m = JSON.parse(init.body).model; seen.push(m); return m === 'openai/gpt-oss-20b' ? st(429) : ok('<think>x</think>fine'); };
+    expect(await geminiCall({ backupKey: 'g' }, 'hi', {}, f)).toBe('fine');
+    expect(seen.length).toBe(2);
+    await expect(geminiCall({ key: 'k', backupKey: 'g' }, 'hi', {}, async (u) => (u.includes('groq.com') ? st(401) : st(429)))).rejects.toThrow('backup AI key is not valid');
+    await expect(geminiCall({ backupKey: 'g' }, 'hi', {}, async () => st(429))).rejects.toThrow('backup AI free quota');
+  });
+});
+
 describe('book and chapter', () => {
   test('text keeps its book; word keeps book and chapter', async () => {
     const s = createStore(memoryBackend(), () => 1000);

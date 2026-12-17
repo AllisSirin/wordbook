@@ -9,8 +9,51 @@ export class LlmError extends Error {
   }
 }
 
+export const hasGemini = (cfg) => !!(cfg && cfg.key && cfg.key.trim());
+export const hasBackup = (cfg) => !!(cfg && cfg.backupKey && cfg.backupKey.trim());
 export function hasKey(cfg) {
-  return !!(cfg && cfg.key && cfg.key.trim());
+  return hasGemini(cfg) || hasBackup(cfg);
+}
+
+// Second free AI. Groq speaks the common chat format and allows calls from a web page.
+// Each model has its own daily allowance, so a full one passes the request to the next.
+const BACKUP_URL = 'https://api.groq.com/openai/v1/chat/completions';
+export const BACKUP_MODELS = ['openai/gpt-oss-20b', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+
+export async function backupCall(cfg, prompt, opts = {}, fetchFn = fetch) {
+  if (!hasBackup(cfg)) throw new LlmError('nokey', 'No backup AI key.');
+  const models = (cfg.backupModel || '').trim() ? [cfg.backupModel.trim()] : BACKUP_MODELS;
+  let last = null;
+  for (const model of models) {
+    let res;
+    try {
+      const init = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.backupKey.trim() }, body: JSON.stringify({ model, temperature: 0.2, ...(opts.max ? { max_tokens: Math.max(opts.max, 600) } : {}), messages: [{ role: 'user', content: prompt }] }) };
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(opts.timeout || 20000);
+      res = await fetchFn(BACKUP_URL, init);
+    } catch (e) {
+      throw e && e.name === 'TimeoutError' ? new LlmError('timeout', 'The backup AI took too long. Try again.') : new LlmError('network', 'Could not connect. Check your internet.');
+    }
+    if (res.status === 401 || res.status === 403) throw new LlmError('badkey', 'The backup AI key is not valid.');
+    if (res.status === 404 || res.status === 429 || res.status === 400) { last = res.status; continue; }
+    if (!res.ok) throw new LlmError('http', `Backup AI request failed (${res.status})`);
+    const text = String((await res.json())?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    if (!text) throw new LlmError('empty', 'Empty answer. Try again.');
+    return text;
+  }
+  throw new LlmError(last === 429 ? 'quota' : 'http', last === 429 ? 'The backup AI free quota is reached too. Try again later.' : 'The backup AI could not answer. Check its key and model in Settings.');
+}
+
+const PASS = new Set(['quota', 'busy', 'timeout', 'http', 'model']);
+async function withBackup(cfg, primary, backup) {
+  if (!hasGemini(cfg)) return backup();
+  try {
+    return await primary();
+  } catch (e) {
+    if (hasBackup(cfg) && e instanceof LlmError && PASS.has(e.code)) {
+      try { return await backup(); } catch (e2) { if (e2 instanceof LlmError && e2.code === 'badkey') throw e2; throw e; }
+    }
+    throw e;
+  }
 }
 
 async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
@@ -76,14 +119,24 @@ const textOf = (data) => (data?.candidates?.[0]?.content?.parts || []).map((p) =
 
 export async function geminiCall(cfg, prompt, opts = {}, fetchFn = fetch) {
   if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
-  const res = await post(cfg, 'generateContent', bodyOf(prompt, opts), fetchFn, opts.timeout || 12000);
-  const text = textOf(await res.json()).trim();
-  if (!text) throw new LlmError('empty', 'Empty answer. Try again.');
-  return text;
+  return withBackup(cfg, async () => {
+    const res = await post(cfg, 'generateContent', bodyOf(prompt, opts), fetchFn, opts.timeout || 12000);
+    const text = textOf(await res.json()).trim();
+    if (!text) throw new LlmError('empty', 'Empty answer. Try again.');
+    return text;
+  }, () => backupCall(cfg, prompt, opts, fetchFn));
 }
 
 export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
   if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
+  return withBackup(cfg, () => geminiStreamOnly(cfg, prompt, onText, fetchFn), async () => {
+    const t = await backupCall(cfg, prompt, { timeout: 30000 }, fetchFn);
+    onText(t);
+    return t;
+  });
+}
+
+async function geminiStreamOnly(cfg, prompt, onText, fetchFn) {
   const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn);
   if (!res.body || !res.body.getReader) {
     const t = textOf(await res.json()).trim();
