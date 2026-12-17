@@ -10,7 +10,7 @@ import { review, previewIntervals, dueWords, streak, dayKey } from './srs.js';
 import { buildQuestion, pickType, isCorrect } from './quiz.js';
 
 const $ = (id) => document.getElementById(id);
-const SAY = (lang) => canSpeak() ? `<button class="say" data-say aria-label="듣기" title="듣기">듣기</button>` : '';
+const SAY = (lang) => canSpeak() ? `<button class="say" data-say aria-label="듣기" title="듣기">듣기</button><button class="say acc" data-accent aria-label="발음 바꾸기" title="미국식/영국식 바꾸기">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
 function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent })) toast('이 브라우저는 소리 내어 읽기를 지원하지 않아요.'); }
 const store = createStore(idbBackend());
 const state = { text: null, savedEn: new Set(), settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0 };
@@ -68,12 +68,30 @@ $('nav').addEventListener('click', (e) => {
 });
 
 /* ---------- sheet ---------- */
+function syncSheetPad() {
+  const sh = $('sheet');
+  const h = sh.hidden ? 0 : Math.ceil($('sheet-body').getBoundingClientRect().height);
+  document.documentElement.style.setProperty('--sheet-h', h + 'px');
+}
 function openSheet(html) {
   $('sheet-body').innerHTML = html;
+  $('sheet-body').classList.remove('folded');
   $('sheet').hidden = false;
+  syncSheetPad();
 }
+function toggleFold(on) {
+  const b = $('sheet-body');
+  if ($('sheet').hidden) return;
+  b.classList.toggle('folded', on ?? !b.classList.contains('folded'));
+  const f = b.querySelector('[data-fold]');
+  if (f) f.textContent = b.classList.contains('folded') ? '펼치기' : '접기';
+  syncSheetPad();
+}
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncSheetPad).observe($('sheet-body'));
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
 function closeSheet() {
   $('sheet').hidden = true;
+  syncSheetPad();
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
 }
 
@@ -162,6 +180,17 @@ $('btn-preview').addEventListener('click', async () => {
 
 $('sheet-body').addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return closeSheet();
+  if (e.target.closest('[data-fold]')) return toggleFold();
+  const ac = e.target.closest('[data-accent]');
+  if (ac) {
+    state.settings.accent = state.settings.accent === 'UK' ? 'US' : 'UK';
+    store.setMeta('settings', state.settings);
+    $('set-accent').value = state.settings.accent;
+    document.querySelectorAll('[data-accent]').forEach((b) => (b.textContent = state.settings.accent));
+    const w = $('lk-word') ? $('lk-word').textContent : '';
+    if (w) say(w, 'en');
+    return;
+  }
   const p = e.target.closest('[data-preview]');
   if (p) {
     e.preventDefault();
@@ -251,17 +280,17 @@ async function streamInto(out, prompt) {
   }
 }
 
-function openAsk({ text, index, mode = 'explain' }) {
+function openAsk({ text, index, mode = 'grammar' }) {
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
   const context = paragraphAt(body, at);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
-  openSheet(`<div class="row between"><b>AI에게 묻기</b><button data-close>닫기</button></div>
+  openSheet(`<div class="row between"><b>AI에게 묻기</b><span class="hbtns"><button data-fold>접기</button><button data-close>닫기</button></span></div>
     <div class="sent">${esc(shown)} ${canSpeak() ? '<button class="say" id="ask-say">듣기</button>' : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="궁금한 점이 있으면 적어 주세요 (선택)" autocomplete="off">
     <details class="pvw"><summary>보낼 질문 미리 보기</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-go">질문 복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button>${hasKey(state.settings) ? '<button id="ask-run" class="primary">앱에서 답 받기</button>' : ''}</div>
+    <div class="actions"><button class="primary" id="ask-copy">질문 복사만</button><button id="ask-go">복사하고 AI 열기</button><button id="ask-ctx">문단 전체로 묻기</button><button id="ask-tr">바로 번역</button>${hasKey(state.settings) ? '<button id="ask-run" class="primary">앱에서 답 받기</button>' : ''}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -274,6 +303,10 @@ function openAsk({ text, index, mode = 'explain' }) {
   $('ask-q').oninput = refresh;
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('문단 전체를 질문에 담았어요.'); };
   if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
+  $('ask-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(build()); toast('질문을 복사했어요.'); }
+    catch { $('ask-pre').parentElement.open = true; toast('복사하지 못했어요. 미리 보기의 글을 직접 복사해 주세요.'); }
+  };
   $('ask-go').onclick = () => sendToAi(build());
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
@@ -307,7 +340,7 @@ const NOTE = {
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><button data-close aria-label="닫기">닫기</button></div>
+  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns"><button data-fold>접기</button><button data-close aria-label="닫기">닫기</button></span></div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
@@ -318,6 +351,7 @@ function buildLookupSheet(ctx, data) {
       <button class="primary" id="btn-save">선택한 뜻 저장</button>
       <a class="btn" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener">네이버 사전</a>
       <button id="btn-ai">AI에게 묻기</button>
+      <button id="btn-copy">질문 복사만</button>
       ${sentence ? '<button id="btn-ask-s">문장 통째로 묻기</button>' : ''}
     </div>`);
   $('lk-cands').addEventListener('change', (e) => {
@@ -342,8 +376,12 @@ function buildLookupSheet(ctx, data) {
   if (sw) sw.onclick = () => say(ctx.phrase, 'en');
   const ss = document.querySelector('#sheet-body [data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
+  $('btn-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('질문을 복사했어요.'); }
+    catch { toast('복사하지 못했어요.'); }
+  };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
-  if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'explain' });
+  if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'grammar' });
   paintLookup(ctx, data);
 }
 
