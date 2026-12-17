@@ -913,3 +913,17 @@ describe('speech on phones', () => {
     delete globalThis.speechSynthesis; delete globalThis.SpeechSynthesisUtterance;
   });
 });
+
+describe('saved sentences', () => {
+  test('a sentence is kept, never reviewed, and not treated as a word to look up', async () => {
+    const { createStore, memoryBackend } = await import('../src/store.js');
+    const { dueWords } = await import('../src/srs.js');
+    const st = createStore(memoryBackend());
+    const r = await st.saveWord({ lang: 'en', word: 'The rain had stopped before we left.', surface: 'The rain had stopped before we left.', meaning: '', textId: 't1', textTitle: 'Ch 1', ref: { sent: true } });
+    expect(r.word.kind).toBe('sent');
+    expect(r.word.pending).toBeUndefined();
+    expect(dueWords([r.word], Date.now() + 9e9).length).toBe(0);
+    const again = await st.saveWord({ lang: 'en', word: 'The rain had stopped before we left.', surface: 'x', meaning: '', ref: { sent: true } });
+    expect(again.created).toBe(false);
+  });
+});

@@ -670,7 +670,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
-    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button>${canBePhrase(text) ? '<button id="ask-phrase">Save as phrase</button>' : ''}<button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
+    <div class="actions"><button class="primary" id="ask-copy">${ic('copy')}<span>Copy</span></button>${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}<button id="ask-ctx">Whole paragraph</button>${canBePhrase(text) ? '<button id="ask-phrase">Save as phrase</button>' : ''}<button id="ask-later" title="Mark this sentence to read its meaning later">${ic('clock')}<span>Later</span></button><button id="ask-tr">Translate</button>${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -682,6 +682,13 @@ function openAsk({ text, index, mode = 'grammar' }) {
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
+  $('ask-later').onclick = async () => {
+    const a = firstVisible();
+    const clean = text.replace(/\s+/g, ' ').trim();
+    const r = await store.saveWord({ lang: 'en', word: clean, surface: clean, meaning: '', textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { sent: true } });
+    toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : 'This sentence is already saved.');
+    await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
+  };
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = () => say(text.slice(0, 600), 'en');
   $('ask-copy').onclick = async () => {
@@ -1188,19 +1195,20 @@ const foundPicks = (w) => {
 const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
-  const tags = w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
+  const sent = w.kind === 'sent';
+  const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
-  const stat = !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
+  const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm'),
+    sent ? iconBtn('globe', 'Translate', 'data-act="trans"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm'),
     iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm'),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
-    w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
+    sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
+  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${esc(sent ? w.surface : w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
     ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
@@ -1215,7 +1223,7 @@ async function renderWords() {
   const kind = $('w-kind').value;
   fillScope($('w-book'), $('w-chap'), words);
   const bv = $('w-book').value, cv = $('w-chap').value;
-  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
+  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
   const list = words
     .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (w.ctx || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -1341,7 +1349,20 @@ $('w-list').addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
-  if (btn.dataset.act === 'say') return say(w.word, w.lang);
+  if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
+  if (btn.dataset.act === 'trans') {
+    if (!navigator.onLine) return toast('You are offline. Try again when you are connected.');
+    btn.disabled = true;
+    const li = btn.closest('li');
+    let out = li.querySelector('.tr-out');
+    if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.acts').before(out); }
+    out.textContent = 'Translating…';
+    if (hasKey(state.settings)) { await streamInto(out, aiPrompt({ text: w.surface.slice(0, 3000), context: w.surface, mode: 'translate' })); btn.disabled = false; return; }
+    const r = await translateGoogle(w.surface.slice(0, 1500), 'en', 'ko');
+    out.textContent = r ? r.text : 'Could not translate. Try again later.';
+    btn.disabled = false;
+    return;
+  }
   if (btn.dataset.act === 'resolve') {
     if (w.kind === 'ref') return resolveRef(w);
     if (!navigator.onLine) return toast('You are offline. It fills in when you are back online.');

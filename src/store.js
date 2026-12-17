@@ -106,7 +106,7 @@ export function createStore(backend, now = () => Date.now()) {
         note: '',
         book: book || '',
         chapter: textTitle || '',
-        ...(ref && ref.plain ? { pending: true } : ref ? { kind: 'ref', rtype: ref.rtype || '', ctx: ref.ctx || '', url: ref.url || '', pending: !!ref.pending, review: !!ref.review } : {}),
+        ...(ref && ref.sent ? { kind: 'sent' } : ref && ref.plain ? { pending: true } : ref ? { kind: 'ref', rtype: ref.rtype || '', ctx: ref.ctx || '', url: ref.url || '', pending: !!ref.pending, review: !!ref.review } : {}),
       };
       await backend.put('words', w);
       return { word: w, created: true };
