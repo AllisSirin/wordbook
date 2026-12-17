@@ -45,9 +45,8 @@
 
   <section id="tab-ko" class="tab" hidden>
     <h1>Korean</h1>
+    <div id="ko-cats" class="chips"></div>
     <input id="ko-word" class="big" placeholder="Type a Korean word, press Enter to look up" autocomplete="off" autocapitalize="off" enterkeyhint="search">
-    <input id="ko-cat" list="ko-cats" placeholder="Category (optional, e.g. Drama, Work)" autocomplete="off">
-    <datalist id="ko-cats"></datalist>
     <div id="ko-result" class="card" hidden></div>
     <h2>Recent</h2>
     <ul id="ko-recent" class="list"></ul>
@@ -133,5 +132,14 @@
   <button data-tab="settings"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Settings</span></button>
 </nav>
 <script type="module" src="src/app.js"></script>
+<dialog id="edit-dlg"><form method="dialog" id="edit-form">
+  <h2 id="ed-title">Edit</h2>
+  <label>Word<input id="ed-word" autocomplete="off"></label>
+  <label>Meaning<textarea id="ed-meaning" rows="3"></textarea></label>
+  <label>Category<input id="ed-book" list="ed-books" autocomplete="off" placeholder="Pick or type new"></label>
+  <datalist id="ed-books"></datalist>
+  <label id="ed-chap-l">Chapter<input id="ed-chap" autocomplete="off"></label>
+  <div class="actions"><button type="button" class="btn" id="ed-cancel">Cancel</button><button class="primary" id="ed-save" type="submit">Save</button></div>
+</form></dialog>
 </body>
 </html>

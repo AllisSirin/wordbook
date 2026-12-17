@@ -180,6 +180,7 @@ export async function lookupEnglish(raw, fetchFn = fetch, { google = true } = {}
   return { ok: false, error: net ? 'network' : 'notfound', tried };
 }
 
+const KO_JUNK = /IPA|발음\s*:|\(표준어|\(경상|\(전라|\[[^\]]*[ɛəʌɯɐɔʰ̩͈][^\]]*\]/;
 const KO_META = /^(어원|파생어|합성어|유의어|반의어|관련|참고|발음|IPA|상위어|하위어|속담|활용|번역|같이 보기)/;
 
 export function parseKoExtract(text) {
@@ -200,7 +201,7 @@ export function parseKoExtract(text) {
     if (skip && !numbered) { block = []; return; }
     let cur = null;
     for (const l of lines) {
-      if (KO_META.test(l)) { cur = null; continue; }
+      if (KO_META.test(l) || KO_JUNK.test(l)) { cur = null; continue; }
       if (numbered) {
         const m = l.match(/^\d+\.\s*(.+)$/);
         if (m) { cur = { pos, def: m[1], example: '' }; senses.push(cur); } else if (cur && !cur.example) cur.example = l;
@@ -220,7 +221,8 @@ export function parseKoExtract(text) {
     block.push(line);
   }
   flush();
-  return senses.length ? { phonetic: '', audio: '', senses: senses.slice(0, 12) } : null;
+  const good = senses.filter((x) => !/^같이 보기/.test(x.pos));
+  return good.length ? { phonetic: '', audio: '', senses: good.slice(0, 12) } : null;
 }
 
 export function koCandidates(word) {

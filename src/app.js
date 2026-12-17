@@ -1,4 +1,4 @@
-import { createStore, idbBackend, toCsv, toAnkiTsv } from './store.js';
+import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { lookup, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
@@ -656,8 +656,40 @@ function paintLookup(ctx, data) {
   $('lk-naver').href = naverUrl(w, ctx.lang);
 }
 
+/* ---------- edit dialog (all words) ---------- */
+function editWord(w) {
+  return new Promise(async (resolve) => {
+    const dlg = $('edit-dlg');
+    const all = await store.words();
+    $('ed-books').innerHTML = [...new Set(all.map((x) => bookOf(x)).filter(Boolean))].map((b) => `<option value="${esc(b)}">`).join('');
+    $('ed-word').value = w.word;
+    $('ed-meaning').value = w.meaning || '';
+    $('ed-book').value = bookOf(w);
+    $('ed-chap').value = chapterOf(w);
+    $('ed-chap-l').hidden = w.lang === 'ko';
+    $('ed-title').textContent = w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    const done = (ok) => { dlg.onclose = null; if (dlg.open) dlg.close(); resolve(ok); };
+    $('ed-cancel').onclick = () => done(false);
+    $('edit-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const nw = $('ed-word').value.trim();
+      if (nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
+      if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
+      if ($('ed-meaning').value.trim()) w.meaning = $('ed-meaning').value.trim();
+      w.book = $('ed-book').value.trim();
+      if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim();
+      delete w.group;
+      await store.updateWord(w);
+      done(true);
+    };
+    dlg.onclose = () => resolve(false);
+    dlg.showModal();
+  });
+}
+
 /* ---------- korean quick tab ---------- */
-try { $('ko-cat').value = localStorage.getItem('wb-kocat') || ''; } catch {}
+let koCat = '';
+try { koCat = localStorage.getItem('wb-kocat') || ''; } catch {}
 let koTimer;
 let koCur = null;
 $('ko-word').addEventListener('input', () => {
@@ -705,7 +737,7 @@ async function koSave() {
   const my = $('ko-meaning')?.value.trim();
   const meaning = my || (r.ok ? r.senses[0].def : '');
   if (!meaning) { $('ko-meaning')?.focus(); return toast('Type a meaning.'); }
-  const cat = $('ko-cat').value.trim();
+  const cat = koCat;
   try { localStorage.setItem('wb-kocat', cat); } catch {}
   const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: r.ok ? r.senses[0].pos : '', book: cat });
   toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
@@ -720,29 +752,29 @@ async function koSave() {
 async function renderKoRecent() {
   const all = (await store.words()).filter((w) => w.lang === 'ko');
   const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
-  $('ko-cats').innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
+  if (koCat && !cats.includes(koCat)) cats.push(koCat);
+  $('ko-cats').innerHTML = '<span class="muted">Category</span>' + cats.map((c) => `<button type="button" class="chip${c === koCat ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') + '<button type="button" class="chip dim" data-newcat>+ New</button>';
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
+$('ko-cats').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-newcat')) { const n = prompt('New category'); if (!n || !n.trim()) return; koCat = n.trim(); }
+  else koCat = koCat === b.dataset.cat ? '' : b.dataset.cat;
+  try { localStorage.setItem('wb-kocat', koCat); } catch {}
+  renderKoRecent();
+});
+
 $('ko-recent').addEventListener('click', async (e) => {
   const id = e.target.closest('li')?.dataset.id;
   if (!id) return;
   const w = (await store.words()).find((x) => x.id === id);
   if (!w) return;
-  if (e.target.closest('[data-edit]')) {
-    const m = prompt('Meaning', w.meaning);
-    if (m === null) return;
-    const c = prompt('Category (empty = none)', w.book || '');
-    if (c === null) return;
-    if (m.trim()) w.meaning = m.trim();
-    w.book = c.trim();
-    await store.updateWord(w);
-    renderKoRecent();
-    return;
-  }
+  if (e.target.closest('[data-edit]')) { if (await editWord(w)) renderKoRecent(); return; }
   if (!e.target.closest('[data-del]') || !confirm(`Delete “${w.word}”?`)) return;
   await store.deleteWord(id);
   renderKoRecent();
@@ -829,10 +861,7 @@ $('w-list').addEventListener('click', async (e) => {
     renderWords();
     return;
   }
-  if (btn.dataset.act === 'edit') {
-    const m = prompt('Edit meaning', w.meaning);
-    if (m && m.trim()) { w.meaning = m.trim(); await store.updateWord(w); renderWords(); }
-  }
+  if (btn.dataset.act === 'edit') { if (await editWord(w)) { await refreshSaved(); renderWords(); } }
 });
 
 $('set-limit').addEventListener('change', async () => {
