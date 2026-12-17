@@ -341,6 +341,7 @@ function refStoreWrite(o) {
     localStorage.setItem(REF_KEY, JSON.stringify(o));
   } catch {}
 }
+export function imgSearchUrl(q) { return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`; }
 export function refSearchUrl(q) { return `https://www.google.com/search?q=${encodeURIComponent(q)}`; }
 
 // One request per language, tried in order; the next language is only asked when the first finds nothing.
