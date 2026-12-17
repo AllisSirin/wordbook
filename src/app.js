@@ -1151,11 +1151,12 @@ const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
   const tags = w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
-  const found = w.pending && w.found ? `<div class="s">Found: ${esc(w.found.text)} <a href="${esc(w.found.url || '#')}" target="_blank" rel="noopener">source</a> <button class="chip" data-act="use">Use this</button></div>` : '';
+  const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
+  const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info: ${esc(w.found.text)}${src} <button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : '',
+    w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm'),
     iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm'),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
@@ -1309,6 +1310,34 @@ $('w-list').addEventListener('click', async (e) => {
     btn.disabled = true;
     const ok = await fillFound(w);
     toast(ok ? 'Found. Check and tap Use this.' : 'Nothing found. Try Naver or edit it by hand.');
+    return renderWords();
+  }
+  if (btn.dataset.act === 'renew') {
+    if (!navigator.onLine) return toast('You are offline. Try again when you are connected.');
+    btn.disabled = true;
+    const had = w.found;
+    const ok = await fillFound(w);
+    if (!ok) { if (had) w.found = had; toast('Nothing new found. Try the Naver button.'); return renderWords(); }
+    const f = w.found;
+    const same = (w.meaning || '').includes(f.text);
+    const photo = w.kind === 'ref' && f.img && !(await store.getMeta('img:' + w.key, ''));
+    if (same && !photo && !(f.pos && !w.pos) && !(f.phonetic && !w.phonetic) && !(f.url && !w.url)) { delete w.found; await store.updateWord(w); toast('Already up to date.'); return renderWords(); }
+    toast(same ? 'Found missing details. Tap Add.' : 'Found new info. Add it or replace the meaning.');
+    return renderWords();
+  }
+  if (btn.dataset.act === 'dismiss' && w.found) { delete w.found; await store.updateWord(w); return renderWords(); }
+  if ((btn.dataset.act === 'add' || btn.dataset.act === 'replace') && w.found) {
+    const f = w.found;
+    const rep = btn.dataset.act === 'replace';
+    if (rep) w.meaning = f.text; else if (!(w.meaning || '').includes(f.text)) w.meaning = joinMeanings([w.meaning || ''], f.text);
+    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(f.text);
+    else { if (f.pos && (rep || !w.pos)) w.pos = f.pos; if (f.phonetic && (rep || !w.phonetic)) w.phonetic = f.phonetic; }
+    if (f.url && (rep || !w.url)) w.url = f.url;
+    delete w.found;
+    await store.updateWord(w);
+    let imgFail = false;
+    if (w.kind === 'ref' && f.img && (rep || !(await store.getMeta('img:' + w.key, '')))) { try { await store.setMeta('img:' + w.key, await fetchShrunk(f.img)); } catch { imgFail = true; } }
+    toast(imgFail ? 'Updated. The picture could not be saved.' : 'Updated.');
     return renderWords();
   }
   if (btn.dataset.act === 'use' && w.found) {
