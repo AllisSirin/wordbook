@@ -325,29 +325,50 @@ export function refPick(json, query, wlang) {
   return out;
 }
 
-const refMemo = new Map();
+const REF_KEY = 'wb-refcache';
+const REF_TTL = 30 * 864e5;
+const refMem = new Map();
+let refCool = 0;
+function refStoreRead() { try { return JSON.parse(localStorage.getItem(REF_KEY) || '{}'); } catch { return {}; } }
+function refStoreWrite(o) {
+  try {
+    const ks = Object.keys(o);
+    if (ks.length > 300) for (const k of ks.sort((x, y) => o[x].t - o[y].t).slice(0, ks.length - 240)) delete o[k];
+    localStorage.setItem(REF_KEY, JSON.stringify(o));
+  } catch {}
+}
+export function refSearchUrl(q) { return `https://www.google.com/search?q=${encodeURIComponent(q)}`; }
+
+// One request per language, tried in order; the next language is only asked when the first finds nothing.
+// Answers are remembered on this device for 30 days, and a rate-limit answer pauses all requests for a minute.
 export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']) {
   const q = String(raw || '').trim();
   if (!q || q.length > 60) return [];
-  const mk = fetchFn === fetch ? `${langs.join()}:${q.toLowerCase()}` : '';
-  if (mk && refMemo.has(mk)) return refMemo.get(mk);
-  const res = await lookupReferenceRaw(q, fetchFn, langs);
-  if (mk && res.length) refMemo.set(mk, res);
-  return res;
-}
-
-async function lookupReferenceRaw(q, fetchFn, langs) {
-  const base = (wl) => `https://${wl}.wikipedia.org/w/api.php?action=query&prop=extracts%7Cdescription&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*`;
-  const jobs = langs.map(async (wl) => {
-    const run = async (extra) => {
-      try { return refPick(await getJson(fetchFn, base(wl) + extra), q, wl); } catch { return []; }
-    };
-    const [byTitle, bySearch] = await Promise.all([
-      run(`&redirects=1&titles=${encodeURIComponent(q)}`),
-      run(`&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&exlimit=5`),
-    ]);
-    const seen = new Set();
-    return [...byTitle, ...bySearch].filter((x) => !seen.has(x.title) && seen.add(x.title)).slice(0, 2);
-  });
-  return (await Promise.all(jobs)).flat();
+  const real = fetchFn === fetch;
+  const ck = `${langs.join()}:${q.toLowerCase()}`;
+  if (real) {
+    if (refMem.has(ck)) return refMem.get(ck);
+    const hit = refStoreRead()[ck];
+    if (hit && Date.now() - hit.t < REF_TTL) { refMem.set(ck, hit.v); return hit.v; }
+    if (Date.now() < refCool) return [];
+  }
+  let out = [];
+  let failed = false;
+  for (const wl of langs) {
+    try {
+      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&prop=extracts%7Cdescription&exintro=1&explaintext=1&exsentences=2&format=json&formatversion=2&origin=*&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&exlimit=5`;
+      const res = await fetchFn(url, withTimeout(6000));
+      if (res.status === 429) { refCool = Date.now() + 60000; failed = true; break; }
+      if (!res.ok) { failed = true; continue; }
+      out = refPick(await res.json(), q, wl).slice(0, 2);
+    } catch { failed = true; }
+    if (out.length) break;
+  }
+  if (real && !failed) {
+    refMem.set(ck, out);
+    const o = refStoreRead();
+    o[ck] = { t: Date.now(), v: out };
+    refStoreWrite(o);
+  }
+  return out;
 }

@@ -1,8 +1,8 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { lookup, lookupReference, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
-import { hasKey, aiWord, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
+import { lookup, lookupReference, refSearchUrl, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { hasKey, aiWord, aiRef, aiKoWord, aiAsk, geminiCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak } from './speech.js';
 import { renderMd } from './md.js';
 import { ic, iconBtn } from './icons.js';
@@ -618,7 +618,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
-    <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('link')}<span>Look up as a name or brand</span></button></div>
+    <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this name in context' : 'Look up this name'}</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details id="lk-en" hidden><summary>English definitions</summary><div id="lk-en-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
@@ -627,6 +627,7 @@ function buildLookupSheet(ctx, data) {
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-ai">${ic('sparkle')}<span>Ask AI</span></button>
       <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
+      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a>
       ${iconBtn('copy', 'Copy question', 'id="btn-copy"')}
       ${sentence ? iconBtn('sentence', 'Ask about the whole sentence', 'id="btn-ask-s"') : ''}
     </div>`);
@@ -664,17 +665,23 @@ function buildLookupSheet(ctx, data) {
     $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
     if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. Check your connection and try again.');
   };
-  $('btn-ref').onclick = async () => {
+  const runRef = async ({ ai }) => {
     $('btn-ref').disabled = true;
-    data.refs = await lookupReference(ctx.phrase, fetch, ['en', 'ko']);
-    data.refsDone = true;
-    if (!data.refs.length) toast('No Wikipedia page found for this name.');
+    const jobs = [];
+    if (!data.refsDone) jobs.push(lookupReference(ctx.phrase, fetch, ['en', 'ko']).then((r) => { data.refs = r; data.refsDone = true; }));
+    if (ai && hasKey(state.settings) && !data.refAi) {
+      data.refBusy = true;
+      jobs.push(aiRef(state.settings, { word: ctx.phrase, sentence: ctx.sentence, context: ctx.context }).then((r) => { data.refAi = r; }).catch((e) => { data.aiError = e.message || 'AI request failed.'; }));
+    }
+    paintLookup(ctx, data);
+    await Promise.all(jobs);
+    data.refBusy = false;
+    if (!data.refs?.length && !data.refAi) toast('Nothing found. Try the search link.');
     paintLookup(ctx, data);
   };
+  $('btn-ref').onclick = () => runRef({ ai: true });
   const capital = /^[A-Z]/.test(phrase) && !sentence.trimStart().startsWith(phrase);
-  if (capital) {
-    lookupReference(ctx.phrase, fetch, ['en', 'ko']).then((refs) => { if (seq !== state.lookupSeq) return; data.refs = refs; data.refsDone = true; paintLookup(ctx, data); });
-  }
+  if (capital) runRef({ ai: false }).then(() => { $('btn-ref').disabled = false; });
   paintLookup(ctx, data);
 }
 
@@ -685,7 +692,7 @@ function paintLookup(ctx, data) {
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = data.phonetic || '';
   $('lk-cands').innerHTML = data.cands
-    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}</span></label>`)
+    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
@@ -697,7 +704,8 @@ function paintLookup(ctx, data) {
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
   if (koMissing) st = 'Korean meaning did not load. ' + st;
   $('lk-retry').hidden = !koMissing;
-  $('lk-ref').hidden = !!data.refsDone;
+  $('lk-ref').hidden = !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
+  if (data.refBusy) st = 'Explaining the name…';
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -706,6 +714,7 @@ function paintLookup(ctx, data) {
   if (data.senses?.length) $('lk-en-body').innerHTML = senseHtml(data.senses, 3);
   const w = data.lemma || ctx.phrase;
   $('lk-naver').href = naverUrl(w, ctx.lang);
+  if ($('lk-search')) $('lk-search').href = refSearchUrl(ctx.phrase);
 }
 
 /* ---------- edit dialog (all words) ---------- */
@@ -803,18 +812,15 @@ async function koLookup(w) {
   const pre = list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && x.src !== 'ref');
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   box.innerHTML = `<div class="word">${esc(w)}</div>
-    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="radio" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span></span></label>`).join('')}</div>`
+    ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre ? ' checked' : ''}><span><span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : `<p class="muted">${NOTE[error] || NOTE.notfound}</p>`}
     ${onlyMt ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
-    <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Or type your own meaning' : 'Type the meaning'}" autocomplete="off">
+    <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary" id="ko-save">${ic('check')}<span>Save</span></button><a class="btn" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener">Naver dictionary</a></div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
-  $('ko-meaning').addEventListener('input', () => {
-    if ($('ko-meaning').value.trim()) box.querySelectorAll('input[name=ko-pick]').forEach((r) => { r.checked = false; });
-    sync();
-  });
-  box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', () => { $('ko-meaning').value = ''; sync(); }));
+  $('ko-meaning').addEventListener('input', sync);
+  box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', sync));
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
   sync();
 }
@@ -824,14 +830,14 @@ async function koSave() {
   if (!w) return;
   if (!koCur || koCur.word !== w) { await koLookup(w); return; }
   const my = $('ko-meaning')?.value.trim();
-  const picked = $('ko-result').querySelector('input[name=ko-pick]:checked');
-  const c = picked ? koCur.cands[Number(picked.value)] : null;
-  const meaning = my || (c ? c.text : '');
+  const picks = [...$('ko-result').querySelectorAll('input[name=ko-pick]:checked')].map((x) => koCur.cands[Number(x.value)]);
+  const c = picks.find((x) => x.pos && x.pos !== 'reference') || null;
+  const meaning = joinMeanings(picks.map((x) => x.text), my);
   if (!meaning) return toast('Pick a meaning or type one.');
   const cat = pickerValue('ko-cat');
   koCat = cat;
   try { localStorage.setItem('wb-kocat', cat); } catch {}
-  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: my ? '' : c ? c.pos : '', book: cat });
+  const { created } = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat });
   toast(created ? `Saved “${w}”.` : `“${w}” already exists.`);
   $('ko-word').value = '';
   $('ko-result').hidden = true;
@@ -845,16 +851,46 @@ async function renderKoRecent() {
   const all = (await store.words()).filter((w) => w.lang === 'ko');
   const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
   fillPicker('ko-cat', cats, koCat, 'No category');
+  paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
+async function paintCatMan(mode = '') {
+  const box = $('ko-catman');
+  const c = $('ko-cat').value;
+  box.hidden = !c || c === NEW_OPT;
+  if (box.hidden) return;
+  const n = (await store.words()).filter((w) => w.lang === 'ko' && w.book === c).length;
+  if (mode === 'rename') {
+    box.innerHTML = `<input id="catman-name" value="${esc(c)}" aria-label="New name"><button class="primary" id="catman-ok">Rename</button><button id="catman-no">Cancel</button>`;
+    $('catman-name').focus();
+    $('catman-name').select();
+  } else if (mode === 'remove') {
+    box.innerHTML = `<span class="muted">Remove “${esc(c)}”? The ${n} word${n === 1 ? '' : 's'} stay${n === 1 ? 's' : ''}, with no category.</span><button class="danger" id="catman-ok">Remove</button><button id="catman-no">Cancel</button>`;
+  } else {
+    box.innerHTML = `<span class="muted">${n} word${n === 1 ? '' : 's'}</span><button id="catman-rename">Rename</button><button class="danger" id="catman-remove">Remove</button>`;
+  }
+  const go = async (to) => {
+    for (const w of (await store.words()).filter((x) => x.lang === 'ko' && x.book === c)) { w.book = to; await store.updateWord(w); }
+    koCat = to;
+    try { localStorage.setItem('wb-kocat', koCat); } catch {}
+    await renderKoRecent();
+    paintCatMan();
+  };
+  if ($('catman-rename')) $('catman-rename').onclick = () => paintCatMan('rename');
+  if ($('catman-remove')) $('catman-remove').onclick = () => paintCatMan('remove');
+  if ($('catman-no')) $('catman-no').onclick = () => paintCatMan();
+  if ($('catman-ok')) $('catman-ok').onclick = () => go(mode === 'rename' ? $('catman-name').value.trim() : '');
+  if ($('catman-name')) $('catman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('catman-ok').click(); } if (e.key === 'Escape') paintCatMan(); });
+}
 $('ko-cat').addEventListener('change', () => {
   if ($('ko-cat').value === NEW_OPT) return;
   koCat = $('ko-cat').value;
   try { localStorage.setItem('wb-kocat', koCat); } catch {}
+  paintCatMan();
 });
 
 $('ko-recent').addEventListener('click', async (e) => {

@@ -208,3 +208,7 @@ main { padding-bottom: calc(80px + var(--sheet-h, 0px)); }
 #ko-result .cand.weak { opacity: .7; }
 #ko-result .cand:has(input:checked) { border-color: var(--accent); background: var(--sel); }
 #ko-result .meaning { width: 100%; margin: 8px 0; }
+.catman { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.catman input { flex: 1 1 140px; min-width: 0; }
+.catman button { min-height: 34px; padding: 2px 12px; font-size: 14px; }
+.cand .ib.sm { display: inline-flex; vertical-align: middle; margin-left: 4px; }

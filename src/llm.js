@@ -156,6 +156,31 @@ export function koWordPrompt(word) {
 
 const wordCache = new Map();
 
+export function refPrompt({ word, sentence, context }) {
+  return [
+    '당신은 외국 책을 읽는 한국인 독자를 돕는 해설자입니다. 아래 글에 나온 고유한 이름(사람, 지역, 브랜드, 음식, 작품, 단체 등)이 무엇이고, 이 글에서 어떤 의미로 쓰였는지 설명해 주세요.',
+    '단순한 사전식 설명에서 끝내지 말고, 이 이름이 독자에게 불러일으키는 연상(계층, 지역색, 시대, 이미지, 분위기)과 이 문맥에서 작가가 그 이름으로 말하려는 바를 쓰세요.',
+    '모르거나 확실하지 않으면 지어내지 말고 uncertain 을 true 로 하세요.',
+    '',
+    `이름: ${word}`,
+    sentence ? `문장: ${sentence}` : '',
+    context && context !== sentence ? `앞뒤 문맥: ${context}` : '',
+    '',
+    '다음 JSON 한 개만 출력하세요.',
+    '{"type":"종류(예: 미국 의류 브랜드, 영국 정치인)","what":"무엇인지 한 문장","meaning":"이 문맥에서의 의미와 연상, 한두 문장","uncertain":false}',
+  ].filter(Boolean).join('\n');
+}
+const refAiCache = new Map();
+export async function aiRef(cfg, args, fetchFn) {
+  const ck = `${cfg.model || ''}|${args.word}|${args.sentence || ''}`;
+  if (refAiCache.has(ck)) return refAiCache.get(ck);
+  const j = parseJson(await geminiCall(cfg, refPrompt(args), { json: true, max: 600 }, fetchFn));
+  if (!j || typeof j.what !== 'string' || !j.what.trim()) throw new LlmError('parse', 'Could not read the answer. Try again.');
+  const out = { type: String(j.type || '').trim(), what: j.what.trim(), meaning: String(j.meaning || '').trim(), uncertain: j.uncertain === true };
+  refAiCache.set(ck, out);
+  return out;
+}
+
 export async function aiWord(cfg, args, fetchFn) {
   const ck = `${cfg.model || ''}|${args.word}|${args.sentence || ''}`;
   if (wordCache.has(ck)) return wordCache.get(ck);

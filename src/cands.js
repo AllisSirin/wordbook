@@ -2,14 +2,14 @@ import { koMeaning } from './dict.js';
 
 const split = (s) => String(s || '').split(/\s*[,;]\s*/).map((x) => x.trim()).filter(Boolean);
 
-export function buildCandidates({ ai, ko, senses = [], refs = [] }) {
+export function buildCandidates({ ai, ko, senses = [], refs = [], refAi = null }) {
   const list = [];
   const seen = new Set();
-  const add = (label, text, pos = '') => {
+  const add = (label, text, pos = '', url = '') => {
     const t = String(text || '').trim();
     if (!t || seen.has(t)) return;
     seen.add(t);
-    list.push({ label, text: t, pos });
+    list.push(url ? { label, text: t, pos, url } : { label, text: t, pos });
   };
   if (ai) {
     add('Context', ai.meaning, ai.pos);
@@ -20,7 +20,11 @@ export function buildCandidates({ ai, ko, senses = [], refs = [] }) {
     if (ko.groups?.length) for (const g of ko.groups.slice(0, 4)) add(ai ? 'Dict' : g.pos || 'Translation', g.words.slice(0, 3).join(', '), g.pos);
     else add('Translation', ko.text);
   }
-  for (const r of refs.slice(0, 3)) add(`Ref · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference');
+  if (refAi) {
+    const t = [refAi.type ? `[${refAi.type}] ` : '', refAi.what, refAi.meaning ? ` ${refAi.meaning}` : ''].join('');
+    add(refAi.uncertain ? 'AI ref · unsure' : 'AI ref', t, 'reference');
+  }
+  for (const r of refs.slice(0, 3)) add(`Wiki · ${r.wlang}`, r.desc ? `${r.title}: ${r.desc}` : `${r.title}: ${r.extract}`, 'reference', r.url);
   if (!list.length) for (const s of senses.slice(0, 2)) add('English', s.def, s.pos);
   return list;
 }
