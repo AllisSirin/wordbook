@@ -1,5 +1,5 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -69,8 +69,8 @@ async function refreshSaved() {
       if (key.includes(' ')) { const cur = ph.get(key); if (!cur || (cur === 'sent' && k !== 'sent')) ph.set(key, k); }
     }
   }
-  state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: key.split(' '), kind }));
-  for (const w of en) if (w.kind === 'sent') for (const f of w.focus || []) { const u = normKey(f).split(' ').filter(Boolean); if (u.length) state.phrases.push({ u, kind: 'foc' }); }
+  state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: unitsOf(key), kind })).filter((p) => p.u.length);
+  for (const w of en) if (w.kind === 'sent') for (const f of w.focus || []) { const u = unitsOf(f); if (u.length) state.phrases.push({ u, kind: 'foc' }); }
   state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
@@ -481,7 +481,7 @@ function isKnown(raw) {
 
 function phraseHits(tokens) {
   const units = [];
-  tokens.forEach((tk, i) => { if (tk.type === 'word') for (const u of normKey(tk.text).split(' ')) if (u) units.push({ u, i }); });
+  tokens.forEach((tk, i) => { if (tk.type === 'word') for (const u of unitsOf(tk.text)) units.push({ u, i }); });
   const hit = new Map();
   const same = (a, p) => a === p || candidates(a).includes(p);
   let id = 0;

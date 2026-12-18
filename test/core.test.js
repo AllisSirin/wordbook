@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons } from '../src/dict.js';
 import { findDupes, sameWordIn } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
 import { pickVoice, speechLang } from '../src/speech.js';
@@ -82,6 +82,17 @@ describe('text', () => {
     expect(toks.map((x) => x.text).join('')).toBe(t);
     expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['Hello', 'world', 'It', 'well', 'known', "isn't", 'it', 'New', 'para']);
     for (const x of toks) expect(t.slice(x.start, x.start + x.text.length)).toBe(x.text);
+  });
+  test('sentenceAt: p.m. 다음 소문자, 따옴표 안 물음표 다음 소문자는 한 문장', () => {
+    const t = 'Mr. Smith arrived at 5 p.m. with a U.S. flag. “Why?” she asked. Then he left.';
+    expect(sentenceAt(t, t.indexOf('flag'))).toBe('Mr. Smith arrived at 5 p.m. with a U.S. flag.');
+    expect(sentenceAt(t, t.indexOf('asked'))).toBe('“Why?” she asked.');
+    expect(sentenceAt(t, t.indexOf('Then'))).toBe('Then he left.');
+    expect(sentenceAt('One.\n\nlower start here.', 1)).toBe('One.');
+  });
+  test('unitsOf: 저장한 문장과 본문을 같은 낱말로 나눈다', () => {
+    expect(unitsOf('Mary’s well-known dog didn’t bark at 3 o’clock—or so.')).toEqual(unitsOf(normKey('Mary’s well-known dog didn’t bark at 3 o’clock—or so.')));
+    expect(unitsOf('Mary’s dog')).toEqual(['mary', 'dog']);
   });
   test('sentenceAt 는 해당 문장만', () => {
     const t = 'First one. Dr. Smith said hello! Is this "a quote?" Yes it is.\n\nNext paragraph here.';

@@ -15,7 +15,7 @@ export function tokenize(text) {
   return out;
 }
 
-const ABBR = /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e|U\.S|No)\.$/;
+const ABBR = /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e|U\.S|U\.K|a\.m|p\.m|No)\.$/;
 
 export function sentenceRanges(text) {
   const ranges = [];
@@ -37,7 +37,9 @@ export function sentenceRanges(text) {
     if (/[.!?…]/.test(ch)) {
       let j = i + 1;
       while (j < text.length && /[.!?…"'”’)]/.test(text[j])) j++;
-      if ((j >= text.length || /\s/.test(text[j])) && !ABBR.test(text.slice(Math.max(0, i - 7), i + 1))) {
+      // A sentence does not go on in lower case: "5 p.m. with" and "“Why?” she asked" stay one sentence.
+      const next = /^[ \t]*\n?[ \t]*([a-z])/.exec(text.slice(j, j + 8));
+      if ((j >= text.length || /\s/.test(text[j])) && !ABBR.test(text.slice(Math.max(0, i - 7), i + 1)) && !(next && text[i] !== '…' && !/\n\s*\n/.test(text.slice(j, j + 8)))) {
         push(j);
         start = j;
         i = j;
@@ -92,6 +94,11 @@ export function wordCounts(text) {
 
 export function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// The words of a text as the reader splits them, in the form saved words are compared in: "Mary’s" -> "mary", "o’clock" -> "o", "clock".
+export function unitsOf(s) {
+  return tokenize(String(s || '')).filter((t) => t.type === 'word').flatMap((t) => normKey(t.text).split(' ')).filter(Boolean);
 }
 
 export function normKey(s) {
