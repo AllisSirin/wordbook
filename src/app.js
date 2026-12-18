@@ -758,9 +758,9 @@ function buildLookupSheet(ctx, data) {
     <label class="chk"><input type="checkbox" id="lk-asref"> Save as a name (brand, place, person…)</label>
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
-      <button id="btn-ai" title="Open an AI app with a ready question">${ic('sparkle')}<span>Ask AI</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
       ${sentence ? iconBtn('sentence', 'Mark this sentence to read later', 'id="btn-sent"') : ''}
+      <button class="ib" id="btn-ai" aria-label="Ask AI" title="Open an AI app with a ready question">${ic('sparkle')}</button>
     </div>
     <div class="actions tools">
       <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>

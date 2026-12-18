@@ -246,3 +246,4 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 .sheet-body .sent { overflow: visible; max-height: none; }
 .sheet-body .actions { position: sticky; bottom: -10px; z-index: 1; background: var(--card); padding: 8px 0 10px; margin: 8px 0 -10px; box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }
 .sheet-body > .row.between:first-child { position: sticky; top: -10px; z-index: 1; background: var(--card); padding: 6px 0; margin-top: -6px; }
+.sheet-body .actions.tools { position: static; box-shadow: none; margin: 8px 0 0; padding: 0; }
