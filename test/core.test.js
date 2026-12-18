@@ -720,6 +720,24 @@ describe('koCandidates', () => {
   });
 });
 
+import { forPaste, unfence, renderMd as md2 } from '../src/md.js';
+describe('questions copied to another AI', () => {
+  test('ask for the whole answer in one code block, marks kept', () => {
+    const q = forPaste('문장을 풀어 주세요.');
+    expect(q.startsWith('문장을 풀어 주세요.\n\n')).toBe(true);
+    expect(q).toContain('```text');
+    expect(q).toContain('**');
+  });
+  test('pasted code block fences come off, the marks inside still render', () => {
+    const t = unfence('```text\n1. **give up**: 포기하다\n- 예문\n```');
+    expect(t).toBe('1. **give up**: 포기하다\n- 예문');
+    expect(md2(t)).toContain('<b>give up</b>');
+    expect(unfence('  ```\r\n뜻\r\n```  ')).toBe('뜻');
+    expect(unfence('그냥 답')).toBe('그냥 답');
+    expect(unfence('앞 ```text\n뜻\n``` 뒤')).toBe('앞 ```text\n뜻\n``` 뒤');
+  });
+});
+
 import { isEnglishEntry } from '../src/text.js';
 describe('look up box', () => {
   test('English words and phrases go to the English panel, anything with Korean stays Korean', () => {

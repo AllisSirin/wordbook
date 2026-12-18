@@ -8,7 +8,7 @@ import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offlin
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech } from './speech.js';
-import { renderMd } from './md.js';
+import { renderMd, forPaste, unfence } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
@@ -837,7 +837,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
 }
 
 async function sendToAi(prompt) {
-  try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it in the window that opened.'); }
+  try { await navigator.clipboard.writeText(forPaste(prompt)); toast('Copied. Paste it in the window that opened.'); }
   catch { toast('Could not copy. Type your question in the window.'); }
   window.open(state.settings.ai, '_blank', 'noopener');
 }
@@ -885,11 +885,10 @@ function bindDrillTools(box, out, w) {
   box.querySelector('[data-dq]').onclick = () => copyDrill(out, w);
 }
 async function copyDrill(out, w) {
-  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
+  const prompt = forPaste(drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
   let ok = true;
   try { await navigator.clipboard.writeText(prompt); } catch { ok = false; }
   pasteDrill(out, w, ok ? 'Copied. Ask any AI and paste its answer here.' : 'Could not copy. Copy the question from below.', { tools: false, showQ: !ok });
-  if (ok && state.settings.ai) window.open(state.settings.ai, '_blank', 'noopener');
 }
 
 async function askDrill(out, w) {
@@ -909,7 +908,7 @@ async function keepDrill(w, t) {
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
 function pasteDrill(out, w, msg, { tools = true, showQ = false } = {}) {
-  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
+  const prompt = forPaste(drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
@@ -919,7 +918,7 @@ function pasteDrill(out, w, msg, { tools = true, showQ = false } = {}) {
     <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
   if (tools) bindDrillTools(out, out, w);
   out.querySelector('[data-ds]').onclick = async () => {
-    const t = out.querySelector('[data-dt]').value.trim();
+    const t = unfence(out.querySelector('[data-dt]').value);
     if (!t) return toast('Paste the answer first.');
     await keepDrill(w, t);
     out.innerHTML = renderMd(t);
@@ -958,7 +957,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     toast('Saved with the sentence. It comes up in review.');
   };
   const refresh = () => {
-    $('ask-pre').textContent = build();
+    $('ask-pre').textContent = forPaste(build());
     $('ask-paste').hidden = cur !== 'drill';
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
@@ -970,7 +969,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
   $('ask-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(build()); toast('Copied.'); }
+    try { await navigator.clipboard.writeText(forPaste(build())); toast('Copied.'); }
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
   $('ask-go').onclick = () => sendToAi(build());
@@ -991,7 +990,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     if (cur === 'drill' && t.trim()) await keepAnswer(t);
   };
   $('ask-keep').onclick = async () => {
-    const t = $('ask-pt').value.trim();
+    const t = unfence($('ask-pt').value);
     if (!t) return toast('Paste the answer first.');
     await keepAnswer(t);
     const out = $('ask-out');
@@ -1108,7 +1107,7 @@ function buildLookupSheet(ctx, data) {
   const ss = document.querySelector('#sheet-body [data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('Copied.'); }
+    try { await navigator.clipboard.writeText(forPaste(aiPrompt({ word: phrase, sentence, context: ctx.context }))); toast('Copied.'); }
     catch { toast('Could not copy.'); }
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
@@ -1336,7 +1335,7 @@ function editWord(w, li) {
         if (s2 && s2 !== (w.surface || w.word)) { u.word = s2; u.surface = s2; u.key = wordKey(u.lang, s2); if (all.some((x) => x.id !== w.id && x.key === u.key)) { toast('That sentence is already saved.'); return; } }
         u.focus = [...new Set($('ed-focus').value.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
         u.note = $('ed-note').value.trim();
-        const d = $('ed-drill').value.trim();
+        const d = unfence($('ed-drill').value);
         if (d) u.drill = d; else delete u.drill;
         if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
       } else if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }

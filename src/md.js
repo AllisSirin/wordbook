@@ -7,6 +7,18 @@ function inline(s) {
     .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<i>$2</i>');
 }
 
+// A question copied to another AI asks for the answer as raw text in one code block, so its copy button
+// keeps the ** and list marks that the chat window would otherwise turn into formatting and lose.
+export const PASTE_NOTE = '답 전체를 코드 블록 하나(```text 로 시작해 ``` 로 끝남) 안에 넣어 주세요. 그 안의 굵게(**), 목록(-, 1.) 같은 마크다운 기호는 그대로 두세요. 코드 블록 밖에는 아무것도 쓰지 마세요.';
+export const forPaste = (prompt) => `${prompt}\n\n${PASTE_NOTE}`;
+
+// A pasted answer that still has the code block fences around it.
+export function unfence(text) {
+  const t = String(text || '').replace(/\r/g, '').trim();
+  const m = t.match(/^```[\w-]*[^\S\n]*\n([\s\S]*?)\n?```$/);
+  return m ? m[1].trim() : t;
+}
+
 export function renderMd(text) {
   const out = [];
   let list = false;
