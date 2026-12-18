@@ -314,3 +314,11 @@ input.big { font-size: 18px; padding: 6px 12px; }
 .dups { display: grid; gap: 6px; width: 100%; }
 .dup { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .dup .s { display: block; }
+
+.list li .wh { display: flex; align-items: flex-start; gap: 8px; }
+.list li .wh .wm { flex: 1; min-width: 0; }
+.list li .wh .place { flex: none; max-width: 42%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-words > .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin-bottom: 10px; }
+#tab-words > .row input { grid-column: 1 / -1; }
+#tab-words > .row select { width: 100%; min-width: 0; }
+.list li > .wh { flex: 1 1 100%; min-width: 0; }

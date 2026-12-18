@@ -1430,7 +1430,9 @@ const foundPicks = (w) => {
 };
 const wordLi = (w) => {
   const ref = w.kind === 'ref';
-  const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
+  const bk = $('w-book') ? $('w-book').value : '';
+  const placeText = [bk ? '' : bookOf(w), chapterOf(w)].filter(Boolean).join(' · ');
+  const place = bookOf(w) || chapterOf(w) ? `<button class="chip place" data-act="group" title="${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}">${esc(placeText || bookOf(w))}</button>` : `<button class="chip dim place" data-act="group" title="Set book and chapter">+ book</button>`;
   const sent = w.kind === 'sent';
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
@@ -1445,7 +1447,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? ` <span class="s">${esc(normPos(w.pos))}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
+  return `<li data-id="${w.id}"><div class="wh"><span class="wm">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? ` <span class="s">${esc(normPos(w.pos))}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags}</span>${place}</div>
     ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
