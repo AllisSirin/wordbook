@@ -1572,9 +1572,9 @@ function fillScope(bookSel, chapSel, words, status) {
 const bookMatch = (w, v) => v === '*' || (v === '-' ? !bookOf(w) : bookOf(w) === v.slice(2));
 const inScope = (w, bv, cv) => bookMatch(w, bv) && (cv === '*' || chapterOf(w) === cv.slice(2));
 
-const foundPicks = (w) => {
+const foundPicks = (w, firstOnly = false) => {
   const cs = w.found.cands && w.found.cands.length ? w.found.cands : [{ label: '', text: w.found.text }];
-  return `<div class="cands" data-found>${cs.map((c, i) => `<label class="cand"><input type="checkbox" data-i="${i}"${(w.meaning || '').includes(c.text) ? '' : ' checked'}>${c.label ? `<span class="tag">${esc(c.label)}</span>` : ''}<span class="ct">${c.pos && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}</span></label>`).join('')}</div>`;
+  return `<div class="cands" data-found>${cs.map((c, i) => `<label class="cand"><input type="checkbox" data-i="${i}"${(firstOnly ? i > 0 : (w.meaning || '').includes(c.text)) ? '' : ' checked'}>${c.label ? `<span class="tag">${esc(c.label)}</span>` : ''}<span class="ct">${c.pos && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}</span></label>`).join('')}</div>`;
 };
 const wordLi = (w) => {
   const ref = w.kind === 'ref';
@@ -1585,7 +1585,9 @@ const wordLi = (w) => {
   const sentHtml = sent ? markParts(w.surface, w.focus, esc) : '';
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
+  const stuck = w.pending && !w.found && (w.noAuto || w.tryAt) && w.kind !== 'ref';
+  const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="acts2">${hasKey(state.settings) ? `<button data-act="aiw">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button data-act="edit">Type a meaning</button></div>`
+    : !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found${src}</div>${foundPicks(w, true)}<div class="acts2"><button data-act="use" class="primary">Use ticked</button><button data-act="nofit">None fit</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
   const st = w.stats || {};
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
@@ -1704,16 +1706,19 @@ $('w-dup').addEventListener('click', async (e) => {
   toast(`Joined ${todoPairs.length}.`);
   renderWords();
 });
+// The notice shows only what one tap can still do: look up the ones not tried yet, or go to the ones that need you.
 function paintPending(words) {
   const pend = words.filter((w) => w.pending);
-  const open = pend.filter((w) => !w.found);
+  const fresh = pend.filter((w) => !w.found && !w.noAuto && !w.tryAt);
+  const yours = pend.length - fresh.length;
   const box = $('w-pend');
-  const canFetch = open.length && (navigator.onLine || state.dictOn);
-  box.hidden = !pend.length || !canFetch;
-  if (pend.length && !canFetch) $('w-count').textContent += ` · ${pend.length} to look up`;
+  const canFetch = fresh.length && (navigator.onLine || state.dictOn);
+  const showing = $('w-kind').value === 'pending';
+  box.hidden = !canFetch && (!yours || showing);
   if (box.hidden) return;
-  const n = pend.length;
-  box.innerHTML = `<span class="muted">${n} item${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline: words from the dictionary file now, names when you are back online)' : ''}</span>` + (canFetch ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
+  box.innerHTML = canFetch
+    ? `<span class="muted">${fresh.length} to look up${!navigator.onLine ? ' (offline: words from the dictionary file now, names when you are back online)' : ''}</span><button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>`
+    : `<span class="muted">${yours} waiting for you to pick or type a meaning</span><button id="w-pshow">Show them</button>`;
 }
 // Look one waiting word up and keep the answer on it. Names go to Wikipedia, plain words to the dictionary.
 async function fillFound(w) {
@@ -1741,7 +1746,7 @@ async function fetchPending(all = false) {
   fetching = true;
   let n = 0;
   try {
-    const open = (await store.words()).filter((w) => w.pending && !w.found).sort((a, b) => (a.tryAt || 0) - (b.tryAt || 0));
+    const open = (await store.words()).filter((w) => w.pending && !w.found && !w.noAuto).sort((a, b) => (a.tryAt || 0) - (b.tryAt || 0));
     const todo = all ? open : open.filter((w) => !w.tryAt || Date.now() - w.tryAt > 864e5).slice(0, 8);
     let i = 0;
     for (const w of todo) {
@@ -1757,11 +1762,12 @@ async function fetchPending(all = false) {
   return n;
 }
 $('w-pend').addEventListener('click', async (e) => {
+  if (e.target.closest('#w-pshow')) { $('w-kind').value = 'pending'; return renderWords(); }
   if (!e.target.closest('#w-fetch')) return;
   const left = (await store.words()).filter((w) => w.pending && !w.found).length;
   paintPending(await store.words());
   const n = await fetchPending(true);
-  toast(n ? `Found ${n} of ${left}. Check and tap Use this.` : 'Nothing found. Tap the search button on a card to search by hand.');
+  toast(n ? `Found ${n} of ${left}. Tick what fits and tap Use ticked.` : 'Nothing found. Each card now has Ask AI and Type a meaning.');
   renderWords();
 });
 window.addEventListener('online', async () => {
@@ -1845,7 +1851,7 @@ $('w-list').addEventListener('click', async (e) => {
     const ok = await fillFound(w);
     const cur = !ok && (await store.words()).find((x) => x.id === w.id);
     if (cur && cur.pending) { cur.tryAt = Date.now(); await store.updateWord(cur); }
-    toast(ok ? 'Found. Check and tap Use this.' : 'Nothing found. Try Naver or edit it by hand.');
+    toast(ok ? 'Found. Tick what fits and tap Use ticked.' : 'Nothing found. Ask AI or type a meaning.');
     return renderWords();
   }
   if (btn.dataset.act === 'renew') {
@@ -1886,9 +1892,31 @@ $('w-list').addEventListener('click', async (e) => {
     toast(imgFail ? 'Updated. The picture could not be saved.' : 'Updated.');
     return renderWords();
   }
+  if (btn.dataset.act === 'nofit') {
+    delete w.found;
+    w.noAuto = Date.now();
+    await store.updateWord(w);
+    return renderWords();
+  }
+  if (btn.dataset.act === 'aiw') {
+    if (!navigator.onLine) return toast('You are offline. Try again when you are connected.');
+    btn.disabled = true;
+    try {
+      const r = await aiWord(state.settings, { word: w.surface || w.word, sentence: w.sentence || '', context: w.sentence || '' });
+      const cands = [r.meaning, r.basic, r.other].filter((x, i, a) => x && a.indexOf(x) === i).map((text) => ({ label: 'AI', text, pos: normPos(r.pos) }));
+      const cur = (await store.words()).find((x) => x.id === w.id);
+      if (cur) { cur.found = { text: r.meaning, url: '', img: '', pos: normPos(r.pos), phonetic: '', lemma: '', cands }; await store.updateWord(cur); }
+      toast('AI answer. Tick what fits and tap Use ticked.');
+    } catch (e) { toast(e.message || 'The AI could not answer. Type a meaning instead.'); }
+    return renderWords();
+  }
   if (btn.dataset.act === 'use' && w.found) {
     const img = w.found.img;
-    w.meaning = w.found.text;
+    const cs0 = w.found.cands && w.found.cands.length ? w.found.cands : [{ text: w.found.text }];
+    const ticked = [...btn.closest('li').querySelectorAll('[data-found] input:checked')].map((x) => cs0[Number(x.dataset.i)]).filter(Boolean);
+    if (!ticked.length) return toast('Tick a meaning first, or tap None fit.');
+    w.meaning = joinMeanings(ticked.map((x) => x.text), '');
+    delete w.noAuto;
     if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(w.found.text);
     else { w.pos = w.found.pos || w.pos; w.phonetic = w.found.phonetic || w.phonetic; }
     w.url = w.found.url || w.url;
@@ -2005,7 +2033,8 @@ $('r-mode').addEventListener('click', (e) => {
   renderReviewHome();
 });
 // Words and saved sentences are reviewed apart: each has its own due list.
-const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter(isSent) : byLang(ws));
+// A sentence comes to review only once it has an explanation: there is nothing to check yourself against without one.
+const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter((w) => isSent(w) && w.drill) : byLang(ws));
 const dueOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? dueSentences : dueWords)(ws, now, lim);
 const upOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? upcomingSentences : upcomingWords)(ws, now, lim);
 const byLang = (ws) => (rLang === '*' ? ws : ws.filter((w) => w.lang === rLang));
@@ -2033,20 +2062,23 @@ async function renderReviewHome() {
     b.textContent = `${m === 'sent' ? 'Sentences' : 'Words'}${d ? ` · ${d}` : ''}`;
   });
   $('r-lang').hidden = rMode === 'sent';
+  const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !w.drill).length : 0;
   const words = poolOf(allWords);
   fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
   const bv = $('r-book').value, cv = $('r-chap').value;
   const scoped = words.filter((w) => inScope(w, bv, cv));
   const n = dueOf(scoped).length;
   const up = upOf(scoped, Date.now(), state.settings.limit).length;
-  $('due-line').textContent = n ? `${n} due` : 'All caught up';
+  $('due-line').textContent = n ? `${n} due` : words.length ? 'All caught up' : 'Nothing to review yet';
   $('btn-review').hidden = n === 0;
   $('btn-review').querySelector('span').textContent = n > state.settings.limit ? `Start (${state.settings.limit} of ${n})` : 'Start';
   $('btn-ahead').hidden = n > 0 || up === 0;
   $('review-note').textContent =
-    words.length === 0 ? (rMode === 'sent' ? 'Save a sentence from Ask AI while reading, and it comes back here until it reads easily.' : 'Save words while reading and they will show up here.')
+    words.length === 0 && !noDrill ? (rMode === 'sent' ? 'Save a sentence from Ask AI while reading, and it comes back here until it reads easily.' : 'Save words while reading and they will show up here.')
     : n === 0 && up ? `Nothing is due. You can review ${up > state.settings.limit ? 'the next ' + state.settings.limit : up} cards ahead of schedule.`
     : '';
+  $('r-nodrill').hidden = !noDrill;
+  if (noDrill) $('r-nodrill').innerHTML = `<span class="muted">${noDrill} saved sentence${noDrill === 1 ? ' has' : 's have'} no explanation yet, so ${noDrill === 1 ? 'it is' : 'they are'} not in review.</span><button id="r-nodrill-go">Add explanations</button>`;
   const log = await store.getMeta('log', {});
   const total = Object.values(log).reduce((a, b) => a + b, 0);
   $('stats').hidden = !total;
@@ -2069,6 +2101,11 @@ $('btn-review').addEventListener('click', () => startRound('due'));
 $('r-book').addEventListener('change', () => { $('r-chap').value = '*'; renderReviewHome(); });
 $('r-chap').addEventListener('change', renderReviewHome);
 $('btn-ahead').addEventListener('click', () => startRound('ahead'));
+$('r-nodrill').addEventListener('click', (e) => {
+  if (!e.target.closest('#r-nodrill-go')) return;
+  $('w-kind').value = 'sent';
+  showTab('words');
+});
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
 
 // A card with only the sentence you read is too easy: you remember the sentence, not the word.
