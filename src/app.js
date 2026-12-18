@@ -680,6 +680,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
   const context = paragraphAt(body, at);
+  const sentence = body.slice(sentenceBounds(body, at)[0], sentenceBounds(body, Math.min(body.length - 1, at + text.length - 1))[1]).replace(/\s+/g, ' ').trim().slice(0, 1500);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
@@ -690,7 +691,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
-  const build = () => aiPrompt({ text: sel, context, mode: cur, question: $('ask-q').value });
+  const build = () => aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
   const refresh = () => {
     $('ask-pre').textContent = build();
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
@@ -718,7 +719,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     out.hidden = false;
     if (!navigator.onLine) { out.textContent = 'You are offline. Translating needs a connection. Copy the prompt and ask later.'; return; }
     out.textContent = 'Translating…';
-    if (hasKey(state.settings)) return streamInto(out, aiPrompt({ text: text.slice(0, 3000), context, mode: 'translate' }));
+    if (hasKey(state.settings)) return streamInto(out, aiPrompt({ text: text.slice(0, 3000), sentence, context, mode: 'translate' }));
     const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
     out.textContent = r ? r.text : 'Could not translate. Try again or ask an AI.';
   };

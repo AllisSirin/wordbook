@@ -29,6 +29,7 @@ export const ASK_MODES = {
 };
 
 export function aiPrompt({ word, sentence, context, text, mode = 'word', question = '' }) {
+  const whole = mode !== 'word' && sentence && text && sentence.replace(/\s+/g, ' ').trim() !== text.replace(/\s+/g, ' ').trim() ? sentence : '';
   if (mode === 'word') {
     const lines = ['아래 글에서 선택한 영어 표현이 이 문맥에서 무슨 뜻인지 한국어로 설명해 주세요.', '', `선택한 표현: ${word}`];
     if (sentence) lines.push(`문장: ${sentence}`);
@@ -40,9 +41,11 @@ export function aiPrompt({ word, sentence, context, text, mode = 'word', questio
   const lines = [];
   if (mode === 'free') lines.push(question.trim() || '아래 영어 글의 선택 부분에 대해 설명해 주세요.');
   else lines.push(`아래 영어 글에서 선택한 부분을 ${m.intro}`, question.trim() ? `특히 궁금한 점: ${question.trim()}` : '');
+  if (whole) lines.push('', '문장 전체를 이해의 바탕으로 삼되, 답은 아래 [선택한 부분]을 중심으로 해 주세요. 선택하지 않은 부분은 필요할 때만 짧게 언급하세요.', '', '[문장 전체]', whole);
   lines.push('', '[선택한 부분]', text);
-  if (context && context !== text) lines.push('', '[앞뒤 문맥]', context);
+  if (context && context !== text && context !== whole) lines.push('', '[앞뒤 문맥]', context);
   if (m.ask.length) lines.push('', '다음 순서로 답해 주세요.', ...m.ask);
+  if (whole && m.ask.length) lines.push('※ 위 순서의 "문장"은 선택한 부분을 뜻합니다. 문장 전체의 번역은 맨 끝에 한 줄로만 덧붙여 주세요.');
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
 

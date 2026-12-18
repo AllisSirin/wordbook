@@ -927,3 +927,16 @@ describe('saved sentences', () => {
     expect(again.created).toBe(false);
   });
 });
+
+describe('AI question keeps the whole sentence', () => {
+  test('the sentence goes along, the answer focuses on the selection; no duplicate when selection is the sentence', async () => {
+    const { aiPrompt } = await import('../src/dict.js');
+    const sentence = 'She had not expected him to turn up at the door after all those years.';
+    const p = aiPrompt({ text: 'turn up at the door', sentence, context: sentence + ' More.', mode: 'grammar' });
+    expect(p).toContain('[문장 전체]\n' + sentence);
+    expect(p).toContain('[선택한 부분]\nturn up at the door');
+    expect(p).toContain('선택한 부분]을 중심으로');
+    const same = aiPrompt({ text: sentence, sentence, mode: 'grammar' });
+    expect(same).not.toContain('[문장 전체]');
+  });
+});
