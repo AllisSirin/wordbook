@@ -2109,7 +2109,8 @@ $('set-relay-test').onclick = async () => {
   for (const [src, name] of [['std', 'Standard'], ['open', 'Urimalsaem']]) {
     try {
       const r = await fetch(`${v.replace(/\/+$/, '')}/?src=${src}&q=${encodeURIComponent('사과')}`);
-      out.push(`${name}: ${r.ok ? ((await lookupRelay(v, '사과', src)).length ? 'works' : 'no result') : r.status === 501 ? 'no key set' : 'error ' + r.status}`);
+      const why = r.ok ? '' : await r.json().then((j) => j.error, () => '');
+      out.push(`${name}: ${r.ok ? ((await lookupRelay(v, '사과', src)).length ? 'works' : 'no result') : r.status === 501 ? 'no key set' : why || 'error ' + r.status}`);
     } catch { out.push(`${name}: cannot reach`); }
   }
   $('relay-msg').textContent = out.join(' · ');

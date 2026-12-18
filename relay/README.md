@@ -20,4 +20,5 @@ The national dictionaries cannot be called straight from a web page, so this sma
 ## Notes
 - Only the app's addresses listed at the top of `worker.js` are allowed. If you host the app somewhere else, add that address there.
 - Answers are cached for a day, so repeated lookups do not use up the daily quota.
-- Test shows "no key set" when a secret is missing, and "no result" when the key is rejected or the answer was not in the expected shape.
+- Test shows "no key set" when a secret is missing, the dictionary's own message (for example "Unregistered key") when it turns the key down, and "no result" when the answer was not in the expected shape. Turned-down answers are not cached, so a fixed key works right away.
+- With Wrangler instead of the dashboard: in this folder run `npx wrangler deploy`, then `npx wrangler secret put STDICT_KEY` and `npx wrangler secret put OPENDICT_KEY`.

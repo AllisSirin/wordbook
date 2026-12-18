@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
@@ -747,6 +747,46 @@ describe('relay', () => {
   test('relay url must be https', () => {
     expect(cleanRelayUrl(' https://a.workers.dev ')).toBe('https://a.workers.dev');
     expect(cleanRelayUrl('http://a')).toBe('');
+  });
+});
+
+import worker from '../relay/worker.js';
+describe('relay worker', () => {
+  const ORIGIN = 'http://localhost:5290';
+  const env = { STDICT_KEY: 'k', OPENDICT_KEY: 'k' };
+  let stored, realFetch, realCaches;
+  const ctx = { waitUntil: (p) => p };
+  const call = (q = '사과', src = 'std') => worker.fetch(new Request(`https://w.example/?src=${src}&q=${encodeURIComponent(q)}`, { headers: { Origin: ORIGIN } }), env, ctx);
+  const upstream = (body, status = 200) => { globalThis.fetch = async () => new Response(body, { status }); };
+  beforeEach(() => {
+    stored = new Map(); realFetch = globalThis.fetch; realCaches = globalThis.caches;
+    globalThis.caches = { default: { match: async (k) => stored.get(k.url), put: async (k, v) => { stored.set(k.url, v); } } };
+  });
+  afterEach(() => { globalThis.fetch = realFetch; globalThis.caches = realCaches; });
+  test('a turned-down key reports the dictionary message and is not cached', async () => {
+    upstream('<?xml version="1.0"?>\n<error>\n\t<error_code>020</error_code>\n\t<message>Unregistered key</message>\n</error>');
+    const r = await call();
+    expect(r.status).toBe(502);
+    expect((await r.json()).error).toBe('Unregistered key');
+    expect(r.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    expect(stored.size).toBe(0);
+  });
+  test('empty and failed answers are errors, a good answer is cached', async () => {
+    upstream('  ');
+    expect((await (await call()).json()).error).toBe('empty answer');
+    upstream('x', 500);
+    expect((await (await call()).json()).error).toBe('dictionary answered 500');
+    expect(stored.size).toBe(0);
+    upstream('{"channel":{"item":[]}}');
+    const r = await call();
+    expect(r.status).toBe(200);
+    expect(stored.size).toBe(1);
+  });
+  test('missing key and unknown origin', async () => {
+    const r = await worker.fetch(new Request('https://w.example/?src=open&q=a', { headers: { Origin: ORIGIN } }), {}, ctx);
+    expect(r.status).toBe(501);
+    const f = await worker.fetch(new Request('https://w.example/?src=std&q=a', { headers: { Origin: 'https://evil.example' } }), env, ctx);
+    expect(f.status).toBe(403);
   });
 });
 

@@ -32,11 +32,24 @@ export default {
     const url = `${src.url}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&req_type=json&num=10`;
     const r = await fetch(url, { redirect: 'follow' });
     const body = await r.text();
+    // The dictionaries answer a bad key or a used-up quota with HTTP 200 and an XML <error>; never cache it.
+    const err = upstreamError(r, body);
+    if (err) return new Response(JSON.stringify({ error: err }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
     const res = new Response(body, {
-      status: r.ok ? 200 : 502,
+      status: 200,
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
     });
-    if (r.ok && body.trim()) ctx.waitUntil(cache.put(ck, res.clone()));
-    return new Response(body, { status: res.status, headers: { ...Object.fromEntries(res.headers), ...cors } });
+    ctx.waitUntil(cache.put(ck, res.clone()));
+    return new Response(body, { status: 200, headers: { ...Object.fromEntries(res.headers), ...cors } });
   },
 };
+
+function upstreamError(r, body) {
+  if (!r.ok) return `dictionary answered ${r.status}`;
+  if (!body.trim()) return 'empty answer';
+  if (/<error_code>/.test(body)) {
+    const m = body.match(/<message>\s*([^<]*?)\s*<\/message>/);
+    return m && m[1] ? m[1] : 'dictionary error';
+  }
+  return '';
+}
