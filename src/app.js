@@ -2,7 +2,7 @@ import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes } from './dupes.js';
-import { normPos } from './pos.js';
+import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
@@ -1454,7 +1454,7 @@ const wordLi = (w) => {
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? (w.pending && w.tryAt ? '<div class="s">Not found automatically. <button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
+  const found = !w.found ? (w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
@@ -1508,6 +1508,10 @@ function paintTools(words) {
     box.innerHTML = `<span class="muted">${dup.length} word${dup.length === 1 ? '' : 's'} saved twice in different forms</span><button id="dup-open">Review</button>`;
     box.dataset.n = dup.length;
   }
+  const tidy = words.filter((w) => w.meaning && tidyMeaning(w.meaning) !== w.meaning);
+  const tb = $('w-tidy');
+  tb.hidden = !tidy.length;
+  if (tidy.length) tb.innerHTML = `<span class="muted">${tidy.length} meaning${tidy.length === 1 ? ' has' : 's have'} [명사]-style labels</span><button id="tidy-run">Change to n. v. adj.</button>`;
   const noPh = words.filter(needsPhonetic).length;
   const ph = $('w-ph');
   ph.hidden = !noPh && !phBusy;
@@ -1517,6 +1521,15 @@ const PH_RETRY = 30 * 864e5;
 function needsPhonetic(w) {
   return w.lang === 'en' && !w.phonetic && !w.pending && w.kind !== 'sent' && w.kind !== 'ref' && !(w.phNone && Date.now() - w.phNone < PH_RETRY);
 }
+$('w-tidy').addEventListener('click', async (e) => {
+  if (!e.target.closest('#tidy-run')) return;
+  const todo = (await store.words()).filter((w) => w.meaning && tidyMeaning(w.meaning) !== w.meaning);
+  if (!confirm(`Change the labels in ${todo.length} meanings, like [명사] to n.? A backup file is saved to your downloads first.`)) return;
+  download(`wordbook-before-tidy-${dayKey(Date.now())}.json`, await store.exportJson(), 'application/json');
+  for (const w of todo) { w.meaning = tidyMeaning(w.meaning); await store.updateWord(w); }
+  toast(`Changed ${todo.length}.`);
+  renderWords();
+});
 $('w-ph').addEventListener('click', async (e) => {
   if (!e.target.closest('#ph-fill') || phBusy) return;
   phBusy = true;

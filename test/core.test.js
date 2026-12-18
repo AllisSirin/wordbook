@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
-import { normPos } from '../src/pos.js';
+import { normPos, tidyMeaning } from '../src/pos.js';
 import { findDupes, sameWordIn } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
@@ -1038,5 +1038,13 @@ describe('done-reading sync', () => {
     const s2 = createStore(memoryBackend(), () => 1);
     await s2.applySnapshot(snap);
     expect((await s2.getMeta('reading')).done.a).toBe(true);
+  });
+});
+
+describe('meaning labels', () => {
+  test('tidyMeaning changes only brackets that name a part of speech', () => {
+    expect(tidyMeaning('[명사] 달리기 · [동사] 달리다')).toBe('n. 달리기 · v. 달리다');
+    expect(tidyMeaning('[속어] 멋진')).toBe('[속어] 멋진');
+    expect(tidyMeaning('n. 달리기')).toBe('n. 달리기');
   });
 });

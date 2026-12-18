@@ -11,3 +11,8 @@ export function normPos(p) {
   for (const [re, v] of MAP) if (re.test(s)) return v;
   return /^[a-z.\- ]{1,8}\.$/.test(s) ? s : '';
 }
+
+// "[명사] 달리기" -> "n. 달리기" (only brackets that name a part of speech; other brackets stay).
+export function tidyMeaning(text) {
+  return String(text || '').replace(/\[([^\]\[]{1,12})\]\s*/g, (m, p) => (normPos(p) ? normPos(p) + ' ' : m));
+}
