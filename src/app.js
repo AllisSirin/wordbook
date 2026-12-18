@@ -65,6 +65,7 @@ async function refreshSaved() {
     }
   }
   state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: key.split(' '), kind }));
+  for (const w of en) if (w.kind === 'sent') for (const f of w.focus || []) { const u = normKey(f).split(' ').filter(Boolean); if (u.length) state.phrases.push({ u, kind: 'foc' }); }
   state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
@@ -454,7 +455,7 @@ function phraseHits(tokens) {
   return hit;
 }
 
-const KIND_RANK = { word: 3, pend: 2, sent: 1 };
+const KIND_RANK = { word: 4, foc: 3, pend: 2, sent: 1 };
 const bestKind = (list) => list.reduce((a, b) => ((KIND_RANK[b] || 0) > (KIND_RANK[a] || 0) ? b : a), '');
 function wordKind(tk, hits, i) {
   return bestKind([isKnown(tk.text), ...(hits.get(i) || []).map((h) => h.kind)]);
@@ -469,7 +470,7 @@ function gapKind(tokens, hits, i) {
   if (!a || !b) return '';
   return bestKind(a.filter((x) => b.some((y) => y.id === x.id)).map((x) => x.kind));
 }
-const KCLS = { word: ' known', pend: ' pend', sent: ' sent' };
+const KCLS = { word: ' known', pend: ' pend', sent: ' sent', foc: ' foc' };
 const TAIL = /^[.,!?;:…"'”’)\]]+/;
 function tailKind(tokens, hits, i) {
   let p = i - 1;
@@ -479,7 +480,7 @@ function tailKind(tokens, hits, i) {
   let n = i + 1;
   while (n < tokens.length && tokens[n].type !== 'word') n++;
   const b = hits.get(n) || [];
-  return bestKind(a.filter((x) => !b.some((y) => y.id === x.id)).map((x) => x.kind));
+  return bestKind(a.filter((x) => x.kind !== 'foc' && !b.some((y) => y.id === x.id)).map((x) => x.kind));
 }
 function gapHtml(tokens, hits, i) {
   const t = tokens[i].text;
@@ -503,13 +504,43 @@ function renderReader() {
   state.ws = $('reader').querySelectorAll('.w');
   state.gs = $('reader').querySelectorAll('.g');
   renderEnd();
+  refreshTodo();
+}
+
+async function todoList() {
+  const body = state.text ? state.text.body : '';
+  const out = [];
+  for (const w of await store.words()) {
+    if (!w.pending || w.meaning || w.kind === 'sent' || w.lang !== 'en') continue;
+    const t = (w.surface || w.word).trim();
+    if (!t) continue;
+    const re = new RegExp('(^|[^A-Za-z])(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + ')(?![A-Za-z])', 'i');
+    const m = re.exec(body);
+    if (m) out.push({ index: m.index + m[1].length, text: m[2].replace(/\s+/g, ' ') });
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+async function refreshTodo() {
+  const b = $('btn-todo');
+  if (!b || !state.text) return;
+  const n = (await todoList()).length;
+  b.hidden = n === 0;
+  b.querySelector('span').textContent = `Look up ${n}`;
+}
+async function gotoNextTodo(from, skipSame = false) {
+  const list = await todoList();
+  const next = list.find((x) => x.index > from) || list.find((x) => x.index !== from || !skipSame);
+  if (!next || (skipSame && next.index === from)) { state.todoRun = false; closeSheet(); toast(list.length ? 'No other words to look up in this text.' : 'Nothing left to look up in this text.'); return; }
+  scrollToPos(next.index, Math.round(window.innerHeight * 0.25));
+  openLookup({ phrase: next.text, index: next.index, todo: true });
 }
 
 function refreshKnown() {
+  refreshTodo();
   const tokens = tokenize(state.text.body);
   const hits = phraseHits(tokens);
   let k = 0;
-  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); };
+  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); el.classList.toggle('foc', kind === 'foc'); };
   tokens.forEach((tk, i) => { if (tk.type === 'word') paint(state.ws[k++], wordKind(tk, hits, i)); });
   let g = 0;
   tokens.forEach((tk, i) => {
@@ -561,6 +592,7 @@ $('btn-back').addEventListener('click', leaveReader);
 window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(); });
 $('btn-edit').addEventListener('click', () => openCompose({ text: state.text, from: 'reader' }));
 
+$('btn-todo').addEventListener('click', () => gotoNextTodo(-1));
 $('btn-preview').addEventListener('click', async () => {
   await refreshSaved();
   const counts = [...wordCounts(state.text.body)]
@@ -692,7 +724,7 @@ $('reader').addEventListener('click', (e) => {
   openLookup({ phrase: span.textContent, index: st, single: true });
 });
 
-async function openLookup({ phrase, index }) {
+async function openLookup({ phrase, index, todo = false }) {
   state.copyText = phrase;
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
@@ -701,7 +733,7 @@ async function openLookup({ phrase, index }) {
   const context = body.slice(Math.max(0, s0 - 200), Math.min(body.length, e0 + 200)).replace(/\s+/g, ' ').trim();
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, index, multi, lang: 'en', textId: state.text.id, textTitle: state.text.title };
+  const ctx = { phrase, sentence, context, index, multi, todo, lang: 'en', textId: state.text.id, textTitle: state.text.title };
   const data = { ok: false, ko: null, senses: [], ai: null, aiError: '', phonetic: '', lemma: '', dictDone: false, aiDone: !hasKey(state.settings), picked: null, saved: null };
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
@@ -845,7 +877,7 @@ function buildLookupSheet(ctx, data) {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
-  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); };
+  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   $('btn-later').onclick = async () => {
     const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
@@ -865,11 +897,20 @@ function buildLookupSheet(ctx, data) {
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
-    toast((r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
+    let replaced = false;
+    if (!r.created && data.saved && r.word.kind !== 'sent' && r.word.meaning !== meaning) {
+      r.word.meaning = meaning;
+      r.word.pending = false;
+      delete r.word.found;
+      await store.updateWord(r.word);
+      replaced = true;
+    }
+    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     refreshKnown();
     refreshBadge();
     closeKeepingPlace(anchor);
+    if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350);
   };
   const sw = document.querySelector('#sheet-body [data-say]');
   if (sw) sw.onclick = () => say(ctx.phrase, 'en');
@@ -914,6 +955,15 @@ function lkSetRef(on) {
 function paintLookup(ctx, data) {
   if (!$('lk-cands')) return;
   data.cands = buildCandidates(data);
+  if (data.saved && !data.saved.pending && data.saved.meaning && !data.preDone && data.dictDone && data.aiDone) {
+    let rest = data.saved.meaning;
+    data.picked = [];
+    for (const c of data.cands) if (rest.includes(c.text)) { data.picked.push(c.text); rest = rest.replace(c.text, ''); }
+    rest = rest.split('/').map((x) => x.trim()).filter(Boolean).join(' / ');
+    const mm = $('my-meaning');
+    if (rest && mm) mm.value = rest + (mm.value.trim() ? ' / ' + mm.value.trim() : '');
+    data.preDone = true;
+  }
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = data.phonetic || '';
@@ -938,7 +988,9 @@ function paintLookup(ctx, data) {
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
   if (data.saved) {
-    sv.innerHTML = `<div>Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Pick another meaning to add it.</span></div><div class="acts2">${iconBtn('edit', 'Edit saved word', 'data-lk-edit', 'sm')}${iconBtn('trash', 'Delete saved word', 'data-lk-del', 'sm danger')}</div>`;
+    const pend = !!data.saved.pending && !data.saved.meaning;
+    if (pend) sv.innerHTML = `<div><b>Not looked up yet.</b> <span class="muted">Pick or type a meaning, then Save.</span></div><div class="acts2"><button data-lk-rm>${ic('trash', 16)}<span>Remove</span></button><button data-lk-next>${ic('play', 16)}<span>Next</span></button></div>`;
+    else sv.innerHTML = `<div>Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Save replaces it with what you pick below.</span></div><div class="acts2">${iconBtn('edit', 'Edit saved word', 'data-lk-edit', 'sm')}${iconBtn('trash', 'Delete saved word', 'data-lk-del', 'sm danger')}</div>`;
     sv.onclick = async (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -949,6 +1001,15 @@ function paintLookup(ctx, data) {
         data.saved = (await store.words()).find((x) => x.id === w.id) || null;
         paintLookup(ctx, data);
       };
+      if (b.hasAttribute('data-lk-next')) { ctx.todo = true; return gotoNextTodo(ctx.index, true); }
+      if (b.hasAttribute('data-lk-rm')) {
+        await store.deleteWord(w.id);
+        await refreshSaved(); refreshKnown(); refreshBadge();
+        toast('Removed.');
+        if (ctx.todo) return gotoNextTodo(ctx.index);
+        data.saved = null;
+        return paintLookup(ctx, data);
+      }
       if (b.hasAttribute('data-lk-del')) {
         if (!confirm(`Delete “${w.word}”?`)) return;
         await store.deleteWord(w.id);
