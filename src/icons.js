@@ -49,5 +49,3 @@ export function toolBtn(name, label, attrs = '', cls = '') {
 export function toolLink(name, label, href, attrs = '') {
   return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></a>`;
 }
-
-export const ICON_NAMES = Object.keys(P);

@@ -4,7 +4,7 @@ import { candidates } from './lemma.js';
 import { sameWordIn, findDupes } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
-import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
+import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech } from './speech.js';
@@ -23,14 +23,14 @@ unlockSpeech();
 function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
 const rawBackend = idbBackend();
 let muted = false;
-const NOISY = new Set(['settings']);
+const NOISY = new Set(['settings', 'reading']);
 const backend = {
   ...rawBackend,
   put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
 };
 const store = createStore(backend);
-const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, bookByText: {} };
+const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, koSeq: 0, bookByText: {} };
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
@@ -383,6 +383,7 @@ async function readingMeta() {
 async function openReader(t, { resume = false, quiet = false } = {}) {
   state.text = t;
   state.restoring = true;
+  state.scrolled = false;
   if (!quiet && !(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
   await refreshSaved();
   $('read-input').hidden = true;
@@ -417,7 +418,6 @@ function scrollToPos(pos, off = 84) {
   window.scrollTo(0, ws[lo].getBoundingClientRect().top + window.scrollY - Math.max(64, Number(off) || 84));
 }
 
-function firstVisiblePos() { return firstVisible().pos; }
 function firstVisible() {
   const ws = state.ws;
   if (!ws || !ws.length) return { pos: 0, off: 84 };
@@ -443,7 +443,7 @@ async function savePos() {
   updateProgress(pos);
   const rd = await readingMeta();
   const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 120;
-  const newDone = atEnd && !(rd.done && rd.done[state.text.id]);
+  const newDone = atEnd && state.scrolled && !(rd.done && rd.done[state.text.id]);
   if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = true; }
   if (!newDone && rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
   rd.pos[state.text.id] = pos;
@@ -454,7 +454,7 @@ async function savePos() {
   rd.open = state.text.id;
   await store.setMeta('reading', rd);
 }
-window.addEventListener('scroll', () => { clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
+window.addEventListener('scroll', () => { if (!state.restoring) state.scrolled = true; clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
 window.addEventListener('pagehide', savePos);
 
@@ -762,7 +762,7 @@ $('reader').addEventListener('click', (e) => {
     document.querySelectorAll('.w').forEach((n) => { const k = Number(n.dataset.start); if (k >= nm.start && k < nm.start + nm.text.length) n.classList.add('on'); });
     return openLookup({ phrase: nm.text, index: nm.start });
   }
-  openLookup({ phrase: span.textContent, index: st, single: true });
+  openLookup({ phrase: span.textContent, index: st });
 });
 
 async function openLookup({ phrase, index, todo = false }) {
@@ -774,7 +774,7 @@ async function openLookup({ phrase, index, todo = false }) {
   const context = body.slice(Math.max(0, s0 - 200), Math.min(body.length, e0 + 200)).replace(/\s+/g, ' ').trim();
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, index, multi, todo, lang: 'en', textId: state.text.id, textTitle: state.text.title };
+  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', textId: state.text.id, textTitle: state.text.title };
   const data = { ok: false, ko: null, senses: [], ai: null, aiError: '', phonetic: '', lemma: '', dictDone: false, aiDone: !hasKey(state.settings), picked: null, saved: null };
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
@@ -892,6 +892,7 @@ const NOTE = {
 
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
+  const live = () => ctx.seq === state.lookupSeq;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
   openSheet(`<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="tools">
@@ -947,7 +948,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const anchor = firstVisible();
     const asRef = lkRef();
@@ -965,7 +966,8 @@ function buildLookupSheet(ctx, data) {
       await store.updateWord(r.word);
       replaced = true;
     }
-    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
+    const stayed = asRef && r.word.kind !== 'ref';
+    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     refreshKnown();
     refreshBadge();
@@ -984,6 +986,7 @@ function buildLookupSheet(ctx, data) {
   $('btn-retry-ko').onclick = async () => {
     $('btn-retry-ko').disabled = true;
     const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko', fetch, { tries: 6 });
+    if (!live()) return;
     $('btn-retry-ko') && ($('btn-retry-ko').disabled = false);
     if (ko) { data.ko = ko; paintLookup(ctx, data); } else toast('Still could not load. The translation service may be busy or blocked on this network. Try the Naver button, or tap Later.');
   };
@@ -997,13 +1000,14 @@ function buildLookupSheet(ctx, data) {
     }
     paintLookup(ctx, data);
     await Promise.all(jobs);
+    if (!live()) return;
     data.refBusy = false;
     if (!data.refs?.length && !data.refAi) toast('Nothing found. Try the search link.');
     paintLookup(ctx, data);
   };
   $('btn-ref').onclick = () => runRef({ ai: true });
   const capital = /^[A-Z]/.test(phrase) && !sentence.trimStart().startsWith(phrase);
-  if (capital) runRef({ ai: false }).then(() => { $('btn-ref').disabled = false; });
+  if (capital) runRef({ ai: false }).then(() => { if (live()) $('btn-ref').disabled = false; });
   paintLookup(ctx, data);
 }
 
@@ -1071,17 +1075,19 @@ function paintLookup(ctx, data) {
       const b = e.target.closest('button');
       if (!b) return;
       const w = data.saved;
+      const live = () => ctx.seq === state.lookupSeq;
       const after = async () => {
         await refreshSaved(); refreshKnown(); refreshBadge();
 
         data.saved = (await store.words()).find((x) => x.id === w.id) || null;
-        paintLookup(ctx, data);
+        if (live()) paintLookup(ctx, data);
       };
       if (b.hasAttribute('data-lk-next')) { ctx.todo = true; return gotoNextTodo(ctx.index, true); }
       if (b.hasAttribute('data-lk-rm')) {
         await store.deleteWord(w.id);
         await refreshSaved(); refreshKnown(); refreshBadge();
         toast('Removed.');
+        if (!live()) return;
         if (ctx.todo) return gotoNextTodo(ctx.index);
         data.saved = null;
         return paintLookup(ctx, data);
@@ -1157,6 +1163,9 @@ function editWord(w, li) {
       const setPic = async (get) => { try { photo = await get(); paintPhoto(photo); $('ed-imgurl').value = ''; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); } };
       $('ed-imgurl').onchange = () => { const u = $('ed-imgurl').value.trim(); if (u) setPic(() => fetchShrunk(u)); };
       $('edit-form').onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f) { ev.preventDefault(); setPic(() => shrinkImage(f.getAsFile())); } };
+    } else {
+      $('edit-form').onpaste = null;
+      $('ed-imgurl').onchange = null;
     }
     const done = (ok) => { dlg.hidden = true; resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
@@ -1164,31 +1173,33 @@ function editWord(w, li) {
       e.preventDefault();
       const nw = $('ed-word').value.trim();
       if (nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
-      const oldKey = w.key;
-      const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
-      if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
       const nm = $('ed-meaning').value.trim();
       if (!nm && w.meaning && w.kind !== 'sent') {
         if (!confirm(`The meaning is empty. Delete “${w.word}”?\nCancel keeps editing.`)) return;
         await store.deleteWord(w.id);
         return done(true);
       }
-      w.meaning = nm;
-      if (w.meaning && w.pending) { w.pending = false; delete w.found; }
-      w.book = pickerValue('ed-book') || null;
-      if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim() || null;
-      delete w.group;
+      const oldKey = w.key;
+      const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
+      const u = { ...w };
+      if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
+      u.meaning = nm;
+      if (u.meaning && u.pending) { u.pending = false; delete u.found; }
+      u.book = pickerValue('ed-book') || null;
+      if (u.lang !== 'ko') u.chapter = $('ed-chap').value.trim() || null;
+      delete u.group;
       if (isRef) {
-        w.rtype = $('ed-rtype').value || guessRefType(w.meaning);
-        w.ctx = $('ed-ctx').value.trim();
-        w.review = $('ed-review').checked;
-        if (w.meaning) { w.pending = false; delete w.found; }
+        u.rtype = $('ed-rtype').value || guessRefType(u.meaning);
+        u.ctx = $('ed-ctx').value.trim();
+        u.review = $('ed-review').checked;
+        if (u.meaning) { u.pending = false; delete u.found; }
         const img = photo === undefined ? oldImg : photo;
-        if (w.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
-        if (img) await store.setMeta('img:' + w.key, img);
-        else if (photo === '') await store.backend.delete('meta', 'img:' + w.key);
+        if (u.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
+        if (img) await store.setMeta('img:' + u.key, img);
+        else if (photo === '') await store.backend.delete('meta', 'img:' + u.key);
       }
-      await store.updateWord(w);
+      if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
+      await store.updateWord(u);
       done(true);
     };
     document.body.appendChild(dlg);
@@ -1242,7 +1253,7 @@ paintKoKind();
 // Each source reports as soon as it answers, so the first meanings show up while slower ones are still loading.
 async function koCandidates(w, onPart) {
   const relay = cleanRelayUrl(state.settings.relay);
-  const got = { ai: null, dict: null, saved: null, std: [], open: [], refs: [] };
+  const got = { ai: null, dict: null, saved: null, std: [], open: [], refs: [], aiError: '' };
   const left = new Set(['ai', 'dict', 'saved', 'std', 'open', 'refs']);
   const part = (k) => (v) => { got[k] = v; left.delete(k); if (onPart) onPart(build(), [...left]); return v; };
   const never = () => null;
@@ -1252,7 +1263,7 @@ async function koCandidates(w, onPart) {
     return k && k.text ? { ...r, desc: k.text, extract: k.text } : r;
   })));
   await Promise.all([
-    (hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { state.koErr = e.message; return null; }) : Promise.resolve(null)).then(part('ai')),
+    (hasKey(state.settings) ? aiKoWord(state.settings, w).catch((e) => { got.aiError = e.message || 'AI request failed.'; return null; }) : Promise.resolve(null)).then(part('ai')),
     lookup(w, 'ko').catch(never).then(part('dict')),
     store.words().then((all) => all.find((x) => x.lang === 'ko' && x.word === w.toLowerCase())).then(part('saved')),
     lookupRelay(relay, w, 'std').catch(() => []).then(part('std')),
@@ -1285,19 +1296,19 @@ async function koCandidates(w, onPart) {
     ? { mine: 0, ref: 1, ai: 2, std: 3, dict: 4, open: 5, wiki: 6, mt: 7 }
     : { mine: 0, std: 1, ai: 2, dict: 3, open: 4, ref: 5, wiki: 6, mt: 7 };
   list.sort((a, b) => rank[a.src] - rank[b.src]);
-  return { list, error: dict && !dict.ok ? dict.error : '' };
+  return { list, error: dict && !dict.ok ? dict.error : '', aiError: got.aiError };
   }
 }
 
 async function koLookup(w) {
-  const seq = ++state.lookupSeq;
+  const seq = ++state.koSeq;
   const box = $('ko-result');
   const isRef = koKind === 'ref';
   box.hidden = false;
   box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
   let touched = false;
   const paint = (got, pending) => {
-  if (seq !== state.lookupSeq || $('ko-word').value.trim() !== w) return;
+  if (seq !== state.koSeq || $('ko-word').value.trim() !== w) return;
   const keep = $('ko-meaning') ? $('ko-meaning').value : '';
   const hadFocus = document.activeElement && document.activeElement.id === 'ko-meaning';
   const ticked = new Set(touched ? [...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => koCur && koCur.cands[Number(x.value)] && koCur.cands[Number(x.value)].text) : []);
@@ -1311,6 +1322,7 @@ async function koLookup(w) {
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
+    ${got.aiError && !pending.length ? `<p class="muted">AI: ${esc(got.aiError)}</p>` : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button><button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
@@ -1362,7 +1374,8 @@ async function koSave() {
     const u = (picks.find((x) => x.img) || {}).img;
     if (u) { try { img = await fetchShrunk(u); } catch { imgFail = true; } }
   }
-  const target = koFor && (await store.words()).find((x) => x.id === koFor);
+  let target = koFor && (await store.words()).find((x) => x.id === koFor);
+  if (target && target.word !== w.toLowerCase() && target.surface !== w) { target = null; koFor = ''; }
   if (target) {
     const had = target.pending ? [] : String(target.meaning || '').split(/\s*\/\s*/).filter(Boolean);
     const merged = [...new Set([...had, ...meaning.split(/\s*\/\s*/).filter(Boolean)])].join(' / ');
@@ -1377,7 +1390,8 @@ async function koSave() {
   }
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
-  toast((res.created ? `Saved “${w}”.` : `“${w}” already exists.`) + (imgFail ? ' The picture could not be saved.' : ''));
+  const stayed = isRef && res.word.kind !== 'ref';
+  toast((res.created ? `Saved “${w}”.` : res.addedMeaning ? `“${w}” was already saved. Added the new meaning.` : `“${w}” already exists.`) + (stayed ? ` It stays a word${img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
   koDone();
 }
 
@@ -1627,19 +1641,23 @@ function paintPending(words) {
 }
 // Look one waiting word up and keep the answer on it. Names go to Wikipedia, plain words to the dictionary.
 async function fillFound(w) {
+  let found;
   if (w.kind === 'ref') {
     const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
     if (!r[0]) return false;
-    w.found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '', cands: buildCandidates({ refs: r }) };
+    found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '', cands: buildCandidates({ refs: r }) };
   } else {
     const r = await lookup(w.surface || w.word, w.lang);
     if (!r || !r.ok) return false;
     const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
     if (!text) return false;
-    w.found = { text, url: '', img: '', pos: normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || ''), phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
+    found = { text, url: '', img: '', pos: normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || ''), phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
   }
-  await store.updateWord(w);
-  return true;
+  const cur = (await store.words()).find((x) => x.id === w.id);
+  if (!cur || (w.pending && (!cur.pending || cur.meaning))) return false;
+  w.found = cur.found = found;
+  await store.updateWord(cur);
+  return cur;
 }
 // Words that were tried and not found go to the back of the line, so a few stubborn names never block the rest.
 async function fetchPending(all = false) {
@@ -1750,7 +1768,8 @@ $('w-list').addEventListener('click', async (e) => {
     if (!navigator.onLine) return toast('You are offline. It fills in when you are back online.');
     btn.disabled = true;
     const ok = await fillFound(w);
-    if (!ok) { w.tryAt = Date.now(); await store.updateWord(w); }
+    const cur = !ok && (await store.words()).find((x) => x.id === w.id);
+    if (cur && cur.pending) { cur.tryAt = Date.now(); await store.updateWord(cur); }
     toast(ok ? 'Found. Check and tap Use this.' : 'Nothing found. Try Naver or edit it by hand.');
     return renderWords();
   }
@@ -1764,7 +1783,7 @@ $('w-list').addEventListener('click', async (e) => {
     const cs = f.cands && f.cands.length ? f.cands : [{ text: f.text }];
     const same = cs.every((c) => (w.meaning || '').includes(c.text));
     const photo = w.kind === 'ref' && f.img && !(await store.getMeta('img:' + w.key, ''));
-    if (same && !photo && !(f.pos && !w.pos) && !(f.phonetic && !w.phonetic) && !(f.url && !w.url)) { delete w.found; await store.updateWord(w); toast('Already up to date.'); return renderWords(); }
+    if (same && !photo && !(f.pos && !w.pos) && !(f.phonetic && !w.phonetic) && !(f.url && !w.url)) { delete ok.found; await store.updateWord(ok); toast('Already up to date.'); return renderWords(); }
     toast(same ? 'Found missing details. Tap Add.' : 'Found new info. Add it or replace the meaning.');
     return renderWords();
   }
@@ -1985,9 +2004,9 @@ async function nextCard() {
   if (!s) return;
   if (!s.queue.length) {
     $('r-progress').textContent = '';
-    const all = await store.words();
-    const dueN = dueWords(byLang(all)).length;
-    const upN = upcomingWords(byLang(all)).length;
+    const scoped = byLang(await store.words()).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
+    const dueN = dueWords(scoped).length;
+    const upN = upcomingWords(scoped).length;
     $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} right on the first try.</p>
       <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('fast')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
     if ($('r-more')) $('r-more').onclick = () => startRound(dueN ? 'due' : 'ahead');
@@ -2052,6 +2071,9 @@ function reveal(ok, given) {
 
 async function grade(g, ok) {
   const s = state.session;
+  if (!s || !s.cur || s.cur.graded) return;
+  s.cur.graded = true;
+  $('r-card').querySelectorAll('[data-g]').forEach((b) => (b.disabled = true));
   const { card } = s.cur;
   const now = Date.now();
   card.srs = review(card.srs, g, now);
@@ -2181,8 +2203,8 @@ $('dict-file').addEventListener('change', async (e) => {
     await paintDictInfo();
     toast('Dictionary ready.');
   } catch (err) {
-    const why = { format: 'This is not a dictionary file.', notdict: 'This is not a dictionary file.', locked: 'This file is locked (DRM) and cannot be read.', compression: 'This dictionary file is packed in a way the app cannot read.' };
-    await paintDictInfo(why[err.message] || 'Could not import. Free some space and try again.');
+    const why = { format: 'This is not a dictionary file.', notdict: 'This is not a dictionary file.', locked: 'This file is locked (DRM) and cannot be read.', compression: 'This dictionary file is packed in a way the app cannot read.', unsupported: 'This browser cannot use a dictionary file.' };
+    await paintDictInfo(why[err.message] || ((await dictMeta()) ? 'Could not import. The old dictionary is kept. Free some space, or remove it first, and try again.' : 'Could not import. Free some space and try again.'));
   }
   $('dict-import').disabled = false;
 });

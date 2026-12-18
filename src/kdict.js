@@ -50,6 +50,24 @@ export async function removeDict() {
   if (d) await tx(d, 'readwrite', (s) => s.clear());
 }
 
+// A new dictionary is written under its own prefix and `meta` points at it only once every block is in,
+// so a replace that fails part way keeps the old dictionary.
+const newPrefix = () => 'p' + Date.now().toString(36) + '-';
+const blockKey = (m, i) => ((m && m.pre) || 'b') + i;
+
+async function dropBlocks(d, drop) {
+  const keys = await tx(d, 'readonly', (s) => s.getAllKeys());
+  await tx(d, 'readwrite', (s) => { for (const k of keys) if (k !== 'meta' && drop(String(k))) s.delete(k); return null; });
+}
+
+async function switchTo(d, meta) {
+  await tx(d, 'readwrite', (s) => s.put(meta, 'meta'));
+  mem.meta = meta;
+  mem.blocks.clear();
+  await dropBlocks(d, (k) => !k.startsWith(meta.pre)).catch(() => {});
+  return meta;
+}
+
 const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 
 // A file made for this app is read one block at a time; a Kindle file goes to importPrc.
@@ -64,21 +82,20 @@ export async function importDict(file, onProgress = () => {}) {
   const base = 8 + hl;
   const d = await db();
   if (!d) throw new Error('unsupported');
-  await removeDict();
+  const pre = newPrefix();
   const total = info.blocks.length;
-  for (let i = 0; i < total; i += 24) {
-    const part = [];
-    for (let j = i; j < Math.min(total, i + 24); j++) {
-      const [, off, len] = info.blocks[j];
-      part.push([j, await file.slice(base + off, base + off + len).arrayBuffer()]);
+  try {
+    for (let i = 0; i < total; i += 24) {
+      const part = [];
+      for (let j = i; j < Math.min(total, i + 24); j++) {
+        const [, off, len] = info.blocks[j];
+        part.push([j, await file.slice(base + off, base + off + len).arrayBuffer()]);
+      }
+      await tx(d, 'readwrite', (s) => { for (const [j, buf] of part) s.put(buf, pre + j); return null; });
+      onProgress(Math.min(total, i + 24) / total);
     }
-    await tx(d, 'readwrite', (s) => { for (const [j, buf] of part) s.put(buf, 'b' + j); return null; });
-    onProgress(Math.min(total, i + 24) / total);
-  }
-  const meta = { v: 1, n: info.n, size: file.size, at: Date.now(), blocks: info.blocks.map((b) => b[0]) };
-  await tx(d, 'readwrite', (s) => s.put(meta, 'meta'));
-  mem.meta = meta;
-  return meta;
+  } catch (e) { await dropBlocks(d, (k) => k.startsWith(pre)).catch(() => {}); throw e; }
+  return switchTo(d, { v: 1, n: info.n, size: file.size, at: Date.now(), pre, blocks: info.blocks.map((b) => b[0]) });
 }
 
 async function deflate(text) {
@@ -123,23 +140,22 @@ async function importPrc(file, onProgress) {
   rows = null;
   const d = await db();
   if (!d) throw new Error('unsupported');
-  await removeDict();
+  const pre = newPrefix();
   let stored = 0;
-  for (let i = 0; i < groups.length; i += 24) {
-    const part = [];
-    for (let j = i; j < Math.min(groups.length, i + 24); j++) {
-      const buf = await deflate(groups[j][1]);
-      groups[j][1] = null;
-      stored += buf.byteLength;
-      part.push([j, buf]);
+  try {
+    for (let i = 0; i < groups.length; i += 24) {
+      const part = [];
+      for (let j = i; j < Math.min(groups.length, i + 24); j++) {
+        const buf = await deflate(groups[j][1]);
+        groups[j][1] = null;
+        stored += buf.byteLength;
+        part.push([j, buf]);
+      }
+      await tx(d, 'readwrite', (s) => { for (const [j, buf] of part) s.put(buf, pre + j); return null; });
+      onProgress(0.4 + (0.6 * Math.min(groups.length, i + 24)) / groups.length);
     }
-    await tx(d, 'readwrite', (s) => { for (const [j, buf] of part) s.put(buf, 'b' + j); return null; });
-    onProgress(0.4 + (0.6 * Math.min(groups.length, i + 24)) / groups.length);
-  }
-  const meta = { v: 1, n, size: stored, at: Date.now(), name: file.name || '', full: true, blocks: groups.map((g) => g[0]) };
-  await tx(d, 'readwrite', (s) => s.put(meta, 'meta'));
-  mem.meta = meta;
-  return meta;
+  } catch (e) { await dropBlocks(d, (k) => k.startsWith(pre)).catch(() => {}); throw e; }
+  return switchTo(d, { v: 1, n, size: stored, at: Date.now(), name: file.name || '', full: true, pre, blocks: groups.map((g) => g[0]) });
 }
 
 async function inflate(buf) {
@@ -147,19 +163,19 @@ async function inflate(buf) {
   return new TextDecoder().decode(await new Response(s).arrayBuffer());
 }
 
-async function loadBlock(i, reader) {
-  if (mem.blocks.has(i)) return mem.blocks.get(i);
-  const raw = await reader(i);
+async function loadBlock(k, read) {
+  if (mem.blocks.has(k)) return mem.blocks.get(k);
+  const raw = await read();
   if (!raw) return [];
   const rows = (await inflate(raw)).split('\x00').map((e) => { const k = e.indexOf('\x01'); return { label: e.slice(0, k), key: e.slice(0, k).toLowerCase().trim(), body: e.slice(k + 1) }; });
-  mem.blocks.set(i, rows);
+  mem.blocks.set(k, rows);
   if (mem.blocks.size > 6) mem.blocks.delete(mem.blocks.keys().next().value);
   return rows;
 }
 
-async function dbBlock(i) {
+async function dbBlock(i, m) {
   const d = await db();
-  return d ? tx(d, 'readonly', (s) => s.get('b' + i)) : null;
+  return d ? tx(d, 'readonly', (s) => s.get(blockKey(m, i))) : null;
 }
 
 // Every entry whose headword is `key` (several when the same spelling has several entries), or the entries
@@ -173,7 +189,7 @@ export async function findEntries(key, { meta = null, reader = dbBlock, prefix =
   while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] <= key) lo = mid + 1; else hi = mid; }
   const out = [];
   for (let i = Math.max(0, lo - 1); i < keys.length && i <= lo; i++) {
-    for (const r of await loadBlock(i, reader)) {
+    for (const r of await loadBlock(blockKey(m, i), () => reader(i, m))) {
       if (prefix ? r.key.startsWith(key + ' ') : r.key === key) out.push(r);
     }
   }
@@ -203,12 +219,6 @@ export function sections(body) {
     if (m && !seen.has(m[1]) && ORDER.indexOf(m[1]) > last) { last = ORDER.indexOf(m[1]); flush(); seen.add(m[1]); tag = m[1]; buf = [m[2]]; } else buf.push(line);
   }
   flush();
-  return out;
-}
-
-export function splitParts(body) {
-  const out = {};
-  for (const [t, v] of sections(body)) if (t && !(t in out)) out[t] = v;
   return out;
 }
 

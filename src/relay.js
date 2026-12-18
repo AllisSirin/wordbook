@@ -29,7 +29,7 @@ export async function lookupRelay(base, word, src, fetchFn = fetch) {
     const items = parseDictJson(await r.text(), src);
     const w = word.trim();
     const exact = items.filter((x) => x.word === w);
-    return (exact.length ? exact : []).slice(0, 5);
+    return exact.slice(0, 5);
   } catch {
     return [];
   }
