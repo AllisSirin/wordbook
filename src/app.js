@@ -1107,7 +1107,8 @@ function editWord(w, li) {
     const isRef = w.kind === 'ref';
     $('ed-ref').hidden = !isRef;
     let photo;
-    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; $('ed-imgadd').textContent = d ? 'Change file' : 'Choose file'; };
+    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
+    if (!$('ed-imgfind')) $('ed-imgbtns').outerHTML = toolBtn('image', 'Search', 'type="button" id="ed-imgfind"') + toolBtn('folder', 'File', 'type="button" id="ed-imgadd"') + toolBtn('trash', 'Remove', 'type="button" id="ed-imgdel" hidden', 'danger');
     if (isRef) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
@@ -1124,7 +1125,7 @@ function editWord(w, li) {
         const q = $('ed-word').value.trim() || w.surface || w.word;
         let list = [];
         try { list = await searchCommons(q); } catch { box.innerHTML = '<span class="muted">Could not search. Check your connection.</span>'; return; }
-        box.innerHTML = (list.length ? list.map((x, i) => `<button type="button" data-i="${i}" title="${esc(x.title)}"><img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy"></button>`).join('') : '<span class="muted">No pictures found here.</span>') + `<a class="more" href="${imgSearchUrl(q)}" target="_blank" rel="noopener">Not here? Open Google Images</a>`;
+        box.innerHTML = (list.length ? list.map((x, i) => `<button type="button" data-i="${i}" title="${esc(x.title)}"><img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy"></button>`).join('') : '<span class="muted">No pictures found here.</span>') + `<div class="more">${toolLink('link', 'Google', imgSearchUrl(q))}</div>`;
         box.onclick = (ev) => { const b = ev.target.closest('button[data-i]'); if (b) setPic(() => fetchShrunk(list[Number(b.dataset.i)].thumb)).then(() => { box.hidden = true; }); };
       };
       $('ed-imgurl').value = '';
@@ -1602,8 +1603,10 @@ function paintPending(words) {
   const pend = words.filter((w) => w.pending);
   const open = pend.filter((w) => !w.found);
   const box = $('w-pend');
-  box.hidden = !pend.length;
-  if (!pend.length) return;
+  const canFetch = open.length && navigator.onLine;
+  box.hidden = !pend.length || !canFetch;
+  if (pend.length && !canFetch) $('w-count').textContent += ` · ${pend.length} to look up`;
+  if (box.hidden) return;
   const n = pend.length;
   box.innerHTML = `<span class="muted">${n} item${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline, will check when you are back online)' : ''}</span>` + (open.length && navigator.onLine ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
 }
