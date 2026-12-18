@@ -151,6 +151,7 @@ async function keepSentence(sentence, focus, note = '') {
 function openSheet(html) {
   const dlg = $('edit-dlg');
   if (dlg && $('sheet-body').contains(dlg)) { dlg.hidden = true; document.body.appendChild(dlg); }
+  koCardHome();
   $('sheet-body').innerHTML = html;
   $('sheet-body').classList.remove('folded');
   $('sheet').hidden = false;
@@ -168,6 +169,7 @@ if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncSheetPad).obse
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
 function closeSheet() {
+  koCardHome();
   $('sheet').hidden = true;
   syncSheetPad();
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
@@ -1506,6 +1508,7 @@ async function koLookup(w) {
 }
 
 function koDone() {
+  if (koInSheet()) { closeSheet(); if (!$('tab-words').hidden) renderWords(); }
   $('ko-word').value = '';
   $('ko-result').hidden = true;
   koCur = null;
@@ -1549,8 +1552,7 @@ async function koSave() {
     if (img) await store.setMeta('img:' + target.key, img);
     koFor = '';
     toast(`Saved “${target.word}”.` + (imgFail ? ' The picture could not be saved.' : ''));
-    koDone();
-    return showTab('words');
+    return koDone();
   }
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
@@ -1576,14 +1578,28 @@ function resolveRef(w) {
     window.scrollTo(0, 0);
     return enLookup($('ko-word').value);
   }
-  koFor = w.id;
   koKind = w.kind === 'ref' ? 'ref' : 'word';
   try { localStorage.setItem('wb-kokind', koKind); } catch {}
   paintKoKind();
-  showTab('ko');
+  // From another tab the search opens over the list, so you stay where you were.
+  if ($('tab-ko').hidden) {
+    openSheet(`<div class="sh-top"><div class="row between"><span class="word">${esc(w.surface || w.word)}</span><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>`);
+    $('sheet-body').appendChild($('ko-result'));
+  } else window.scrollTo(0, 0);
+  koFor = w.id;
   $('ko-word').value = w.surface || w.word;
   koLookup($('ko-word').value);
-  window.scrollTo(0, 0);
+}
+const koInSheet = () => $('sheet-body').contains($('ko-result'));
+// The Korean result card borrowed by the sheet goes back under the Look up box.
+function koCardHome() {
+  if (!koInSheet()) return;
+  const box = $('ko-result');
+  box.hidden = true;
+  $('ko-word').after(box);
+  $('ko-word').value = '';
+  koCur = null;
+  koFor = '';
 }
 
 async function renderKoRecent() {
