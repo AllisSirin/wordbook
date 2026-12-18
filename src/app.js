@@ -716,19 +716,18 @@ async function prepareOffline(words) {
   paintOffInfo();
 }
 
+function switchAccent() {
+  state.settings.accent = state.settings.accent === 'UK' ? 'US' : 'UK';
+  store.setMeta('settings', state.settings);
+  $('set-accent').value = state.settings.accent;
+  document.querySelectorAll('[data-accent]').forEach((b) => (b.textContent = state.settings.accent));
+  const w = $('lk-word') ? $('lk-word').textContent : '';
+  if (w) say(w, 'en');
+}
 $('sheet-body').addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return closeSheet();
   if (e.target.closest('[data-fold]')) return toggleFold();
-  const ac = e.target.closest('[data-accent]');
-  if (ac) {
-    state.settings.accent = state.settings.accent === 'UK' ? 'US' : 'UK';
-    store.setMeta('settings', state.settings);
-    $('set-accent').value = state.settings.accent;
-    document.querySelectorAll('[data-accent]').forEach((b) => (b.textContent = state.settings.accent));
-    const w = $('lk-word') ? $('lk-word').textContent : '';
-    if (w) say(w, 'en');
-    return;
-  }
+  if (e.target.closest('[data-accent]')) return switchAccent();
   const p = e.target.closest('[data-preview]');
   if (p) {
     e.preventDefault();
@@ -1019,7 +1018,7 @@ function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const live = () => ctx.seq === state.lookupSeq;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+  const html = `<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div>${ctx.free ? '' : `<span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span>`}</div>
     <div class="tools">
       ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
       ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
@@ -1043,7 +1042,12 @@ function buildLookupSheet(ctx, data) {
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
       ${sentence ? `<button id="btn-sent" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button>` : ''}
-    </div>`);
+    </div>`;
+  // Typed in the Look up tab: the panel sits under the box like a Korean result, not over the screen.
+  // Only one panel may hold the lk- ids at a time, or the lookup paints into the hidden one.
+  if (ctx.free) { closeSheet(); $('sheet-body').innerHTML = ''; $('ko-result').innerHTML = `<div class="lkin">${html}</div>`; $('ko-result').hidden = false; }
+  else { if ($('ko-result').querySelector('.lkin')) { $('ko-result').innerHTML = ''; $('ko-result').hidden = true; } openSheet(html); }
+  const root = ctx.free ? $('ko-result') : $('sheet-body');
   $('lk-kind').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1062,7 +1066,7 @@ function buildLookupSheet(ctx, data) {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
-  const closeAfterSave = (anchor) => { if (ctx.free) { closeSheet(); ctx.free.done(); } else closeKeepingPlace(anchor); };
+  const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
@@ -1102,9 +1106,9 @@ function buildLookupSheet(ctx, data) {
     closeAfterSave(anchor);
     if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350);
   };
-  const sw = document.querySelector('#sheet-body [data-say]');
+  const sw = root.querySelector('[data-say]');
   if (sw) sw.onclick = () => say(ctx.phrase, 'en');
-  const ss = document.querySelector('#sheet-body [data-say-sent]');
+  const ss = root.querySelector('[data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
     try { await navigator.clipboard.writeText(forPaste(aiPrompt({ word: phrase, sentence, context: ctx.context }))); toast('Copied.'); }
@@ -1375,7 +1379,6 @@ const isEnEntry = (w) => koKind === 'word' && isEnglishEntry(w);
 const lookupEntry = (w) => (isEnEntry(w) ? enLookup(w) : koLookup(w));
 function enLookup(w) {
   koCur = null;
-  $('ko-result').hidden = true;
   return openLookup({ phrase: w, index: 0, free: { book: koRememberCat(), done: koDone } });
 }
 const tabWord = (w) => w.lang === 'ko' || (w.lang === 'en' && !w.textId && w.kind !== 'sent');
@@ -1466,6 +1469,7 @@ async function koCandidates(w, onPart) {
 }
 
 async function koLookup(w) {
+  state.lookupSeq++;
   const seq = ++state.koSeq;
   const box = $('ko-result');
   const isRef = koKind === 'ref';
@@ -1589,6 +1593,7 @@ function resolveRef(w) {
   $('ko-word').value = w.surface || w.word;
   koLookup($('ko-word').value);
 }
+$('ko-result').addEventListener('click', (e) => { if (e.target.closest('[data-accent]')) switchAccent(); });
 const koInSheet = () => $('sheet-body').contains($('ko-result'));
 // The Korean result card borrowed by the sheet goes back under the Look up box.
 function koCardHome() {
