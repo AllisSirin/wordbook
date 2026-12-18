@@ -1108,7 +1108,7 @@ function editWord(w, li) {
     $('ed-ref').hidden = !isRef;
     let photo;
     const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
-    if (!$('ed-imgfind')) $('ed-imgbtns').outerHTML = toolBtn('image', 'Search', 'type="button" id="ed-imgfind"') + toolBtn('folder', 'File', 'type="button" id="ed-imgadd"') + toolBtn('trash', 'Remove', 'type="button" id="ed-imgdel" hidden', 'danger');
+    if (!$('ed-imgfind')) $('ed-imgbtns').outerHTML = toolBtn('image', 'Search', 'type="button" id="ed-imgfind"') + toolBtn('trash', 'Remove', 'type="button" id="ed-imgdel" hidden', 'danger');
     if (isRef) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
@@ -1116,7 +1116,6 @@ function editWord(w, li) {
       $('ed-review').checked = !!w.review;
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
-      $('ed-imgadd').onclick = () => $('ed-imgfile').click();
       $('ed-imgres').hidden = true;
       $('ed-imgfind').onclick = async () => {
         const box = $('ed-imgres');
@@ -1132,12 +1131,6 @@ function editWord(w, li) {
       const setPic = async (get) => { try { photo = await get(); paintPhoto(photo); $('ed-imgurl').value = ''; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); } };
       $('ed-imgurl').onchange = () => { const u = $('ed-imgurl').value.trim(); if (u) setPic(() => fetchShrunk(u)); };
       $('edit-form').onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f) { ev.preventDefault(); setPic(() => shrinkImage(f.getAsFile())); } };
-      $('ed-imgfile').onchange = async () => {
-        const f = $('ed-imgfile').files[0];
-        $('ed-imgfile').value = '';
-        if (!f) return;
-        try { photo = await shrinkImage(f); paintPhoto(photo); } catch { toast('That file could not be read as a picture.'); }
-      };
     }
     const done = (ok) => { dlg.hidden = true; resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
