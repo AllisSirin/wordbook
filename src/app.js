@@ -552,13 +552,28 @@ function refreshKnown() {
   });
 }
 
+let keepRun = 0;
 function closeKeepingPlace(anchor) {
+  const run = ++keepRun;
   state.restoring = true;
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && ae.blur && $('sheet').contains(ae)) ae.blur();
   closeSheet();
   const back = () => scrollToPos(anchor.pos, anchor.off);
   back();
-  requestAnimationFrame(back);
-  setTimeout(() => { back(); state.restoring = false; }, 250);
+  const t0 = performance.now();
+  let touched = false;
+  const stop = () => { touched = true; };
+  const evs = ['touchstart', 'wheel', 'keydown', 'mousedown'];
+  evs.forEach((e) => window.addEventListener(e, stop, { once: true, passive: true }));
+  const tick = () => {
+    if (run !== keepRun) return;
+    const gone = touched || performance.now() - t0 > 1000;
+    if (!gone) { back(); return requestAnimationFrame(tick); }
+    evs.forEach((e) => window.removeEventListener(e, stop));
+    state.restoring = false;
+  };
+  requestAnimationFrame(tick);
 }
 
 async function renderEnd() {
