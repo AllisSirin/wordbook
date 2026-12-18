@@ -201,7 +201,16 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .pv span { padding: 2px 10px; font-size: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; }
 .pvw { margin-top: 8px; font-size: 14px; }
 .pvw pre { max-height: 160px; overflow: auto; padding: 8px; white-space: pre-wrap; background: var(--bg); border-radius: 8px; }
-.pvw .full-t { margin: 8px 0 4px; padding: 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 8px; }
+/* the whole dictionary-file entry: a tab per dictionary, then the lines by kind */
+#lk-full > summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.f-top { margin: 4px 0; color: var(--muted); }
+.f-tabs { display: flex; gap: 4px; margin: 4px 0 8px; overflow-x: auto; scrollbar-width: none; }
+.f-tabs .chip { flex: none; }
+.f-body { padding: 8px 12px; line-height: 1.6; overflow-wrap: anywhere; background: var(--bg); border-radius: 8px; }
+.f-hw { font-weight: 600; }
+.f-sn { margin-top: 4px; }
+.f-ex { padding-left: 12px; color: var(--muted); }
+.f-hd { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .modes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 
 /* ---------- bottom sheet (look up, ask AI, text settings) ---------- */
