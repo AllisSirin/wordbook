@@ -51,9 +51,20 @@ function download(name, text, type) {
 async function refreshSaved() {
   const words = await store.words();
   const en = words.filter((w) => w.lang === 'en');
+  const kindOf = (w) => (w.kind === 'sent' ? 'sent' : w.pending ? 'pend' : 'word');
   state.savedEn = new Set(en.map((w) => w.word));
   state.savedNorm = new Set(en.flatMap((w) => [normKey(w.word), normKey(w.surface || '')]).filter(Boolean));
-  state.phrases = [...new Set([...state.savedNorm].filter((k) => k.includes(' ')))].map((k) => k.split(' '));
+  state.kinds = new Map();
+  const ph = new Map();
+  for (const w of en) {
+    const k = kindOf(w);
+    for (const key of [w.word, normKey(w.word), normKey(w.surface || '')]) {
+      if (!key) continue;
+      if (!state.kinds.has(key) || k !== 'sent') state.kinds.set(key, k);
+      if (key.includes(' ')) { const cur = ph.get(key); if (!cur || (cur === 'sent' && k !== 'sent')) ph.set(key, k); }
+    }
+  }
+  state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: key.split(' '), kind }));
   state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
@@ -422,20 +433,60 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 window.addEventListener('pagehide', savePos);
 
 function isKnown(raw) {
-  return candidates(raw).some((c) => state.savedEn.has(c)) || state.savedNorm.has(normKey(raw));
+  for (const c of candidates(raw)) { const k = state.kinds && state.kinds.get(c); if (k) return k; }
+  return (state.kinds && state.kinds.get(normKey(raw))) || '';
 }
 
 function phraseHits(tokens) {
   const units = [];
   tokens.forEach((tk, i) => { if (tk.type === 'word') for (const u of normKey(tk.text).split(' ')) if (u) units.push({ u, i }); });
-  const hit = new Set();
+  const hit = new Map();
   const same = (a, p) => a === p || candidates(a).includes(p);
-  for (const ph of state.phrases) {
+  let id = 0;
+  for (const { u: ph, kind } of state.phrases) {
     for (let k = 0; k + ph.length <= units.length; k++) {
-      if (ph.every((p, j) => same(units[k + j].u, p))) for (let j = 0; j < ph.length; j++) hit.add(units[k + j].i);
+      if (ph.every((p, j) => same(units[k + j].u, p))) {
+        id++;
+        for (let j = 0; j < ph.length; j++) { const i = units[k + j].i; if (!hit.has(i)) hit.set(i, []); hit.get(i).push({ kind, id }); }
+      }
     }
   }
   return hit;
+}
+
+const KIND_RANK = { word: 3, pend: 2, sent: 1 };
+const bestKind = (list) => list.reduce((a, b) => ((KIND_RANK[b] || 0) > (KIND_RANK[a] || 0) ? b : a), '');
+function wordKind(tk, hits, i) {
+  return bestKind([isKnown(tk.text), ...(hits.get(i) || []).map((h) => h.kind)]);
+}
+function gapKind(tokens, hits, i) {
+  let p = i - 1;
+  let n = i + 1;
+  while (p >= 0 && tokens[p].type !== 'word') p--;
+  while (n < tokens.length && tokens[n].type !== 'word') n++;
+  const a = hits.get(p);
+  const b = hits.get(n);
+  if (!a || !b) return '';
+  return bestKind(a.filter((x) => b.some((y) => y.id === x.id)).map((x) => x.kind));
+}
+const KCLS = { word: ' known', pend: ' pend', sent: ' sent' };
+const TAIL = /^[.,!?;:…"'”’)\]]+/;
+function tailKind(tokens, hits, i) {
+  let p = i - 1;
+  while (p >= 0 && tokens[p].type !== 'word') p--;
+  const a = hits.get(p);
+  if (!a) return '';
+  let n = i + 1;
+  while (n < tokens.length && tokens[n].type !== 'word') n++;
+  const b = hits.get(n) || [];
+  return bestKind(a.filter((x) => !b.some((y) => y.id === x.id)).map((x) => x.kind));
+}
+function gapHtml(tokens, hits, i) {
+  const t = tokens[i].text;
+  const m = TAIL.exec(t);
+  const tk = m ? tailKind(tokens, hits, i) : '';
+  const head = m ? `<span class="gp${KCLS[tk] || ''}">${esc(m[0])}</span>` : '';
+  return `<span class="g${KCLS[gapKind(tokens, hits, i)] || ''}" data-t="${i}">${head}${esc(m ? t.slice(m[0].length) : t)}</span>`;
 }
 
 function renderReader() {
@@ -444,12 +495,13 @@ function renderReader() {
   const html = tokens
     .map((tk, i) =>
       tk.type === 'word'
-        ? `<span class="w${isKnown(tk.text) || hits.has(i) ? ' known' : ''}" data-start="${tk.start}">${esc(tk.text)}</span>`
-        : esc(tk.text),
+        ? `<span class="w${KCLS[wordKind(tk, hits, i)] || ''}" data-start="${tk.start}">${esc(tk.text)}</span>`
+        : gapHtml(tokens, hits, i),
     )
     .join('');
   $('reader').innerHTML = html;
   state.ws = $('reader').querySelectorAll('.w');
+  state.gs = $('reader').querySelectorAll('.g');
   renderEnd();
 }
 
@@ -457,10 +509,15 @@ function refreshKnown() {
   const tokens = tokenize(state.text.body);
   const hits = phraseHits(tokens);
   let k = 0;
+  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); };
+  tokens.forEach((tk, i) => { if (tk.type === 'word') paint(state.ws[k++], wordKind(tk, hits, i)); });
+  let g = 0;
   tokens.forEach((tk, i) => {
-    if (tk.type !== 'word') return;
-    const el = state.ws[k++];
-    if (el) el.classList.toggle('known', isKnown(tk.text) || hits.has(i));
+    if (tk.type === 'word') return;
+    const el = state.gs[g++];
+    paint(el, gapKind(tokens, hits, i));
+    const gp = el && el.querySelector('.gp');
+    if (gp) paint(gp, tailKind(tokens, hits, i));
   });
 }
 
@@ -956,7 +1013,9 @@ function editWord(w, li) {
       const oldKey = w.key;
       const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
       if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
-      if ($('ed-meaning').value.trim()) w.meaning = $('ed-meaning').value.trim();
+      w.meaning = $('ed-meaning').value.trim();
+      if (w.meaning && w.pending) { w.pending = false; delete w.found; }
+      else if (!w.meaning && w.kind !== 'sent') w.pending = true;
       w.book = pickerValue('ed-book') || null;
       if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim() || null;
       delete w.group;
