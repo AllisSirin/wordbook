@@ -90,6 +90,7 @@ const tabY = {};
 function showTab(name) {
   const curEl = [...document.querySelectorAll('.tab')].find((s) => !s.hidden);
   const cur = curEl ? curEl.id.slice(4) : '';
+  if (cur === 'ko' && name !== 'ko') koFor = '';
   if (cur && cur !== name) { if (cur === 'read') savePos(); else tabY[cur] = window.scrollY; }
   try { localStorage.setItem('wb-tab', name); } catch {}
   document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
@@ -1178,6 +1179,7 @@ const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korea
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
 const REF_TYPES = ['Person', 'Place', 'Brand', 'Food', 'Work', 'Style', 'Event', 'Term', 'Other'];
 let koKind = 'word';
+let koFor = ''; // id of the waiting card this search is for
 try { koKind = localStorage.getItem('wb-kokind') === 'ref' ? 'ref' : 'word'; } catch {}
 function paintKoKind() {
   $('ko-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === koKind));
@@ -1318,6 +1320,17 @@ async function koSave() {
     const u = (picks.find((x) => x.img) || {}).img;
     if (u) { try { img = await fetchShrunk(u); } catch { imgFail = true; } }
   }
+  const target = koFor && (await store.words()).find((x) => x.id === koFor && x.pending);
+  if (target) {
+    Object.assign(target, { meaning, pending: false, rtype: ref ? ref.rtype : target.rtype, url: ref ? ref.url : target.url, review: false });
+    delete target.found;
+    await store.updateWord(target);
+    if (img) await store.setMeta('img:' + target.key, img);
+    koFor = '';
+    toast(`Saved “${target.word}”.` + (imgFail ? ' The picture could not be saved.' : ''));
+    koDone();
+    return showTab('words');
+  }
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
   toast((res.created ? `Saved “${w}”.` : `“${w}” already exists.`) + (imgFail ? ' The picture could not be saved.' : ''));
@@ -1334,6 +1347,7 @@ async function koLater() {
 }
 
 function resolveRef(w) {
+  koFor = w.id;
   koKind = w.kind === 'ref' ? 'ref' : 'word';
   try { localStorage.setItem('wb-kokind', koKind); } catch {}
   paintKoKind();
@@ -1440,7 +1454,7 @@ const wordLi = (w) => {
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? (w.pending && w.tryAt ? '<div class="s">Not found automatically. Tap the search button to look it up by hand.</div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
+  const found = !w.found ? (w.pending && w.tryAt ? '<div class="s">Not found automatically. <button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',

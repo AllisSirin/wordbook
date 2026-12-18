@@ -1019,3 +1019,24 @@ describe('품사 통일·중복 찾기·합치기', () => {
     expect(a.word.pos).toBe('v.');
   });
 });
+
+describe('done-reading sync', () => {
+  test('a finished flag survives the merge even when the other side is newer', () => {
+    const t = { id: 'a', title: 'T', body: 'x', updatedAt: 1 };
+    const A = { words: [], texts: [t], log: {}, pos: { a: { p: 10, t: 5, d: 1 } }, tomb: {} };
+    const B = { words: [], texts: [t], log: {}, pos: { a: { p: 3, t: 9 } }, tomb: {} };
+    expect(mergeDocs(A, B).pos.a.d).toBe(1);
+    expect(mergeDocs(B, A).pos.a.d).toBe(1);
+    expect(mergeDocs(B, A).pos.a.p).toBe(3);
+  });
+  test('snapshot carries the flag and applying it restores it', async () => {
+    const s1 = createStore(memoryBackend(), () => 1);
+    await s1.saveText({ id: 'a', title: 'T', body: 'xyz' });
+    await s1.setMeta('reading', { open: 'a', pos: { a: 1 }, at: { a: 7 }, done: { a: true } });
+    const snap = await s1.snapshot();
+    expect(snap.pos.a.d).toBe(1);
+    const s2 = createStore(memoryBackend(), () => 1);
+    await s2.applySnapshot(snap);
+    expect((await s2.getMeta('reading')).done.a).toBe(true);
+  });
+});
