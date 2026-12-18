@@ -872,9 +872,9 @@ function pasteDrill(out, w, msg) {
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
-    <div class="row wrap">${hasKey(state.settings) ? `<button class="primary" data-da>${ic('sparkle')}<span>Answer here</span></button>` : ''}<button data-dq>${ic('qcopy')}<span>Copy question</span></button>${state.settings.ai ? `<button data-dgo>${ic('link')}<span>Open AI</span></button>` : ''}</div>
+    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Answer here', 'data-da') : ''}${toolBtn('qcopy', 'Copy question', 'data-dq')}${state.settings.ai ? toolBtn('link', 'Open AI', 'data-dgo') : ''}</div>
     <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(w.drill || '')}</textarea>
-    <div class="row"><button${hasKey(state.settings) ? '' : ' class="primary"'} data-ds>${ic('check')}<span>Save answer</span></button></div>`;
+    <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
   out.querySelector('[data-dq]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it into any AI.'); } catch { toast('Could not copy.'); } };
   const da = out.querySelector('[data-da]');
   if (da) da.onclick = () => askDrill(out, w);
@@ -1209,7 +1209,15 @@ function editWord(w, li) {
     fillPicker('ed-book', all.filter((x) => x.lang === w.lang).map((x) => bookOf(x)), bookOf(w), 'None');
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
-    $('ed-title').textContent = w.kind === 'ref' ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    const isSentW = w.kind === 'sent';
+    $('ed-title').textContent = isSentW ? 'Edit sentence' : w.kind === 'ref' ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    $('ed-word-l').firstChild.textContent = isSentW ? 'Sentence' : 'Word';
+    $('ed-word').value = isSentW ? w.surface || w.word : w.word;
+    $('ed-mean-l').hidden = isSentW;
+    $('ed-sent').hidden = !isSentW;
+    $('ed-focus').value = (w.focus || []).join('\n');
+    $('ed-note').value = w.note || '';
+    $('ed-drill').value = w.drill || '';
     const isRef = w.kind === 'ref';
     $('ed-ref').hidden = !isRef;
     let photo;
@@ -1246,7 +1254,7 @@ function editWord(w, li) {
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
       const nw = $('ed-word').value.trim();
-      if (nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
+      if (!isSentW && nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
       const nm = $('ed-meaning').value.trim();
       if (!nm && w.meaning && w.kind !== 'sent') {
         if (!confirm(`The meaning is empty. Delete “${w.word}”?\nCancel keeps editing.`)) return;
@@ -1256,8 +1264,16 @@ function editWord(w, li) {
       const oldKey = w.key;
       const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
       const u = { ...w };
-      if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
-      u.meaning = nm;
+      if (isSentW) {
+        const s2 = nw.replace(/\s+/g, ' ');
+        if (s2 && s2 !== (w.surface || w.word)) { u.word = s2; u.surface = s2; u.key = wordKey(u.lang, s2); if (all.some((x) => x.id !== w.id && x.key === u.key)) { toast('That sentence is already saved.'); return; } }
+        u.focus = [...new Set($('ed-focus').value.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+        u.note = $('ed-note').value.trim();
+        const d = $('ed-drill').value.trim();
+        if (d) u.drill = d; else delete u.drill;
+        if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
+      } else if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
+      if (!isSentW) u.meaning = nm;
       if (u.meaning && u.pending) { u.pending = false; delete u.found; }
       u.book = pickerValue('ed-book') || null;
       if (u.lang !== 'ko') u.chapter = $('ed-chap').value.trim() || null;
@@ -1279,7 +1295,7 @@ function editWord(w, li) {
     document.body.appendChild(dlg);
     dlg.hidden = false;
     fitDlg();
-    $('ed-meaning').focus();
+    (isSentW ? $('ed-drill') : $('ed-meaning')).focus();
   });
 }
 
@@ -1586,7 +1602,7 @@ const wordLi = (w) => {
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const stuck = w.pending && !w.found && (w.noAuto || w.tryAt) && w.kind !== 'ref';
-  const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="acts2">${hasKey(state.settings) ? `<button data-act="aiw">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button data-act="edit">Type a meaning</button></div>`
+  const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-act="aiw"') : ''}${toolBtn('edit', 'Type', 'data-act="edit"')}${toolLink('globe', 'Web', refSearchUrl(w.surface || w.word))}</div>`
     : !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found${src}</div>${foundPicks(w, true)}<div class="acts2"><button data-act="use" class="primary">Use ticked</button><button data-act="nofit">None fit</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
   const st = w.stats || {};
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
@@ -1602,7 +1618,7 @@ const wordLi = (w) => {
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="acts2"><button data-act="redrill">Ask again</button><button data-act="pastedrill">Paste an answer</button></div></details>` : ''}
+    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${hasKey(state.settings) ? toolBtn('refresh', 'Ask again', 'data-act="redrill"') : ''}${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
@@ -1832,7 +1848,6 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
-  if (btn.dataset.act === 'pastedrill') return pasteDrill(btn.closest('details.drill').querySelector('.md'), w, 'Paste a new answer to replace the saved one.');
   if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill') {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');
@@ -2180,14 +2195,23 @@ function sentCard(card) {
     <div class="sq">${markParts(card.surface, card.focus, esc)}</div>
     ${card.note ? `<div class="muted" style="margin-top:8px">Your question: ${esc(card.note)}</div>` : ''}
     ${(card.textTitle || bookOf(card)) ? `<div class="muted" style="margin-top:4px">${esc(bookOf(card) || card.textTitle)}</div>` : ''}
-    <div class="row wrap" style="margin-top:12px"><button class="primary" id="r-show">${ic('sparkle')}<span>Show explanation</span></button>${canSpeak() ? iconBtn('speaker', 'Listen', 'id="r-ssay"') : ''}</div>
+    <div class="row wrap" style="margin-top:12px"><button class="primary" id="r-show">${ic('sparkle')}<span>Show explanation</span></button>${canSpeak() ? iconBtn('speaker', 'Listen', 'id="r-ssay"') : ''}<button id="r-sedit" hidden>${ic('edit')}<span>Edit</span></button></div>
     <div id="r-drill" hidden></div>`;
   if ($('r-ssay')) $('r-ssay').onclick = () => say(card.surface.slice(0, 600), 'en');
+  $('r-sedit').onclick = async () => {
+    if (!(await editWord(card))) return;
+    const cur = (await store.words()).find((x) => x.id === card.id);
+    if (!cur || state.session !== s || s.cur.card !== card) return;
+    Object.assign(card, cur);
+    $('r-card').querySelector('.sq').innerHTML = markParts(card.surface, card.focus, esc);
+    if (card.drill) $('r-drill').innerHTML = renderMd(card.drill);
+  };
   $('r-show').onclick = async () => {
     $('r-show').disabled = true;
     await drillInto($('r-drill'), card);
     if (state.session !== s || s.cur.card !== card) return;
     $('r-show').hidden = true;
+    $('r-sedit').hidden = false;
     const pv = previewIntervals(card.srs);
     const wrap = document.createElement('div');
     wrap.innerHTML = `<div class="grades g4">
