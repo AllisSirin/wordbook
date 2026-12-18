@@ -19,7 +19,7 @@
         <div class="row between"><h1>Read</h1><button id="btn-new" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New text</span></button></div>
         <input id="lib-search" type="search" placeholder="Search your texts" autocomplete="off">
         <div class="row">
-          <select id="lib-sort" aria-label="Sort texts"><option value="title">Title (1, 2, 10)</option><option value="added">Order added</option><option value="edited">Recently edited</option></select>
+          <select id="lib-sort" aria-label="Sort texts"><option value="title">Title</option><option value="added">Order added</option><option value="edited">Recently edited</option></select>
           <select id="lib-show" aria-label="Show texts"><option value="all">All</option><option value="new">Not started</option><option value="reading">In progress</option><option value="done">Finished</option></select>
         </div>
         <ul id="text-list" class="list"></ul>
@@ -30,7 +30,7 @@
         <div class="fld">Book <span class="muted">(optional)</span><div class="picker"><select id="text-book" data-picker aria-label="Book"></select><input id="text-book-new" hidden placeholder="New book name, press Enter" autocomplete="off"></div></div>
         <label class="fld">Chapter or title<input id="text-title" placeholder="e.g. Chapter 1" autocomplete="off"></label>
         <div class="row">
-          <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Save and read</span></button><button id="btn-saveread">Save and read</button><button id="btn-cancel">Cancel</button>
+          <button id="btn-start" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Save</span></button><button id="btn-saveread">Save and read</button><button id="btn-cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -64,27 +64,27 @@
     <div class="row">
       <input id="w-search" placeholder="Search" type="search">
       <select id="w-book" aria-label="Book"></select><select id="w-chap" aria-label="Chapter" hidden></select>
-      <select id="w-lang"><option value="">All</option><option value="en">English</option><option value="ko">Korean</option></select>
+      <select id="w-lang" aria-label="Language"><option value="">EN + KO</option><option value="en">English</option><option value="ko">Korean</option></select>
       <select id="w-kind" aria-label="Type"><option value="">All types</option><option value="word">Words</option><option value="ref">Topics</option><option value="pending">To look up</option><option value="sent">Sentences</option></select>
     </div>
     <div id="w-man" class="catman" hidden></div>
-    <div id="w-pend" class="catman" hidden></div>
-    <div id="w-dup" class="catman" hidden></div>
-    <div id="w-ph" class="catman" hidden></div>
-    <div id="w-tidy" class="catman" hidden></div>
+    <div class="notes">
+      <div id="w-pend" class="catman" hidden></div>
+      <div id="w-dup" class="catman" hidden></div>
+      <div id="w-ph" class="catman" hidden></div>
+      <div id="w-tidy" class="catman" hidden></div>
+    </div>
     <p id="w-count" class="muted"></p>
     <ul id="w-list" class="list"></ul>
   </section>
 
   <section id="tab-settings" class="tab" hidden>
       <h1>Settings</h1>
-      <h2>Stats</h2>
-      <p id="stats" class="muted"></p>
       <h2>General</h2>
       <div class="settings">
         <label>Cards per round <input id="set-limit" type="number" min="5" max="200" step="5"></label>
         <label>Accent <select id="set-accent"><option value="US">US</option><option value="UK">UK</option></select></label>
-        <label>Auto-play pronunciation in review <input id="set-auto" type="checkbox"></label>
+        <label class="chk"><input id="set-auto" type="checkbox"><span>Auto-play pronunciation in review</span></label>
         <label>Open AI questions in
           <select id="set-ai">
             <option value="https://chatgpt.com/">ChatGPT</option>
@@ -97,11 +97,11 @@
       <div class="settings">
         <div class="field"><label class="fl" for="set-key">Gemini API key</label>
           <div class="row"><input id="set-key" type="password" autocomplete="off" placeholder="AIza..."><button id="set-test">Test</button></div>
-          <p class="hint">Meanings are written in context. The key stays on this device and is not in backups. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></p>
+          <p class="hint">Writes meanings that fit the sentence. Kept on this device only. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></p>
         </div>
         <div class="field"><label class="fl" for="set-bkey">Backup AI key (Groq)</label>
           <div class="row"><input id="set-bkey" type="password" autocomplete="off" placeholder="gsk_..."><button id="set-btest">Test</button></div>
-          <p class="hint">Used only when Gemini is out of quota or busy, so meanings keep working. Free, kept on this device, not in backups. <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a free key</a></p>
+          <p class="hint">Used when Gemini is busy or out of quota. Kept on this device only. <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a free key</a></p>
         </div>
         <label>Model <input id="set-model" placeholder="gemini-3.5-flash-lite" autocomplete="off"></label>
         <p id="set-msg" class="muted"></p>
@@ -110,7 +110,7 @@
       <div class="settings">
         <div class="field"><label class="fl" for="set-relay">Dictionary relay URL</label>
           <div class="row"><input id="set-relay" type="url" autocomplete="off" placeholder="https://wordbook-dict.yourname.workers.dev"><button id="set-relay-test">Test</button></div>
-          <p class="hint">Adds the Standard Korean Dictionary and Urimalsaem as meaning choices. Needs a small relay you deploy once (see relay/README.md). Leave empty to skip.</p>
+          <p class="hint">Adds meanings from the Standard Korean Dictionary and Urimalsaem. Leave empty if you have no relay.</p>
           <p id="relay-msg" class="muted"></p>
         </div>
       </div>
@@ -118,7 +118,7 @@
       <div id="sync-off" class="settings">
         <div class="field"><label class="fl" for="sync-token">GitHub token</label>
           <div class="row"><input id="sync-token" type="password" autocomplete="off" placeholder="ghp_..."><button id="sync-connect" class="primary">Connect</button></div>
-          <p class="hint">Keeps your phone and PC in step through a private Gist. Use the same token on each device. <a href="https://github.com/settings/tokens/new?scopes=gist&description=wordbook" target="_blank" rel="noopener">Create a token</a> with only the gist permission ticked.</p>
+          <p class="hint">Syncs your phone and PC through a private Gist. Use the same token on each device. <a href="https://github.com/settings/tokens/new?scopes=gist&description=wordbook" target="_blank" rel="noopener">Create a token</a> (gist only).</p>
         </div>
       </div>
       <div id="sync-on" class="settings" hidden>
@@ -131,7 +131,7 @@
       <h2>Dictionary file</h2>
       <p id="dict-info" class="muted"></p>
       <div class="row wrap"><button id="dict-import">Import dictionary</button><button id="dict-remove" class="danger" hidden>Remove</button><input id="dict-file" type="file" hidden></div>
-      <p class="hint">A Kindle dictionary file (.prc) without DRM, or a file made for this app. Every dictionary in it is kept whole, and words are looked up without a connection. It stays on this device only: it is not synced and not in backups.</p>
+      <p class="hint">A Kindle dictionary (.prc, no DRM). Words are looked up without a connection. Kept on this device only.</p>
       <h2>Data</h2>
       <div class="row wrap">
         <button id="x-json">Backup (JSON)</button>
@@ -150,6 +150,7 @@
       <div class="row" id="r-scope"><select id="r-book" aria-label="Book"></select><select id="r-chap" aria-label="Chapter" hidden></select></div>
       <div class="row wrap"><button id="btn-review" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg><span>Start</span></button><button id="btn-ahead" hidden><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/></svg><span>Review ahead</span></button></div>
       <p id="review-note" class="muted"></p>
+      <p id="stats" class="muted" hidden></p>
     </div>
     <div id="review-run" hidden>
       <div class="bar"><span id="r-progress" class="muted"></span><button id="r-quit" class="ib " aria-label="End session" title="End session"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>

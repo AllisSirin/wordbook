@@ -311,7 +311,6 @@ async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   $('text-title').value = text ? text.title : '';
   await renderBookChips(text ? text.book || '' : book);
   $('compose-title').textContent = text ? 'Edit text' : 'New text';
-  $('btn-start').querySelector('span').textContent = 'Save';
   $('btn-saveread').hidden = !!text;
   closeSheet();
   $('read-view').hidden = true;
@@ -906,13 +905,13 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
+    <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
     <div id="lk-aiw" class="row" hidden><button id="btn-aiw">${ic('sparkle')}<span>Write the meaning in context</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details class="pvw" id="lk-full" hidden><summary>Full entry</summary><div id="lk-full-body"></div></details>
-    ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
-    <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
+    ${hl ? `<div class="sent sx"><span>${hl}</span>${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
@@ -1500,21 +1499,21 @@ const wordLi = (w) => {
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
-  const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
+  const st = w.stats || {};
+  const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent ? iconBtn('translate', 'Translate', 'data-act="trans"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
-    iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm'),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}<span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span>${tags}</span>${place}</div>
+  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
-    ${found}${stat}
-    <div class="acts">${acts}</div></li>`;
+    ${found}
+    <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
 
 async function renderWords() {
@@ -1537,9 +1536,6 @@ async function renderWords() {
   paintPending(words);
   paintTools(words);
   paintWMan();
-  const log = await store.getMeta('log', {});
-  const total = Object.values(log).reduce((a, b) => a + b, 0);
-  $('stats').textContent = `Streak ${streak(log)} days · Today ${log[dayKey(Date.now())] || 0} reviews · Total ${total}`;
 }
 
 /* ---------- names to look up later ---------- */
@@ -1742,7 +1738,7 @@ $('w-list').addEventListener('click', async (e) => {
     btn.disabled = true;
     const li = btn.closest('li');
     let out = li.querySelector('.tr-out');
-    if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.acts').before(out); }
+    if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.wf').before(out); }
     out.textContent = 'Translating…';
     if (hasKey(state.settings)) { await streamInto(out, aiPrompt({ text: w.surface.slice(0, 3000), context: w.surface, mode: 'translate' })); btn.disabled = false; return; }
     const r = await translateGoogle(w.surface.slice(0, 1500), 'en', 'ko');
@@ -1938,7 +1934,11 @@ async function renderReviewHome() {
   $('review-note').textContent =
     words.length === 0 ? 'Save words while reading and they will show up here.'
     : n === 0 && up ? `Nothing is due. You can review ${up > state.settings.limit ? 'the next ' + state.settings.limit : up} cards ahead of schedule.`
-    : done ? `${done} reviewed today.` : '';
+    : '';
+  const log = await store.getMeta('log', {});
+  const total = Object.values(log).reduce((a, b) => a + b, 0);
+  $('stats').hidden = !total;
+  $('stats').textContent = `Streak ${streak(log)} days · Today ${log[dayKey(Date.now())] || 0} · Total ${total} reviews`;
 }
 
 async function startRound(kind) {
@@ -2151,7 +2151,7 @@ async function paintOffInfo() {
   const n = await ccount();
   const u = await storageUsage();
   const mb = u.used ? ` · ${(u.used / 1048576).toFixed(1)} MB used on this device` : '';
-  const keep = keepState === 'kept' ? 'The browser will keep your data.' : keepState === 'not-kept' ? 'The browser may clear your data if space runs low. Add the app to your home screen to help.' : '';
+  const keep = keepState === 'not-kept' ? 'Add the app to your home screen so the browser keeps it.' : '';
   el.textContent = `${n} looked-up answer${n === 1 ? '' : 's'} saved for offline${mb}. ${keep}`.trim();
 }
 $('off-clear').addEventListener('click', async () => {
