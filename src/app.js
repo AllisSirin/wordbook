@@ -105,6 +105,17 @@ function syncSheetPad() {
   const h = sh.hidden ? 0 : Math.ceil($('sheet-body').getBoundingClientRect().height);
   document.documentElement.style.setProperty('--sheet-h', h + 'px');
 }
+async function saveSentence(sentence, focus) {
+  const a = firstVisible();
+  const clean = String(sentence || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return toast('No sentence found here.');
+  const f = String(focus || '').replace(/\s+/g, ' ').trim();
+  const r = await store.saveWord({ lang: 'en', word: clean, surface: clean, meaning: '', textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { sent: true } });
+  const w = r.word;
+  if (f && f !== clean && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); await store.updateWord(w); }
+  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : f && f !== clean ? 'Sentence already saved. Marked this part too.' : 'This sentence is already saved.');
+  await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
+}
 function openSheet(html) {
   const dlg = $('edit-dlg');
   if (dlg && $('sheet-body').contains(dlg)) { dlg.hidden = true; document.body.appendChild(dlg); }
@@ -699,13 +710,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
-  $('ask-later').onclick = async () => {
-    const a = firstVisible();
-    const clean = text.replace(/\s+/g, ' ').trim();
-    const r = await store.saveWord({ lang: 'en', word: clean, surface: clean, meaning: '', textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { sent: true } });
-    toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : 'This sentence is already saved.');
-    await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
-  };
+  $('ask-later').onclick = () => saveSentence(sentence, text);
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
@@ -755,6 +760,7 @@ function buildLookupSheet(ctx, data) {
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-ai" title="Open an AI app with a ready question">${ic('sparkle')}<span>Ask AI</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
+      ${sentence ? iconBtn('sentence', 'Mark this sentence to read later', 'id="btn-sent"') : ''}
     </div>
     <div class="actions tools">
       <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
@@ -775,6 +781,7 @@ function buildLookupSheet(ctx, data) {
     return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); };
+  if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   $('btn-later').onclick = async () => {
     const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
@@ -1233,6 +1240,7 @@ const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
   const sent = w.kind === 'sent';
+  const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
@@ -1245,7 +1253,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${esc(sent ? w.surface : w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
+  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
     ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
