@@ -1440,7 +1440,7 @@ const wordLi = (w) => {
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
+  const found = !w.found ? (w.pending && w.tryAt ? '<div class="s">Not found automatically. Tap the search button to look it up by hand.</div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
@@ -1572,15 +1572,22 @@ async function fillFound(w) {
   await store.updateWord(w);
   return true;
 }
-async function fetchPending() {
+// Words that were tried and not found go to the back of the line, so a few stubborn names never block the rest.
+async function fetchPending(all = false) {
   if (fetching || !navigator.onLine) return 0;
   fetching = true;
   let n = 0;
   try {
-    const todo = (await store.words()).filter((w) => w.pending && !w.found).slice(0, 8);
+    const open = (await store.words()).filter((w) => w.pending && !w.found).sort((a, b) => (a.tryAt || 0) - (b.tryAt || 0));
+    const todo = all ? open : open.filter((w) => !w.tryAt || Date.now() - w.tryAt > 864e5).slice(0, 8);
+    let i = 0;
     for (const w of todo) {
-      if (await fillFound(w)) n++;
-      await new Promise((ok) => setTimeout(ok, 700));
+      if (all) $('w-pend').innerHTML = `<span class="muted">Looking up… ${i++} / ${todo.length}</span>`;
+      let ok = false;
+      try { ok = await fillFound(w); } catch {}
+      if (ok) n++;
+      else { const cur = (await store.words()).find((x) => x.id === w.id); if (cur && !cur.found) { cur.tryAt = Date.now(); await store.updateWord(cur); } }
+      await new Promise((ok2) => setTimeout(ok2, 700));
     }
   } finally { fetching = false; }
   return n;
@@ -1589,8 +1596,8 @@ $('w-pend').addEventListener('click', async (e) => {
   if (!e.target.closest('#w-fetch')) return;
   const left = (await store.words()).filter((w) => w.pending && !w.found).length;
   paintPending(await store.words());
-  const n = await fetchPending();
-  toast(n ? `Found ${n} of ${Math.min(left, 8)}. Check and tap Use this.` : 'Nothing found. Open one to search by hand.');
+  const n = await fetchPending(true);
+  toast(n ? `Found ${n} of ${left}. Check and tap Use this.` : 'Nothing found. Tap the search button on a card to search by hand.');
   renderWords();
 });
 window.addEventListener('online', async () => {
@@ -1673,6 +1680,7 @@ $('w-list').addEventListener('click', async (e) => {
     if (!navigator.onLine) return toast('You are offline. It fills in when you are back online.');
     btn.disabled = true;
     const ok = await fillFound(w);
+    if (!ok) { w.tryAt = Date.now(); await store.updateWord(w); }
     toast(ok ? 'Found. Check and tap Use this.' : 'Nothing found. Try Naver or edit it by hand.');
     return renderWords();
   }
