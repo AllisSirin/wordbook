@@ -125,8 +125,15 @@ function syncSheetPad() {
 }
 async function saveSentence(sentence, focus, note = '') {
   const a = firstVisible();
+  const k = await keepSentence(sentence, focus, note);
+  if (!k) return toast('No sentence found here.');
+  const { r, newPart, newQ } = k;
+  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
+  await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
+}
+async function keepSentence(sentence, focus, note = '') {
   const clean = String(sentence || '').replace(/\s+/g, ' ').trim();
-  if (!clean) return toast('No sentence found here.');
+  if (!clean) return null;
   const f = String(focus || '').replace(/\s+/g, ' ').trim();
   const r = await store.saveWord({ lang: 'en', word: clean, surface: clean, meaning: '', textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { sent: true } });
   const w = r.word;
@@ -139,8 +146,7 @@ async function saveSentence(sentence, focus, note = '') {
   // The saved explanation does not cover a new part or question: it is kept, and asked again when the AI is next reachable.
   if (dirty && w.drill) w.drillStale = true;
   if (dirty) await store.updateWord(w);
-  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
-  await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
+  return { r, w, newPart, newQ };
 }
 function openSheet(html) {
   const dlg = $('edit-dlg');
@@ -844,11 +850,29 @@ async function drillInto(out, w, { again = false } = {}) {
   out.classList.add('md');
   const canAsk = hasKey(state.settings) && navigator.onLine;
   if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
-  if (w.drill && !again && !w.drillStale) { out.innerHTML = renderMd(w.drill); return true; }
+  if (w.drill && !again) {
+    out.innerHTML = renderMd(w.drill) + (w.drillStale ? `<p class="muted">You added a part or a question after this was saved.</p><div class="tools">${drillTools()}</div>` : '');
+    if (w.drillStale) bindDrillTools(out, out, w);
+    return true;
+  }
   if (again) return askDrill(out, w);
-  // No saved explanation yet: ask the AI here, or copy the question to any AI and paste its answer.
-  pasteDrill(out, w, w.drillStale ? 'You added a part or a question after this explanation was saved.' : 'No explanation saved yet.');
+  pasteDrill(out, w, 'No explanation saved yet.');
   return false;
+}
+
+// Two ways to get an explanation, side by side: the app's AI answers now, or the question is copied for any AI and its answer pasted.
+const drillTools = () => `${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-da') : ''}${toolBtn('qcopy', 'Copy question', 'data-dq')}`;
+function bindDrillTools(box, out, w) {
+  const da = box.querySelector('[data-da]');
+  if (da) da.onclick = () => askDrill(out, w);
+  box.querySelector('[data-dq]').onclick = () => copyDrill(out, w);
+}
+async function copyDrill(out, w) {
+  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
+  let ok = true;
+  try { await navigator.clipboard.writeText(prompt); } catch { ok = false; }
+  pasteDrill(out, w, ok ? 'Copied. Ask any AI and paste its answer here.' : 'Could not copy. Copy the question from below.', { tools: false, showQ: !ok });
+  if (ok && state.settings.ai) window.open(state.settings.ai, '_blank', 'noopener');
 }
 
 async function askDrill(out, w) {
@@ -867,19 +891,16 @@ async function keepDrill(w, t) {
 }
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
-function pasteDrill(out, w, msg) {
+function pasteDrill(out, w, msg, { tools = true, showQ = false } = {}) {
   const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
-    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Answer here', 'data-da') : ''}${toolBtn('qcopy', 'Copy question', 'data-dq')}${state.settings.ai ? toolBtn('link', 'Open AI', 'data-dgo') : ''}</div>
+    ${tools ? `<div class="tools">${drillTools()}</div>` : ''}
+    ${showQ ? `<pre class="pvw">${esc(prompt)}</pre>` : ''}
     <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(w.drill || '')}</textarea>
     <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
-  out.querySelector('[data-dq]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it into any AI.'); } catch { toast('Could not copy.'); } };
-  const da = out.querySelector('[data-da]');
-  if (da) da.onclick = () => askDrill(out, w);
-  const go = out.querySelector('[data-dgo]');
-  if (go) go.onclick = () => sendToAi(prompt);
+  if (tools) bindDrillTools(out, out, w);
   out.querySelector('[data-ds]').onclick = async () => {
     const t = out.querySelector('[data-dt]').value.trim();
     if (!t) return toast('Paste the answer first.');
@@ -899,16 +920,29 @@ function openAsk({ text, index, mode = 'grammar' }) {
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="tools">${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
-    <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
+    <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break it down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
     <div id="ask-out" class="sent" hidden></div>
+    <div id="ask-paste" hidden><textarea id="ask-pt" rows="4" placeholder="Paste the AI's answer here to keep it with the sentence"></textarea><div class="row"><button id="ask-keep">${ic('check')}<span>Save answer</span></button></div></div>
     <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
   let cur = mode;
   let sel = text;
-  const build = () => aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
+  const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
+  const build = () => cur === 'drill'
+    ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : '' })
+    : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
+  // A Break it down answer is the sentence's explanation: it is saved with the sentence and comes up in review.
+  const keepAnswer = async (t) => {
+    const k = await keepSentence(sentence, part().join(' '), $('ask-q').value);
+    if (!k) return toast('No sentence found here.');
+    await keepDrill(k.w, t);
+    await refreshSaved(); refreshKnown(); refreshBadge();
+    toast('Saved with the sentence. It comes up in review.');
+  };
   const refresh = () => {
     $('ask-pre').textContent = build();
+    $('ask-paste').hidden = cur !== 'drill';
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
@@ -936,7 +970,18 @@ function openAsk({ text, index, mode = 'grammar' }) {
     const out = $('ask-out');
     out.hidden = false;
     if (!navigator.onLine) { out.textContent = 'You are offline. The AI answer needs a connection. Copy the prompt and ask later.'; return; }
-    streamInto(out, build());
+    const t = await streamInto(out, build());
+    if (cur === 'drill' && t.trim()) await keepAnswer(t);
+  };
+  $('ask-keep').onclick = async () => {
+    const t = $('ask-pt').value.trim();
+    if (!t) return toast('Paste the answer first.');
+    await keepAnswer(t);
+    const out = $('ask-out');
+    out.hidden = false;
+    out.classList.add('md');
+    out.innerHTML = renderMd(t);
+    $('ask-paste').hidden = true;
   };
   refresh();
 }
@@ -965,6 +1010,7 @@ function buildLookupSheet(ctx, data) {
       ${toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-img"')}
       ${toolBtn('sparkle', 'Ask AI', 'id="btn-ai"')}
       ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
+      ${sentence && lang === 'en' ? toolBtn('sentence', 'Break it down', 'id="btn-drill"') : ''}
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
@@ -1002,6 +1048,7 @@ function buildLookupSheet(ctx, data) {
   };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
+  if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
     const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
@@ -1608,7 +1655,7 @@ const wordLi = (w) => {
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    sent ? iconBtn('sparkle', 'Break it down', 'data-act="drill"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
+    sent ? (w.drill ? iconBtn('sparkle', 'Break it down', 'data-act="drill"', 'sm') : '') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
@@ -1618,7 +1665,8 @@ const wordLi = (w) => {
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${hasKey(state.settings) ? toolBtn('refresh', 'Ask again', 'data-act="redrill"') : ''}${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${hasKey(state.settings) ? toolBtn('refresh', 'Ask again', 'data-act="redrill"') : ''}${toolBtn('qcopy', 'Copy question', 'data-act="dq"')}${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && !w.drill ? `<div class="sent tr-out"><div class="s">No explanation yet.</div><div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-act="redrill"') : ''}${toolBtn('qcopy', 'Copy question', 'data-act="dq"')}</div></div>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
@@ -1868,14 +1916,15 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
-  if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill') {
+  if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill' || btn.dataset.act === 'dq') {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');
     if (btn.dataset.act === 'drill' && saved) { saved.open = !saved.open; return; }
     btn.disabled = true;
     let out = saved ? saved.querySelector('.md') : li.querySelector('.tr-out');
     if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.wf').before(out); }
-    await drillInto(out, w, { again: btn.dataset.act === 'redrill' });
+    if (btn.dataset.act === 'dq') await copyDrill(out, w);
+    else await drillInto(out, w, { again: btn.dataset.act === 'redrill' });
     btn.disabled = false;
     return;
   }
