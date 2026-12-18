@@ -195,6 +195,7 @@ export function createStore(backend, now = () => Date.now()) {
         log: await this.getMeta('log', {}),
         pos,
         tomb: await this.getMeta('tomb', {}),
+        dupok: await this.getMeta('dupok', []),
       };
     },
 
@@ -227,6 +228,7 @@ export function createStore(backend, now = () => Date.now()) {
       for (const [k, v] of Object.entries(doc.log || {})) log[k] = Math.max(log[k] || 0, v);
       await this.setMeta('log', log);
       await this.setMeta('tomb', tomb);
+      if ((doc.dupok || []).length) await this.setMeta('dupok', [...new Set([...(await this.getMeta('dupok', [])), ...doc.dupok])]);
       const rd = (await this.getMeta('reading', null)) || { open: null, pos: {} };
       rd.pos = {};
       rd.at = {};

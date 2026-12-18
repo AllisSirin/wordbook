@@ -153,6 +153,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .dups { display: grid; gap: 6px; width: 100%; }
 .dup { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .dup .s { display: block; }
+.dup > .row { flex: none; }
+.dups > p { margin: 4px 0 0; }
 .card { margin-top: 12px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .card .word { font-size: 24px; font-weight: 700; }
 .card .ph { margin-left: 8px; font-size: 16px; font-weight: 400; color: var(--muted); }

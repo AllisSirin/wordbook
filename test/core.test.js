@@ -1042,6 +1042,40 @@ describe('품사 통일·중복 찾기·합치기', () => {
     expect(r.length).toBe(2);
     expect(sameWordIn('looked', [w('2', 'look')])?.id).toBe('2');
   });
+  test('findDupes: 뜻이 다른 짝(glasses/glass)은 확인할 짝으로, 「둘 다 둠」 은 다시 안 뜸', () => {
+    const w = (id, word, meaning = '') => ({ id, lang: 'en', word, meaning });
+    const words = [w('1', 'glasses', 'n. 안경'), w('2', 'glass', 'n. 유리, 유리잔'), w('3', 'looked', 'v. 보았다'), w('4', 'look', 'v. 보다, 바라보다'), w('5', 'goods'), w('6', 'good', '좋은')];
+    const r = findDupes(words);
+    const of = (id) => r.find((p) => p.drop.id === id);
+    expect(of('1').differ).toBe(true);
+    expect(of('3').differ).toBe(false);
+    expect(of('5').differ).toBe(true);
+    const r2 = findDupes(words, new Set(['glasses|glass']));
+    expect(r2.find((p) => p.drop.id === '1')).toBeUndefined();
+    expect(r2.length).toBe(2);
+  });
+  test('findDupes: 같은 뜻이면 따로 뜻이 있는 꼴이라도 확실한 짝', () => {
+    const w = (id, word, meaning) => ({ id, lang: 'en', word, meaning });
+    const r = findDupes([w('1', 'glasses', '유리잔들'), w('2', 'glass', '유리잔')]);
+    expect(r[0].differ).toBe(false);
+  });
+  test('「둘 다 둠」 짝은 동기화로 다른 기기에도 간다', async () => {
+    const a = { words: [], texts: [], dupok: ['glasses|glass'] }, b = { words: [], texts: [], dupok: ['manners|manner'] };
+    const m = mergeDocs(a, b);
+    expect(m.dupok).toEqual(['glasses|glass', 'manners|manner']);
+    const s = mk();
+    await s.setMeta('dupok', ['looks|look']);
+    await s.applySnapshot(m);
+    expect((await s.getMeta('dupok', [])).sort()).toEqual(['glasses|glass', 'looks|look', 'manners|manner']);
+    expect((await s.snapshot()).dupok.length).toBe(3);
+  });
+  test('sameWordIn: glasses 는 glass 로 접지 않는다', () => {
+    const w = (id, word) => ({ id, lang: 'en', word });
+    expect(sameWordIn('glasses', [w('2', 'glass')])).toBeNull();
+    expect(sameWordIn('glasses', [w('1', 'glasses')])?.id).toBe('1');
+    expect(sameWordIn('works', [w('3', 'work')])?.id).toBe('3');
+    expect(findDupes([w('4', 'works'), w('3', 'work')])[0].differ).toBe(true);
+  });
   test('mergeInto: 뜻·문장·횟수 합산, 뒤쪽 삭제', async () => {
     const s = mk();
     const a = await s.saveWord({ lang: 'en', word: 'look', meaning: '보다', sentence: 'Look.' });

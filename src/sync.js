@@ -19,6 +19,7 @@ export function normalize(doc) {
     log: doc.log || {},
     pos: doc.pos || {},
     tomb: doc.tomb || {},
+    dupok: [...new Set(doc.dupok || [])].sort(),
   };
 }
 
@@ -82,7 +83,7 @@ export function mergeDocs(a, b, now = Date.now()) {
   for (const k of Object.keys(pos)) if ((a.pos[k] && a.pos[k].d) || (b.pos[k] && b.pos[k].d)) pos[k] = { ...pos[k], d: 1 };
   for (const k of Object.keys(pos)) if (!texts.has(k)) delete pos[k];
 
-  return normalize({ words: [...words.values()], texts: [...texts.values()], log, pos, tomb });
+  return normalize({ words: [...words.values()], texts: [...texts.values()], log, pos, tomb, dupok: [...a.dupok, ...b.dupok] });
 }
 
 export class SyncError extends Error {

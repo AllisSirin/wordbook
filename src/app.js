@@ -1,7 +1,7 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { sameWordIn, findDupes } from './dupes.js';
+import { sameWordIn, findDupes, hasOwnMeaning, pairKey } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
@@ -1004,7 +1004,7 @@ function buildLookupSheet(ctx, data) {
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
-    const base = same ? same.word : lang === 'en' && !ctx.multi ? await baseOf(phrase) : phrase.toLowerCase();
+    const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
     const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
   };
@@ -1012,7 +1012,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const anchor = firstVisible();
     const asRef = lkRef();
@@ -1648,14 +1648,20 @@ async function renderWords() {
 /* ---------- names to look up later ---------- */
 let fetching = false;
 let phBusy = false;
-function paintTools(words) {
-  const dup = findDupes(words);
+// Pairs the person said are two different words (like "glasses" and "glass") are kept in meta and never shown again.
+const dupOk = async () => new Set(await store.getMeta('dupok', []));
+async function paintDupNote(words) {
+  const dup = findDupes(words, await dupOk());
   const box = $('w-dup');
   box.hidden = !dup.length;
-  if (dup.length) {
-    box.innerHTML = `<span class="muted">${dup.length} word${dup.length === 1 ? '' : 's'} saved twice in different forms</span><button id="dup-open">Review</button>`;
-    box.dataset.n = dup.length;
-  }
+  if (!dup.length) return;
+  const odd = dup.filter((p) => p.differ).length;
+  const sure = dup.length - odd;
+  const s = (n) => (n === 1 ? '' : 's');
+  box.innerHTML = `<span class="muted">${sure ? `${sure} word${s(sure)} saved twice in different forms${odd ? `, ${odd} more to check` : ''}` : `${odd} pair${s(odd)} of similar words to check`}</span><button id="dup-open">Review</button>`;
+}
+function paintTools(words) {
+  paintDupNote(words);
   const tidy = words.filter((w) => w.meaning && tidyMeaning(w.meaning) !== w.meaning);
   const tb = $('w-tidy');
   tb.hidden = !tidy.length;
@@ -1707,14 +1713,28 @@ $('w-ph').addEventListener('click', async (e) => {
 });
 $('w-dup').addEventListener('click', async (e) => {
   const words = await store.words();
-  const pairs = findDupes(words);
+  const pairs = findDupes(words, await dupOk());
   const row = e.target.closest('[data-merge]');
-  if (e.target.closest('#dup-open')) {
-    $('w-dup').innerHTML = `<div class="dups">${pairs.map((p) => `<div class="dup"><span><b>${esc(p.drop.word)}</b> → <b>${esc(p.keep.word)}</b><span class="s"> ${esc((p.drop.meaning || 'not looked up yet').slice(0, 60))} | ${esc((p.keep.meaning || 'not looked up yet').slice(0, 60))}</span></span><button data-merge="${p.drop.id}">Join</button></div>`).join('')}</div><div class="row"><button id="dup-all" class="primary">Join all ${pairs.length}</button><button id="dup-close">Close</button></div>`;
-    return;
+  const both = e.target.closest('[data-both]');
+  const paintList = () => {
+    const one = (p) => `<div class="dup"><span><b>${esc(p.drop.word)}</b> → <b>${esc(p.keep.word)}</b><span class="s"> ${esc((p.drop.meaning || 'not looked up yet').slice(0, 60))} | ${esc((p.keep.meaning || 'not looked up yet').slice(0, 60))}</span></span><span class="row"><button data-merge="${p.drop.id}">Join</button>${p.differ ? `<button data-both="${p.drop.id}">Keep both</button>` : ''}</span></div>`;
+    const sure = pairs.filter((p) => !p.differ), odd = pairs.filter((p) => p.differ);
+    $('w-dup').innerHTML = `<div class="dups">${sure.map(one).join('')}${odd.length ? `<p class="muted">The meanings differ, so these may be different words, like glass and glasses.</p>${odd.map(one).join('')}` : ''}</div><div class="row">${sure.length ? `<button id="dup-all" class="primary">Join all ${sure.length}</button>` : ''}<button id="dup-close">Close</button></div>`;
+  };
+  if (e.target.closest('#dup-open')) return paintList();
+  if (e.target.closest('#dup-close')) { $('w-dup').innerHTML = ''; return renderWords(); }
+  if (both) {
+    const p = pairs.find((x) => x.drop.id === both.dataset.both);
+    if (!p) return;
+    const ok = await dupOk();
+    ok.add(pairKey(p));
+    await store.setMeta('dupok', [...ok]);
+    toast(`Kept ${p.drop.word} and ${p.keep.word} as two words.`);
+    pairs.splice(pairs.indexOf(p), 1);
+    if (!pairs.length) { $('w-dup').innerHTML = ''; return renderWords(); }
+    return paintList();
   }
-  if (e.target.closest('#dup-close')) return renderWords();
-  const todoPairs = row ? pairs.filter((p) => p.drop.id === row.dataset.merge) : e.target.closest('#dup-all') ? pairs : [];
+  const todoPairs = row ? pairs.filter((p) => p.drop.id === row.dataset.merge) : e.target.closest('#dup-all') ? pairs.filter((p) => !p.differ) : [];
   if (!todoPairs.length) return;
   if (!row && !confirm(`Join ${todoPairs.length} pairs? The meanings, sentences and counts of each pair are combined into the base word. Back up first in Settings if you like.`)) return;
   for (const p of todoPairs) await store.mergeInto(p.keep.id, p.drop.id);
