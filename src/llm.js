@@ -90,7 +90,8 @@ async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
   if (res.status === 400 && body.generationConfig?.thinkingConfig) {
     let msg = '';
     try { msg = (await res.clone().json())?.error?.message || ''; } catch {}
-    if (/think/i.test(msg)) {
+    // Some models refuse a thinking budget of 0 with only "invalid argument": retry without it.
+    if (!/api key/i.test(msg)) {
       const { thinkingConfig, ...rest } = body.generationConfig;
       res = await send({ ...body, generationConfig: rest });
     }

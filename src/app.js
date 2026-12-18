@@ -845,20 +845,40 @@ async function drillInto(out, w, { again = false } = {}) {
   const canAsk = hasKey(state.settings) && navigator.onLine;
   if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
   if (w.drill && !again && !(w.drillStale && canAsk)) { out.innerHTML = renderMd(w.drill); return true; }
-  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
-  if (!hasKey(state.settings)) {
-    out.innerHTML = `<p>No explanation saved yet. Add an AI key in Settings to get one here, or copy the question and ask an AI.</p><button data-drillcopy>${ic('qcopy')}<span>Copy question</span></button>`;
-    out.querySelector('[data-drillcopy]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied.'); } catch { toast('Could not copy.'); } };
-    return false;
-  }
+  if (!hasKey(state.settings)) { pasteDrill(out, w, 'No explanation saved yet. Ask an AI yourself and paste the answer here.'); return false; }
   if (!navigator.onLine) { out.textContent = 'You are offline, and no explanation is saved for this sentence yet.'; return false; }
-  const t = await streamInto(out, prompt);
-  if (!t.trim()) return false;
+  const t = await streamInto(out, drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
+  if (!t.trim()) { pasteDrill(out, w, `${out.textContent} You can ask an AI yourself and paste the answer here.`); return false; }
+  await keepDrill(w, t);
+  return true;
+}
+
+async function keepDrill(w, t) {
   const cur = (await store.words()).find((x) => x.id === w.id);
   if (cur) { cur.drill = t; delete cur.drillStale; await store.updateWord(cur); }
   w.drill = t;
   delete w.drillStale;
-  return true;
+}
+
+// When the AI here cannot answer: copy the same question, ask any AI, and paste its answer to keep it.
+function pasteDrill(out, w, msg) {
+  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
+  out.hidden = false;
+  out.classList.add('md');
+  out.innerHTML = `<p>${esc(msg)}</p>
+    <div class="row wrap"><button data-dq>${ic('qcopy')}<span>Copy question</span></button>${state.settings.ai ? `<button data-dgo>${ic('sparkle')}<span>Open AI</span></button>` : ''}</div>
+    <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(w.drill || '')}</textarea>
+    <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
+  out.querySelector('[data-dq]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it into any AI.'); } catch { toast('Could not copy.'); } };
+  const go = out.querySelector('[data-dgo]');
+  if (go) go.onclick = () => sendToAi(prompt);
+  out.querySelector('[data-ds]').onclick = async () => {
+    const t = out.querySelector('[data-dt]').value.trim();
+    if (!t) return toast('Paste the answer first.');
+    await keepDrill(w, t);
+    out.innerHTML = renderMd(t);
+    toast('Saved. It opens here and in review from now on.');
+  };
 }
 
 function openAsk({ text, index, mode = 'grammar' }) {
@@ -1572,7 +1592,7 @@ const wordLi = (w) => {
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><button data-act="redrill" class="sm-btn">Ask again</button></details>` : ''}
+    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="acts2"><button data-act="redrill">Ask again</button><button data-act="pastedrill">Paste an answer</button></div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
@@ -1798,6 +1818,7 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
+  if (btn.dataset.act === 'pastedrill') return pasteDrill(btn.closest('details.drill').querySelector('.md'), w, 'Paste a new answer to replace the saved one.');
   if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill') {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');
