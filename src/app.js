@@ -1,8 +1,9 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
+import { dictMeta, importDict, removeDict, dictSupported } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
-import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech } from './speech.js';
 import { renderMd } from './md.js';
@@ -757,7 +758,7 @@ async function openLookup({ phrase, index, todo = false }) {
     data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && w.word === phrase.toLowerCase()) : (await store.words()).find((w) => w.lang === 'en' && forms.includes(w.word));
     if (alive()) paintLookup(ctx, data);
   })();
-  const dictP = multi ? translateGoogle(phrase, 'en', 'ko').then((ko) => ({ ok: false, error: 'phrase', ko })) : lookup(phrase, 'en');
+  const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
   dictP
     .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); paintLookup(ctx, data); } })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } });
@@ -995,6 +996,7 @@ function paintLookup(ctx, data) {
   if (data.ai?.note) st += ` ${data.ai.note}`;
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
   if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
+  if (data.dictDone && !data.ko && !data.ai && !navigator.onLine && data.cands.length) st = 'No Korean meaning offline. Read the English meaning, then write your own or tap Later. ' + st;
   $('lk-retry').hidden = !koMissing || !navigator.onLine;
   $('lk-ref').hidden = !lkRef() || !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the topic…';
@@ -1975,6 +1977,36 @@ $('off-clear').addEventListener('click', async () => {
   paintOffInfo();
   toast('Cleared.');
 });
+async function paintDictInfo(msg = '') {
+  const el = $('dict-info');
+  if (!el) return;
+  const m = await dictMeta();
+  el.textContent = msg || (m ? `Installed: ${m.n.toLocaleString()} entries, ${(m.size / 1048576).toFixed(0)} MB.` : dictSupported() ? 'Not installed.' : 'This browser cannot use a dictionary file.');
+  $('dict-remove').hidden = !m;
+  $('dict-import').textContent = m ? 'Replace dictionary' : 'Import dictionary';
+}
+$('dict-import').addEventListener('click', () => $('dict-file').click());
+$('dict-file').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (!dictSupported()) return paintDictInfo('This browser cannot use a dictionary file.');
+  $('dict-import').disabled = true;
+  try {
+    await importDict(f, (p) => { $('dict-info').textContent = `Importing… ${Math.round(p * 100)}%`; });
+    await paintDictInfo();
+    toast('Dictionary ready.');
+  } catch (err) {
+    await paintDictInfo(err.message === 'format' ? 'This is not a dictionary file for this app.' : 'Could not import. Free some space and try again.');
+  }
+  $('dict-import').disabled = false;
+});
+$('dict-remove').addEventListener('click', async () => {
+  if (!confirm('Remove the dictionary file from this device?')) return;
+  await removeDict();
+  paintDictInfo();
+});
+paintDictInfo();
 function paintOnline() { $('offline-bar').hidden = navigator.onLine; }
 window.addEventListener('online', paintOnline);
 window.addEventListener('offline', paintOnline);

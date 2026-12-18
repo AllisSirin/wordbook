@@ -1,5 +1,6 @@
 import { candidates, baseForms } from './lemma.js';
 import { cget, cset, isOffline } from './offline.js';
+import { dictLookup } from './kdict.js';
 
 const DAY = 864e5;
 const useCache = (fetchFn, o) => (o && o.cache !== undefined ? !!o.cache : fetchFn === fetch);
@@ -169,9 +170,22 @@ const stored = async (key, ttl, use, go) => {
   return hit ? hit.v : out;
 };
 
-export function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
+// The dictionary file on this device answers first. It is complete when it has a Korean meaning;
+// otherwise the Korean meaning is asked of the web, and the file's English meanings fill in when that fails.
+export async function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
   const google = opts.google !== false;
-  return stored(`en:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google }));
+  const d = opts.dict === false ? null : await dictLookup(raw).catch(() => null);
+  if (d && (d.ko || !google || isOffline())) return d;
+  const r = await stored(`en:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google }));
+  if (d && !(r && r.ok && r.senses && r.senses.length)) return r && r.ok && r.ko ? { ...d, ko: r.ko } : d;
+  return r;
+}
+
+export async function lookupPhrase(phrase, fetchFn = fetch) {
+  const d = await dictLookup(phrase).catch(() => null);
+  if (d && d.ko) return d;
+  const ko = await translateGoogle(phrase, 'en', 'ko', fetchFn);
+  return d ? { ...d, ko } : { ok: false, error: 'phrase', ko };
 }
 async function lookupEnglishNet(raw, fetchFn, { google }) {
   const tried = [];

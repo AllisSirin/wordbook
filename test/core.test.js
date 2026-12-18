@@ -949,3 +949,30 @@ describe('candidate tags', () => {
     expect(['Wiki · en', 'Wiki · ko · closest'].map(tagOf)).toEqual(['Wiki', 'Wiki']);
   });
 });
+
+describe('dictionary file', () => {
+  const { deflateSync } = require('node:zlib');
+  const { parseK, parseEn, readEntry, findEntries, dictLookup } = require('../src/kdict.js');
+  const kBody = 'K) quick·ly [kwíkli]\n－ adv. 빨리, 서둘러, 신속히(rapidly)\nㆍ arrive ∼ 곧 도착하다.\nO) quick·ly  [ˈkwɪkli]  adv\n1. fast\n　• She walked quickly away. \nThesaurus: x\nM) quickly adv\n1. at a fast speed';
+  const rows = [['look', 'K) look [luk]\n－ v.i.\n1 보다; 눈을 향하다.\n－v.t.\n1 ...을 찾다.\nO) look  [lʊk]  v\n1. I  to turn your eyes\n　• Look at me. '], ['quickly', kBody]];
+  const raw = rows.map(([l, b]) => l + '\x01' + b).join('\x00');
+  const meta = { blocks: [rows[0][0]] };
+  const reader = async () => deflateSync(Buffer.from(raw));
+  test('Korean words come from the numbered meanings, with notes removed', () => {
+    const k = parseK('K) quick·ly\n－ adv. 빨리, 서둘러, 신속히(rapidly)\nㆍ arrive ∼ 곧 도착하다.');
+    expect(k.groups).toEqual([{ pos: '부사', words: ['빨리', '서둘러', '신속히'] }]);
+    expect(k.example).toContain('arrive');
+  });
+  test('English meanings drop grammar codes and keep an example', () => {
+    const e = parseEn('O) look  [lʊk]  v\n1. I  to turn your eyes\n　• Look at me. \nThesaurus: x');
+    expect(e.phonetic).toBe('lʊk');
+    expect(e.senses[0]).toEqual({ pos: 'verb', def: 'to turn your eyes', example: 'Look at me.' });
+  });
+  test('looks a word up through its base form', async () => {
+    const r = await dictLookup('looked', { meta, reader });
+    expect(r.lemma).toBe('look');
+    expect(r.ko.groups[0].words).toEqual(['보다', '눈을 향하다', '찾다']);
+    expect(await dictLookup('zzzz', { meta, reader })).toBeNull();
+    expect((await findEntries('quickly', { meta, reader }))[0].label).toBe('quickly');
+  });
+});
