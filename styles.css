@@ -328,3 +328,5 @@ input.big { font-size: 18px; padding: 6px 12px; }
 #edit-form .imgres img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #edit-form .imgres .more, #edit-form .imgres .muted { grid-column: 1 / -1; font-size: 13px; }
 #edit-form .imgres .more { color: var(--accent); }
+#edit-form .photo-row .btn { min-height: 34px; padding: 4px 12px; font-size: 14px; color: var(--fg); }
+#edit-form .photo-row .btn.danger { color: var(--danger, #c92a2a); }
