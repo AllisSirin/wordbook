@@ -1074,9 +1074,14 @@ function editWord(w, li) {
       const oldKey = w.key;
       const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
       if (nw && nw !== w.word) { await store.tombstone('w:' + w.key); w.word = nw.toLowerCase(); w.key = wordKey(w.lang, w.word); w.surface = nw; }
-      w.meaning = $('ed-meaning').value.trim();
+      const nm = $('ed-meaning').value.trim();
+      if (!nm && w.meaning && w.kind !== 'sent') {
+        if (!confirm(`The meaning is empty. Delete “${w.word}”?\nCancel keeps editing.`)) return;
+        await store.deleteWord(w.id);
+        return done(true);
+      }
+      w.meaning = nm;
       if (w.meaning && w.pending) { w.pending = false; delete w.found; }
-      else if (!w.meaning && w.kind !== 'sent') w.pending = true;
       w.book = pickerValue('ed-book') || null;
       if (w.lang !== 'ko') w.chapter = $('ed-chap').value.trim() || null;
       delete w.group;
