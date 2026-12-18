@@ -141,6 +141,12 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .list li .wf .place { display: block; flex: 0 1 auto; min-width: 0; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .list li .wf > .s { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list li .wf .acts { flex: none; margin: 0 0 0 auto; }
+/* on a wide screen the buttons sit at the top right, beside the word, instead of on a row of their own */
+@media (min-width: 600px) {
+  .list li:has(> .wf) { position: relative; min-height: 58px; padding-right: 224px; }
+  .list li .wf .acts { position: absolute; top: 12px; right: 12px; }
+  .list li .wf:not(:has(> :not(.acts))) { margin: 0; }
+}
 .list li .wb .thumb { margin: 2px 0 4px 10px; }
 .list li .wb::after { content: ""; display: block; clear: both; }
 .thumb { float: right; width: 56px; height: 56px; margin: 0 0 6px 8px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; }
