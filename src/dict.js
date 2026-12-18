@@ -1,6 +1,7 @@
 import { candidates, baseForms } from './lemma.js';
 import { cget, cset, isOffline } from './offline.js';
 import { dictLookup } from './kdict.js';
+import { normPos } from './pos.js';
 
 const DAY = 864e5;
 const useCache = (fetchFn, o) => (o && o.cache !== undefined ? !!o.cache : fetchFn === fetch);
@@ -122,7 +123,7 @@ export function parseGoogle(json) {
 export function koMeaning(ko, perPos = 3, maxPos = 3) {
   if (!ko) return '';
   if (!ko.groups.length) return ko.text;
-  const parts = ko.groups.slice(0, maxPos).map((g) => `${g.pos ? '[' + g.pos + '] ' : ''}${g.words.slice(0, perPos).join(', ')}`);
+  const parts = ko.groups.slice(0, maxPos).map((g) => `${g.pos ? (normPos(g.pos) || g.pos) + ' ' : ''}${g.words.slice(0, perPos).join(', ')}`);
   return parts.join(' · ');
 }
 

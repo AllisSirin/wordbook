@@ -295,7 +295,7 @@ describe('google gtx 영한', () => {
     const p = parseGoogle(g);
     expect(p.text).toBe('달리다');
     expect(p.groups[0]).toEqual({ pos: '명사', words: ['달리기', '연속', '득점', '조업', 'x', 'y'] });
-    expect(koMeaning(p)).toBe('[명사] 달리기, 연속, 득점 · [동사] 달리다, 운영하다');
+    expect(koMeaning(p)).toBe('n. 달리기, 연속, 득점 · v. 달리다, 운영하다');
     expect(koMeaning(parseGoogle([[['안녕', 'hi']]]))).toBe('안녕');
     expect(parseGoogle(null)).toBeNull();
     expect(koMeaning(null)).toBe('');
