@@ -512,6 +512,17 @@ function gapKind(tokens, hits, i) {
   return bestKind(a.filter((x) => b.some((y) => y.id === x.id)).map((x) => x.kind));
 }
 const KCLS = { word: ' known', topic: ' topic', pend: ' pend', sent: ' sent', foc: ' foc' };
+// A saved sentence is drawn as a line under it, also under the saved words inside it, whose own color wins.
+const SENTK = new Set(['sent', 'foc']);
+const wordIns = (hits, i) => (hits.get(i) || []).some((h) => SENTK.has(h.kind));
+function gapIns(tokens, hits, i) {
+  let p = i - 1, n = i + 1;
+  while (p >= 0 && tokens[p].type !== 'word') p--;
+  while (n < tokens.length && tokens[n].type !== 'word') n++;
+  const a = hits.get(p) || [], b = hits.get(n) || [];
+  return a.some((x) => SENTK.has(x.kind) && b.some((y) => y.id === x.id));
+}
+const kcls = (kind, ins) => (KCLS[kind] || '') + (ins && !SENTK.has(kind) ? ' ins' : '');
 const TAIL = /^[.,!?;:…"'”’)\]]+/;
 function tailKind(tokens, hits, i) {
   let p = i - 1;
@@ -528,7 +539,7 @@ function gapHtml(tokens, hits, i) {
   const m = TAIL.exec(t);
   const tk = m ? tailKind(tokens, hits, i) : '';
   const head = m ? `<span class="gp${KCLS[tk] || ''}">${esc(m[0])}</span>` : '';
-  return `<span class="g${KCLS[gapKind(tokens, hits, i)] || ''}" data-t="${i}">${head}${esc(m ? t.slice(m[0].length) : t)}</span>`;
+  return `<span class="g${kcls(gapKind(tokens, hits, i), gapIns(tokens, hits, i))}" data-t="${i}">${head}${esc(m ? t.slice(m[0].length) : t)}</span>`;
 }
 
 function renderReader() {
@@ -537,7 +548,7 @@ function renderReader() {
   const html = tokens
     .map((tk, i) =>
       tk.type === 'word'
-        ? `<span class="w${KCLS[wordKind(tk, hits, i)] || ''}" data-start="${tk.start}">${esc(tk.text)}</span>`
+        ? `<span class="w${kcls(wordKind(tk, hits, i), wordIns(hits, i))}" data-start="${tk.start}">${esc(tk.text)}</span>`
         : gapHtml(tokens, hits, i),
     )
     .join('');
@@ -582,13 +593,13 @@ function refreshKnown() {
   const tokens = tokenize(state.text.body);
   const hits = phraseHits(tokens);
   let k = 0;
-  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); el.classList.toggle('foc', kind === 'foc'); el.classList.toggle('topic', kind === 'topic'); };
-  tokens.forEach((tk, i) => { if (tk.type === 'word') paint(state.ws[k++], wordKind(tk, hits, i)); });
+  const paint = (el, kind, ins = false) => { if (!el) return; el.classList.toggle('ins', ins && !SENTK.has(kind)); el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); el.classList.toggle('foc', kind === 'foc'); el.classList.toggle('topic', kind === 'topic'); };
+  tokens.forEach((tk, i) => { if (tk.type === 'word') paint(state.ws[k++], wordKind(tk, hits, i), wordIns(hits, i)); });
   let g = 0;
   tokens.forEach((tk, i) => {
     if (tk.type === 'word') return;
     const el = state.gs[g++];
-    paint(el, gapKind(tokens, hits, i));
+    paint(el, gapKind(tokens, hits, i), gapIns(tokens, hits, i));
     const gp = el && el.querySelector('.gp');
     if (gp) paint(gp, tailKind(tokens, hits, i));
   });
@@ -1655,7 +1666,7 @@ const wordLi = (w) => {
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    sent ? (w.drill ? iconBtn('sparkle', 'Break it down', 'data-act="drill"', 'sm') : '') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
+    sent ? iconBtn('sparkle', w.drill ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
@@ -1665,8 +1676,8 @@ const wordLi = (w) => {
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${hasKey(state.settings) ? toolBtn('refresh', 'Ask again', 'data-act="redrill"') : ''}${toolBtn('qcopy', 'Copy question', 'data-act="dq"')}${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
-    ${sent && !w.drill ? `<div class="sent tr-out"><div class="s">No explanation yet.</div><div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-act="redrill"') : ''}${toolBtn('qcopy', 'Copy question', 'data-act="dq"')}</div></div>` : ''}
+    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && !w.drill ? '<div class="s">No explanation yet.</div>' : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
@@ -1920,6 +1931,8 @@ $('w-list').addEventListener('click', async (e) => {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');
     if (btn.dataset.act === 'drill' && saved) { saved.open = !saved.open; return; }
+    if (btn.dataset.act === 'redrill' && !hasKey(state.settings)) return toast('Add an AI key in Settings to ask here, or use Copy question.');
+    if (saved) saved.open = true;
     btn.disabled = true;
     let out = saved ? saved.querySelector('.md') : li.querySelector('.tr-out');
     if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.wf').before(out); }

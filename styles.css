@@ -7,10 +7,10 @@
 /* ---------- tokens and page ---------- */
 :root {
   --bg: #fbfbfd; --fg: #1c2030; --muted: #667085; --line: #e3e6ee; --card: #ffffff;
-  --accent: #3b5bdb; --accent-fg: #ffffff; --known: #fff3bf; --pend: #ffd8a8; --sentc: #c3f0ca; --focc: #7fd69a; --topc: #e5d0ff; --sel: #dbe4ff; --bad: #c92a2a; --good: #2b8a3e;
+  --accent: #3b5bdb; --accent-fg: #ffffff; --known: #fff394; --pend: #ffdfb5; --pendl: #cc4e00; --sentl: #30a46c; --focc: #d6f1df; --topc: #fbdcef; --sel: #dbe4ff; --bad: #c92a2a; --good: #2b8a3e;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14161d; --fg: #e8eaf2; --muted: #9aa3b5; --line: #2b2f3c; --card: #1c1f29; --accent: #748ffc; --accent-fg: #11131a; --known: #4a4220; --pend: #6b4318; --sentc: #1f4a2c; --focc: #2f7a45; --topc: #54367a; --sel: #2c3a6b; --bad: #ff8787; --good: #69db7c; }
+  :root { --bg: #14161d; --fg: #e8eaf2; --muted: #9aa3b5; --line: #2b2f3c; --card: #1c1f29; --accent: #748ffc; --accent-fg: #11131a; --known: #433500; --pend: #462100; --pendl: #ffa057; --sentl: #3dd68c; --focc: #113b29; --topc: #591c47; --sel: #2c3a6b; --bad: #ff8787; --good: #69db7c; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -193,12 +193,13 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .w:hover, .w.on { background: var(--sel); }
 .w.known, .g.known, .gp.known { background: var(--known); }
 .w.pend, .g.pend, .gp.pend { background: var(--pend); }
-.w.pend { text-decoration: underline dashed; text-underline-offset: 3px; }
-.w.sent, .g.sent, .gp.sent { background: var(--sentc); }
+.w.pend { text-decoration: underline dashed var(--pendl); text-underline-offset: 3px; }
+/* A saved sentence is a line under it, so the saved words inside it keep their own color. */
+.w.sent, .g.sent, .gp.sent, .w.foc, .g.foc, .gp.foc, .w.ins, .g.ins { box-shadow: inset 0 -2px 0 var(--sentl); }
 .w.sent, .w.pend.sent { border-radius: 0; }
 .w.topic, .g.topic, .gp.topic { background: var(--topc); }
 .w.foc, .g.foc, .gp.foc { background: var(--focc); }
-.w.foc { text-decoration: underline; text-underline-offset: 3px; }
+
 .pv { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pv span { padding: 2px 10px; font-size: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; }
 .pvw { margin-top: 8px; font-size: 14px; }
