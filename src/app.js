@@ -133,9 +133,13 @@ async function saveSentence(sentence, focus, note = '') {
   const q = String(note || '').trim();
   let dirty = false;
   if (f && f !== clean && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); dirty = true; }
-  if (q && !(w.note || '').includes(q)) { w.note = w.note ? `${w.note}\n${q}` : q; dirty = true; }
+  const newPart = f && f !== clean && dirty;
+  const newQ = q && !(w.note || '').split('\n').includes(q);
+  if (newQ) { w.note = w.note ? `${w.note}\n${q}` : q; dirty = true; }
+  // The saved explanation does not cover a new part or question: it is kept, and asked again when the AI is next reachable.
+  if (dirty && w.drill) w.drillStale = true;
   if (dirty) await store.updateWord(w);
-  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : f && f !== clean ? 'Sentence already saved. Marked this part too.' : 'This sentence is already saved.');
+  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
   await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
 }
 function openSheet(html) {
@@ -838,7 +842,9 @@ async function streamInto(out, prompt) {
 async function drillInto(out, w, { again = false } = {}) {
   out.hidden = false;
   out.classList.add('md');
-  if (w.drill && !again) { out.innerHTML = renderMd(w.drill); return true; }
+  const canAsk = hasKey(state.settings) && navigator.onLine;
+  if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
+  if (w.drill && !again && !(w.drillStale && canAsk)) { out.innerHTML = renderMd(w.drill); return true; }
   const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
   if (!hasKey(state.settings)) {
     out.innerHTML = `<p>No explanation saved yet. Add an AI key in Settings to get one here, or copy the question and ask an AI.</p><button data-drillcopy>${ic('qcopy')}<span>Copy question</span></button>`;
@@ -849,8 +855,9 @@ async function drillInto(out, w, { again = false } = {}) {
   const t = await streamInto(out, prompt);
   if (!t.trim()) return false;
   const cur = (await store.words()).find((x) => x.id === w.id);
-  if (cur) { cur.drill = t; await store.updateWord(cur); }
+  if (cur) { cur.drill = t; delete cur.drillStale; await store.updateWord(cur); }
   w.drill = t;
+  delete w.drillStale;
   return true;
 }
 
@@ -1050,13 +1057,17 @@ function paintFull(full) {
   el.dataset.k = key;
   el.open = true;
   const body = $('lk-full-body');
-  const paint = () => { body.innerHTML = fullHtml(full, localStorage.getItem('wb-ftab') || ''); };
-  paint();
+  let last = '';
+  try { last = localStorage.getItem('wb-ftab') || ''; } catch {}
+  const paint = (want) => { body.innerHTML = fullHtml(full, want); };
+  paint(last);
   body.onclick = (e) => {
     const b = e.target.closest('[data-ftab]');
     if (!b) return;
-    const t = tabsOf(full).tabs[+b.dataset.ftab];
-    if (t) { localStorage.setItem('wb-ftab', t.tag); paint(); }
+    const i = +b.dataset.ftab, t = tabsOf(full).tabs[i];
+    if (!t) return;
+    try { localStorage.setItem('wb-ftab', t.tag); } catch {}
+    paint(i);
   };
 }
 
@@ -2109,6 +2120,7 @@ function sentCard(card) {
   $('r-show').onclick = async () => {
     $('r-show').disabled = true;
     await drillInto($('r-drill'), card);
+    if (state.session !== s || s.cur.card !== card) return;
     $('r-show').hidden = true;
     const pv = previewIntervals(card.srs);
     const wrap = document.createElement('div');

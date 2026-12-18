@@ -31,12 +31,15 @@ export function tabsOf(full) {
   return { top, tabs };
 }
 
+// `want` is a tab number, or a dictionary letter (its first entry opens).
 export function fullHtml(full, want = '') {
   const { top, tabs } = tabsOf(full);
-  const i = Math.max(0, tabs.findIndex((t) => t.tag === want));
+  const i = typeof want === 'number' ? (tabs[want] ? want : 0) : Math.max(0, tabs.findIndex((t) => t.tag === want));
+  const seen = {};
+  const label = (t) => { const b = SHORT[t.tag] || t.name || 'Entry'; seen[b] = (seen[b] || 0) + 1; return seen[b] > 1 ? `${b} ${seen[b]}` : b; };
   const cur = tabs[i];
   const chips = tabs.length > 1
-    ? `<div class="f-tabs" role="tablist">${tabs.map((t, j) => `<button type="button" class="chip${j === i ? ' on' : ''}" role="tab" aria-selected="${j === i}" data-ftab="${j}" title="${esc(t.name || '')}">${esc(SHORT[t.tag] || t.name || 'Entry')}</button>`).join('')}</div>`
+    ? `<div class="f-tabs" role="tablist">${tabs.map((t, j) => `<button type="button" class="chip${j === i ? ' on' : ''}" role="tab" aria-selected="${j === i}" data-ftab="${j}" title="${esc(t.name || '')}">${esc(label(t))}</button>`).join('')}</div>`
     : '';
   const head = top.length ? `<div class="f-top">${top.map((t) => esc(t)).join('<br>')}</div>` : '';
   return `${head}${chips}${cur ? `<div class="f-body">${entryHtml(cur.text)}</div>` : ''}`;

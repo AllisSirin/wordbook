@@ -28,4 +28,7 @@ test('one tab per dictionary, the wanted one open, unknown falls back to the fir
   expect(a).not.toContain('보다');
   expect(fullHtml(full, 'Z')).toContain('보다');
   expect(fullHtml([full[1]])).not.toContain('f-tabs');
+  const two = [full[2], { tag: 'O', name: 'Oxford', text: 'look n\n1. an act of looking' }];
+  expect(fullHtml(two, 1)).toContain('an act of looking');
+  expect(fullHtml(two, 1)).toContain('>Oxford 2<');
 });
