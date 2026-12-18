@@ -976,3 +976,11 @@ describe('dictionary file', () => {
     expect((await findEntries('quickly', { meta, reader }))[0].label).toBe('quickly');
   });
 });
+
+describe('review meanings', () => {
+  test('a long meaning is shown whole, never cut', () => {
+    const { shortMeaning } = require('../src/quiz.js');
+    const m = '가'.repeat(150);
+    expect(shortMeaning(m)).toBe(m);
+  });
+});

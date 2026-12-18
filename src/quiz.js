@@ -56,7 +56,7 @@ function pickDistractors(card, all, key, n, rng) {
 
 export function shortMeaning(m) {
   const s = String(m || '').trim();
-  return s.length > 90 ? s.slice(0, 88).trimEnd() + '…' : s;
+  return s;
 }
 
 export function availableTypes(card, all) {
