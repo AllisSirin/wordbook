@@ -1,4 +1,4 @@
-import { newCard } from './srs.js';
+import { newCard, dayKey } from './srs.js';
 import { normPos } from './pos.js';
 
 export function memoryBackend() {
@@ -50,6 +50,10 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 export function wordKey(lang, word) {
   return lang + ':' + String(word).toLowerCase().trim();
 }
+
+const ts = (r) => (r && (r.updatedAt || r.createdAt)) || 0;
+export const bookOf = (w, bookByText = {}) => w.book === null ? '' : w.book || bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
+export const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
 
 export function createStore(backend, now = () => Date.now()) {
   return {
@@ -194,16 +198,35 @@ export function createStore(backend, now = () => Date.now()) {
       };
     },
 
-    async applySnapshot(doc) {
+    // `base` is the snapshot `doc` was merged from. Anything written here after it was taken is kept.
+    async applySnapshot(doc, base = null) {
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const tomb = { ...(doc.tomb || {}) };
+      if (base) {
+        const cur = await this.getMeta('tomb', {});
+        for (const [k, t] of Object.entries(cur)) if (t !== (base.tomb || {})[k]) tomb[k] = Math.max(tomb[k] || 0, t);
+      }
+      const keys = new Set(doc.words.map((w) => w.key));
       for (const [store, list] of [['words', doc.words], ['texts', doc.texts]]) {
+        const tk = (r) => (store === 'words' ? 'w:' + r.key : 't:' + r.id);
         const have = new Map((await backend.all(store)).map((r) => [r.id, r]));
         const ids = new Set(list.map((r) => r.id));
-        for (const r of have.values()) if (!ids.has(r.id)) await backend.delete(store, r.id);
-        for (const r of list) if (!have.has(r.id) || !same(have.get(r.id), r)) await backend.put(store, r);
+        const known = base ? new Set((base[store] || []).map((r) => r.id)) : null;
+        for (const r of have.values()) {
+          if (ids.has(r.id) || (known && !known.has(r.id) && (tomb[tk(r)] || 0) < ts(r))) continue;
+          await backend.delete(store, r.id);
+          if (r.kind === 'ref' && !keys.has(r.key)) await backend.delete('meta', 'img:' + r.key).catch(() => {});
+        }
+        for (const r of list) {
+          const h = have.get(r.id);
+          if (h ? same(h, r) || (base && ts(h) > ts(r)) : (tomb[tk(r)] || 0) >= ts(r)) continue;
+          await backend.put(store, r);
+        }
       }
-      await this.setMeta('log', doc.log || {});
-      await this.setMeta('tomb', doc.tomb || {});
+      const log = await this.getMeta('log', {});
+      for (const [k, v] of Object.entries(doc.log || {})) log[k] = Math.max(log[k] || 0, v);
+      await this.setMeta('log', log);
+      await this.setMeta('tomb', tomb);
       const rd = (await this.getMeta('reading', null)) || { open: null, pos: {} };
       rd.pos = {};
       rd.at = {};
@@ -213,7 +236,6 @@ export function createStore(backend, now = () => Date.now()) {
     },
 
     async logReview(ts) {
-      const { dayKey } = await import('./srs.js');
       const log = await this.getMeta('log', {});
       const k = dayKey(ts);
       log[k] = (log[k] || 0) + 1;
@@ -223,7 +245,7 @@ export function createStore(backend, now = () => Date.now()) {
 
     async exportJson() {
       return JSON.stringify(
-        { version: 1, words: await backend.all('words'), texts: await backend.all('texts'), log: await this.getMeta('log', {}) },
+        { version: 1, words: await backend.all('words'), texts: await backend.all('texts'), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
         null,
         1,
       );
@@ -234,21 +256,39 @@ export function createStore(backend, now = () => Date.now()) {
       try { data = JSON.parse(str); } catch { throw new Error('Not a valid wordbook file.'); }
       if (!data || !Array.isArray(data.words)) throw new Error('Not a valid wordbook file.');
       const have = new Map((await backend.all('words')).map((w) => [w.key, w]));
+      const haveT = new Map((await backend.all('texts')).map((t) => [t.id, t]));
+      const tomb = await this.getMeta('tomb', {});
+      // A restore usually undoes a delete: a record its tombstone covers gets a new time, or the next sync deletes it again.
+      const revive = (r, k) => { if ((tomb[k] || 0) >= ts(r)) { r.updatedAt = now(); delete tomb[k]; } };
       let added = 0;
       let skipped = 0;
-      for (const w of data.words) {
-        if (!w.key || !w.word) { skipped++; continue; }
-        if (have.has(w.key)) { skipped++; continue; }
+      let texts = 0;
+      for (const w0 of data.words) {
+        if (!w0 || !w0.id || !w0.key || !w0.word) { skipped++; continue; }
+        if (have.has(w0.key)) { skipped++; continue; }
+        const w = { ...w0, meaning: w0.meaning || '', srs: w0.srs || newCard(now()), stats: w0.stats || { right: 0, wrong: 0 } };
+        revive(w, 'w:' + w.key);
         await backend.put('words', w);
+        have.set(w.key, w);
         added++;
       }
-      for (const t of data.texts || []) await backend.put('texts', t);
+      for (const t0 of data.texts || []) {
+        if (!t0 || !t0.id || typeof t0.body !== 'string') continue;
+        const cur = haveT.get(t0.id);
+        if (cur && ts(cur) >= ts(t0)) continue;
+        const t = { ...t0 };
+        if (!cur) revive(t, 't:' + t.id);
+        await backend.put('texts', t);
+        texts++;
+      }
+      await this.setMeta('tomb', tomb);
+      for (const [k, v] of Object.entries(data.pictures || {})) if (typeof v === 'string' && !(await this.getMeta('img:' + k, ''))) await this.setMeta('img:' + k, v);
       if (data.log) {
         const log = await this.getMeta('log', {});
         for (const [k, v] of Object.entries(data.log)) log[k] = Math.max(log[k] || 0, v);
         await this.setMeta('log', log);
       }
-      return { added, skipped };
+      return { added, skipped, texts };
     },
   };
 }
@@ -258,9 +298,9 @@ function csvCell(v) {
   return /[",\n\t]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
-export function toCsv(words) {
-  const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created', 'group'];
-  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, (Number.isFinite(+w.createdAt) && w.createdAt ? new Date(w.createdAt).toISOString().slice(0, 10) : ''), w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '']);
+export function toCsv(words, bookByText = {}) {
+  const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created', 'book', 'chapter'];
+  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, (Number.isFinite(+w.createdAt) && w.createdAt ? new Date(w.createdAt).toISOString().slice(0, 10) : ''), bookOf(w, bookByText), chapterOf(w)]);
   return '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 

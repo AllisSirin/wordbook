@@ -1,3 +1,5 @@
+import { inReview } from './srs.js';
+
 export function normalize(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
 }
@@ -48,15 +50,10 @@ function shuffle(arr, rng) {
 }
 
 function pickDistractors(card, all, key, n, rng) {
-  const pool = all.filter((w) => w.id !== card.id && w.lang === card.lang && w[key] && w[key] !== card[key]);
+  const pool = all.filter((w) => w.id !== card.id && w.lang === card.lang && inReview(w) && w[key] && w[key] !== card[key]);
   const seen = new Set();
   const uniq = pool.filter((w) => (seen.has(w[key]) ? false : seen.add(w[key])));
   return shuffle(uniq, rng).slice(0, n);
-}
-
-export function shortMeaning(m) {
-  const s = String(m || '').trim();
-  return s;
 }
 
 export function availableTypes(card, all) {
@@ -77,17 +74,17 @@ export function buildQuestion(card, all, type, rng = Math.random) {
     const pick = (fresh.length ? fresh : pool)[Math.floor(rng() * (fresh.length || pool.length))];
     const c = makeCloze(pick.text, formsOf(card));
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: c.text, hint: shortMeaning(card.meaning), answer: card.word, accept: [card.word, c.answer], options: opts.map((o) => o.word), sentence: pick.text, src: pick.src };
+    return { type: t, prompt: c.text, hint: card.meaning, answer: card.word, accept: [card.word, c.answer], options: opts.map((o) => o.word), sentence: pick.text, src: pick.src };
   }
   if (t === 'def2word') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: shortMeaning(card.meaning), answer: card.word, accept: [card.word], options: opts.map((o) => o.word) };
+    return { type: t, prompt: card.meaning, answer: card.word, accept: [card.word], options: opts.map((o) => o.word) };
   }
   if (t === 'word2def') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'meaning', 3, rng)], rng);
-    return { type: t, prompt: card.word, answer: shortMeaning(card.meaning), accept: [shortMeaning(card.meaning)], options: opts.map((o) => shortMeaning(o.meaning)) };
+    return { type: t, prompt: card.word, answer: card.meaning, accept: [card.meaning], options: opts.map((o) => o.meaning) };
   }
-  return { type: 'typing', prompt: shortMeaning(card.meaning), answer: card.word, accept: [card.word, card.surface].filter(Boolean), options: null };
+  return { type: 'typing', prompt: card.meaning, answer: card.word, accept: [card.word, card.surface].filter(Boolean), options: null };
 }
 
 export function isCorrect(q, given) {

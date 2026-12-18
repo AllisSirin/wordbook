@@ -32,6 +32,24 @@ function mergeSentences(w, other) {
   return extra.length ? { ...w, sentences: [...(w.sentences || []), ...extra] } : w;
 }
 
+// The newer record wins, but meanings are united (as store.mergeInto does) and each count keeps its larger value.
+function mergeWord(win, lose) {
+  let w = mergeSentences(win, lose);
+  const parts = (m) => String(m || '').split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
+  const have = parts(w.meaning);
+  const extra = parts(lose.meaning).filter((x) => !have.includes(x));
+  if (extra.length) {
+    w = { ...w, meaning: [...have, ...extra].join(' / ') };
+    if (w.pending) { w.pending = false; delete w.found; }
+  }
+  if (w.stats || lose.stats) {
+    const stats = { ...(lose.stats || {}), ...(w.stats || {}) };
+    for (const [k, v] of Object.entries(lose.stats || {})) if (typeof v === 'number') stats[k] = Math.max(stats[k] || 0, v);
+    if (stable(stats) !== stable(w.stats)) w = { ...w, stats };
+  }
+  return w;
+}
+
 export function mergeDocs(a, b, now = Date.now()) {
   a = normalize(a);
   b = normalize(b);
@@ -45,8 +63,8 @@ export function mergeDocs(a, b, now = Date.now()) {
     const mine = words.get(w.key);
     if (!mine) words.set(w.key, w);
     else {
-      const win = ts(w) > ts(mine) ? w : mine;
-      words.set(w.key, mergeSentences(win, win === w ? mine : w));
+      const win = ts(w) > ts(mine) || (ts(w) === ts(mine) && stable(w) > stable(mine)) ? w : mine;
+      words.set(w.key, mergeWord(win, win === w ? mine : w));
     }
   }
   const texts = new Map();
@@ -109,7 +127,10 @@ export async function pullGist(token, id, fetchFn = fetch) {
   if (!f) throw new SyncError('notfound', 'Sync file is missing in the gist.');
   let text = f.content;
   if (f.truncated || text == null) {
-    try { text = await (await fetchFn(f.raw_url)).text(); } catch { throw new SyncError('network', 'Could not reach GitHub. Check your internet.'); }
+    let res;
+    try { res = await fetchFn(f.raw_url); } catch { throw new SyncError('network', 'Could not reach GitHub. Check your internet.'); }
+    if (!res.ok) throw new SyncError('http', `GitHub error (${res.status}).`);
+    try { text = await res.text(); } catch { throw new SyncError('network', 'Could not reach GitHub. Check your internet.'); }
   }
   let doc;
   try { doc = JSON.parse(text); } catch { throw new SyncError('parse', 'Sync data is damaged.'); }
@@ -132,9 +153,11 @@ export async function runSync({ token, gistId, store, fetchFn = fetch, now = Dat
     return { gistId: id, pulled: false, pushed: true, created: true };
   }
   remote = await pullGist(token, id, fetchFn);
-  const merged = mergeDocs(local, remote, now);
-  const pulled = !sameDoc(local, merged);
-  if (pulled) await store.applySnapshot(merged);
+  // Words saved or graded while the pull was on its way are merged in again instead of being overwritten.
+  const fresh = await store.snapshot();
+  const merged = mergeDocs(fresh, mergeDocs(local, remote, now), now);
+  const pulled = !sameDoc(fresh, merged);
+  if (pulled) await store.applySnapshot(merged, fresh);
   const pushed = !sameDoc(remote, merged);
   if (pushed) await pushGist(token, id, merged, fetchFn);
   return { gistId: id, pulled, pushed, created: false };

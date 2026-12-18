@@ -1,4 +1,4 @@
-import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
+import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes } from './dupes.js';
@@ -1461,8 +1461,7 @@ $('ko-recent').addEventListener('click', async (e) => {
 });
 
 /* ---------- word list ---------- */
-const bookOf = (w) => w.book === null ? '' : w.book || state.bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
-const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
+const bookOf = (w) => bookIn(w, state.bookByText);
 function fillScope(bookSel, chapSel, words, status) {
   const books = new Map();
   for (const w of words) { const b = bookOf(w); books.set(b, (books.get(b) || 0) + 1); }
@@ -1857,7 +1856,7 @@ $('set-test').onclick = async () => {
   catch (e) { $('set-msg').textContent = e.message; }
 };
 $('x-json').onclick = async () => download(`wordbook-${dayKey(Date.now())}.json`, await store.exportJson(), 'application/json');
-$('x-csv').onclick = async () => download('wordbook.csv', toCsv(await store.words()), 'text/csv;charset=utf-8');
+$('x-csv').onclick = async () => download('wordbook.csv', toCsv(await store.words(), state.bookByText), 'text/csv;charset=utf-8');
 $('x-anki').onclick = async () => download('wordbook-anki.txt', toAnkiTsv(await store.words()), 'text/plain;charset=utf-8');
 $('x-import').onclick = () => $('x-file').click();
 $('x-file').onchange = async () => {
@@ -1865,7 +1864,7 @@ $('x-file').onchange = async () => {
   if (!f) return;
   try {
     const r = await store.importJson(await f.text());
-    toast(`${r.added} imported, ${r.skipped} skipped.`);
+    toast(`${r.added} imported, ${r.skipped} skipped${r.texts ? `, ${r.texts} text${r.texts === 1 ? '' : 's'} restored` : ''}.`);
     await refreshSaved();
     renderWords();
     refreshBadge();
@@ -1977,7 +1976,8 @@ async function ensureExamples(card) {
   })();
   await Promise.race([job, new Promise((r) => setTimeout(r, 4500))]);
   card.exTried = Date.now();
-  await store.updateWord(card).catch(() => {});
+  // Not an edit: keeping updatedAt as is lets a real edit on another device win the sync.
+  await store.backend.put('words', card).catch(() => {});
 }
 
 async function nextCard() {
@@ -2000,7 +2000,7 @@ async function nextCard() {
   if (!card) { s.queue.shift(); return nextCard(); }
   await ensureExamples(card);
   const q = buildQuestion(card, words, pickType(card, words));
-  if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.updateWord(card).catch(() => {}); }
+  if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.backend.put('words', card).catch(() => {}); }
   s.cur = { card, q };
   $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
   const label = { cloze: 'Fill in the blank', def2word: 'Which word matches this meaning?', word2def: 'What does this word mean?', typing: 'Type the word for this meaning' }[q.type];
@@ -2101,7 +2101,7 @@ async function syncNow({ quiet = true } = {}) {
   syncing = true;
   syncStatus('Syncing…');
   try {
-    const muteStore = { ...store, applySnapshot: async (d) => { muted = true; try { return await store.applySnapshot(d); } finally { muted = false; } } };
+    const muteStore = { ...store, applySnapshot: async (...a) => { muted = true; try { return await store.applySnapshot(...a); } finally { muted = false; } } };
     const r = await runSync({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: muteStore });
     state.settings.gistId = r.gistId;
     state.settings.lastSync = Date.now();

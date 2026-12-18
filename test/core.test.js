@@ -223,8 +223,8 @@ describe('store', () => {
     await s.logReview(Date.now());
     const json = await s.exportJson();
     const s2 = mk();
-    expect(await s2.importJson(json)).toEqual({ added: 1, skipped: 0 });
-    expect(await s2.importJson(json)).toEqual({ added: 0, skipped: 1 });
+    expect(await s2.importJson(json)).toEqual({ added: 1, skipped: 0, texts: 1 });
+    expect(await s2.importJson(json)).toEqual({ added: 0, skipped: 1, texts: 0 });
     expect((await s2.texts()).length).toBe(1);
     await expect(s2.importJson('{"x":1}')).rejects.toThrow();
   });
@@ -586,12 +586,12 @@ describe('gist sync', () => {
   const W = (key, updatedAt, extra = {}) => ({ id: 'id-' + key + updatedAt, key, word: key.slice(3), meaning: 'm', createdAt: 1, updatedAt, sentences: [], ...extra });
   const D = (o = {}) => ({ v: 1, words: [], texts: [], log: {}, pos: {}, tomb: {}, ...o });
 
-  test('newer word wins, sentences are united', () => {
+  test('newer word wins, meanings and sentences are united', () => {
     const a = D({ words: [W('en:run', 10, { meaning: 'old', sentences: [{ text: 'A' }] })] });
     const b = D({ words: [W('en:run', 20, { meaning: 'new', sentences: [{ text: 'B' }] })] });
     const m = mergeDocs(a, b, 100);
     expect(m.words.length).toBe(1);
-    expect(m.words[0].meaning).toBe('new');
+    expect(m.words[0].meaning).toBe('new / old');
     expect(m.words[0].sentences.map((s) => s.text).sort()).toEqual(['A', 'B']);
     expect(sameDoc(mergeDocs(a, b, 100), mergeDocs(b, a, 100))).toBe(true);
   });
@@ -1020,9 +1020,8 @@ describe('Kindle dictionary file', () => {
 
 describe('review meanings', () => {
   test('a long meaning is shown whole, never cut', () => {
-    const { shortMeaning } = require('../src/quiz.js');
     const m = '가'.repeat(150);
-    expect(shortMeaning(m)).toBe(m);
+    expect(buildQuestion(mkWord('1', 'a', m), [], 'typing').prompt).toBe(m);
   });
 });
 
@@ -1077,6 +1076,143 @@ describe('done-reading sync', () => {
     const s2 = createStore(memoryBackend(), () => 1);
     await s2.applySnapshot(snap);
     expect((await s2.getMeta('reading')).done.a).toBe(true);
+  });
+});
+
+describe('review fixes: data kept through sync and restore', () => {
+  const D = (o = {}) => ({ v: 1, words: [], texts: [], log: {}, pos: {}, tomb: {}, ...o });
+  const gistOf = (doc, during) => async (url, init = {}) => {
+    if (!init.method) { if (during) await during(); return { ok: true, status: 200, json: async () => ({ files: { 'wordbook.json': { content: JSON.stringify(doc) } } }) }; }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  test('a word saved while sync waits on GitHub is kept', async () => {
+    let t = 1000;
+    const s = createStore(memoryBackend(), () => t++);
+    await s.saveWord({ lang: 'en', word: 'old', meaning: 'x' });
+    const remote = D({ words: (await s.words()).map((w) => ({ ...w, meaning: 'y', updatedAt: 999999 })) });
+    await runSync({ token: 't', gistId: 'g', store: s, now: 5000, fetchFn: gistOf(remote, () => s.saveWord({ lang: 'en', word: 'typed', meaning: 'z' })) });
+    expect((await s.words()).map((w) => w.word).sort()).toEqual(['old', 'typed']);
+  });
+
+  test('applying a merged doc keeps records written after its base snapshot, and drops only what the doc replaced', async () => {
+    const s = createStore(memoryBackend(), () => 10);
+    await s.saveWord({ lang: 'en', word: 'gone', meaning: 'x' });
+    const base = await s.snapshot();
+    await s.saveWord({ lang: 'en', word: 'late', meaning: 'y' });
+    await s.applySnapshot(D(), base);
+    expect((await s.words()).map((w) => w.word)).toEqual(['late']);
+  });
+
+  test('a restored backup survives the tombstone of the delete it undoes', async () => {
+    let t = 1000;
+    const s = createStore(memoryBackend(), () => t);
+    await s.saveWord({ lang: 'en', word: 'apple', meaning: 'red' });
+    await s.saveText({ id: 'tx', title: 'T', body: 'b' });
+    const backup = await s.exportJson();
+    t = 2000;
+    await s.deleteWord((await s.words())[0].id);
+    await s.deleteText('tx');
+    const tomb = await s.getMeta('tomb', {});
+    t = 3000;
+    expect((await s.importJson(backup)).added).toBe(1);
+    const m = mergeDocs(await s.snapshot(), D({ tomb }), 4000);
+    expect(m.words.map((w) => w.word)).toEqual(['apple']);
+    expect(m.texts.map((x) => x.id)).toEqual(['tx']);
+  });
+
+  test('restore skips broken words, fills missing fields, keeps newer texts and counts texts', async () => {
+    let t = 1000;
+    const s = createStore(memoryBackend(), () => t);
+    await s.saveText({ id: 'keep', title: 'Mine', body: 'new body' });
+    const file = JSON.stringify({ version: 1, words: [
+      { key: 'en:noid', word: 'noid', meaning: 'x' },
+      { id: 'w2', key: 'en:bare', word: 'bare', lang: 'en' },
+    ], texts: [
+      { id: 'keep', title: 'Old', body: 'old body', updatedAt: 500 },
+      { id: 'fresh', title: 'F', body: 'f', updatedAt: 500 },
+    ] });
+    const r = await s.importJson(file);
+    expect(r).toEqual({ added: 1, skipped: 1, texts: 1 });
+    const w = (await s.words())[0];
+    expect(w.meaning).toBe('');
+    expect(w.stats).toEqual({ right: 0, wrong: 0 });
+    expect(w.srs.reps).toBe(0);
+    expect((await s.texts()).find((x) => x.id === 'keep').body).toBe('new body');
+  });
+
+  test('backups carry topic pictures and old backups without them still import', async () => {
+    const s = createStore(memoryBackend(), () => 1000);
+    await s.saveWord({ lang: 'en', word: 'london', meaning: 'city', ref: { rtype: 'Place' } });
+    await s.setMeta('img:en:london', 'data:image/jpeg;base64,AAA');
+    const json = await s.exportJson();
+    const s2 = createStore(memoryBackend(), () => 1000);
+    await s2.importJson(json);
+    expect(await s2.getMeta('img:en:london', '')).toBe('data:image/jpeg;base64,AAA');
+    const old = JSON.parse(json);
+    delete old.pictures;
+    const s3 = createStore(memoryBackend(), () => 1000);
+    expect((await s3.importJson(JSON.stringify(old))).added).toBe(1);
+  });
+
+  test('sync merge unites meanings and keeps the larger count of each kind', () => {
+    const W = (updatedAt, meaning, stats) => ({ id: 'a', key: 'en:run', word: 'run', meaning, updatedAt, stats, sentences: [] });
+    const a = D({ words: [W(10, '달리다 / 뛰다', { right: 5, wrong: 1 })] });
+    const b = D({ words: [W(20, '운영하다', { right: 2, wrong: 3 })] });
+    const m = mergeDocs(a, b, 100);
+    expect(m.words[0].meaning).toBe('운영하다 / 달리다 / 뛰다');
+    expect(m.words[0].stats).toEqual({ right: 5, wrong: 3 });
+    expect(sameDoc(m, mergeDocs(b, a, 100))).toBe(true);
+    expect(sameDoc(mergeDocs(m, a, 100), m)).toBe(true);
+  });
+
+  test('a waiting word gets the meaning saved on the other device', () => {
+    const a = D({ words: [{ id: 'a', key: 'en:look', word: 'look', meaning: '', pending: true, found: { text: 'x' }, updatedAt: 30 }] });
+    const b = D({ words: [{ id: 'a', key: 'en:look', word: 'look', meaning: '보다', updatedAt: 20 }] });
+    const w = mergeDocs(a, b, 100).words[0];
+    expect(w.meaning).toBe('보다');
+    expect(w.pending).toBe(false);
+    expect(w.found).toBeUndefined();
+  });
+
+  test('sync drops the picture of a topic deleted on another device', async () => {
+    const s = createStore(memoryBackend(), () => 10);
+    await s.saveWord({ lang: 'en', word: 'paris', meaning: 'city', ref: { rtype: 'Place' } });
+    await s.setMeta('img:en:paris', 'data:x');
+    const base = await s.snapshot();
+    await s.applySnapshot(D({ tomb: { 'w:en:paris': 50 } }), base);
+    expect(await s.getMeta('img:en:paris', '')).toBe('');
+  });
+
+  test('a failed download of a large sync file is a GitHub error, not damaged data', async () => {
+    const f = async (url, init = {}) => (url.includes('raw')
+      ? { ok: false, status: 502, text: async () => 'Bad gateway' }
+      : { ok: true, status: 200, json: async () => ({ files: { 'wordbook.json': { truncated: true, raw_url: 'https://raw/x' } } }) });
+    const s = createStore(memoryBackend());
+    let err;
+    try { await runSync({ token: 't', gistId: 'g', store: s, fetchFn: f }); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(SyncError);
+    expect(err.code).toBe('http');
+  });
+
+  test('CSV shows the book and chapter, not an old group', () => {
+    const csv = toCsv([{ word: 'a', meaning: 'b', lang: 'en', group: 'Old ch', chapter: 'Ch 2', book: 'Novel', sentences: [{ text: 's', textId: 't1', textTitle: 'Ch 1' }] }, { word: 'c', meaning: 'd', lang: 'en', sentences: [{ text: 's', textId: 't1', textTitle: 'Ch 1' }] }], { t1: 'Book1' });
+    const rows = csv.replace('\ufeff', '').split('\r\n');
+    expect(rows[0].endsWith('book,chapter')).toBe(true);
+    expect(rows[1].endsWith('Novel,Ch 2')).toBe(true);
+    expect(rows[2].endsWith('Book1,Ch 1')).toBe(true);
+  });
+});
+
+describe('review fixes: quiz choices', () => {
+  test('wrong choices come only from words in review', () => {
+    const mk = (id, word, extra = {}) => ({ id, lang: 'en', word, meaning: 'm' + id, srs: {}, ...extra });
+    const card = mk('1', 'apple');
+    const all = [card, mk('2', 'the whole sentence i saved to read later.', { kind: 'sent', meaning: '' }), mk('3', 'pear', { pending: true, meaning: 'x' }), mk('4', 'plum'), mk('5', 'fig'), mk('6', 'paris', { kind: 'ref' })];
+    expect(availableTypes(card, all)).toEqual(['typing']);
+    all.push(mk('7', 'kiwi'));
+    const q = buildQuestion(card, all, 'def2word', () => 0.1);
+    expect([...q.options].sort()).toEqual(['apple', 'fig', 'kiwi', 'plum']);
   });
 });
 
