@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
+import { parseCommons } from '../src/dict.js';
 import { findDupes, sameWordIn } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
@@ -1046,5 +1047,19 @@ describe('meaning labels', () => {
     expect(tidyMeaning('[명사] 달리기 · [동사] 달리다')).toBe('n. 달리기 · v. 달리다');
     expect(tidyMeaning('[속어] 멋진')).toBe('[속어] 멋진');
     expect(tidyMeaning('n. 달리기')).toBe('n. 달리기');
+  });
+});
+
+describe('commons pictures', () => {
+  test('parseCommons keeps ordinary picture files in search order and drops the rest', () => {
+    const j = { query: { pages: [
+      { title: 'File:B.jpg', index: 2, imageinfo: [{ thumburl: 'https://x/B.jpg' }] },
+      { title: 'File:A.png', index: 1, imageinfo: [{ thumburl: 'https://x/A.png' }] },
+      { title: 'File:C.pdf', index: 3, imageinfo: [{ thumburl: 'https://x/C.pdf' }] },
+      { title: 'File:D.jpg', index: 4 },
+    ] } };
+    const r = parseCommons(j);
+    expect(r.map((x) => x.title)).toEqual(['A', 'B']);
+    expect(parseCommons(null)).toEqual([]);
   });
 });

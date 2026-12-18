@@ -383,6 +383,21 @@ export function refPick(json, query, wlang) {
 const REF_TTL = 30 * DAY;
 const refMem = new Map();
 let refCool = 0;
+// Pictures from Wikimedia Commons (free to reuse, and open to being read from a web page, unlike Google Images).
+export function parseCommons(j) {
+  const pages = (j && j.query && j.query.pages) || [];
+  return pages
+    .map((p) => ({ title: String(p.title || '').replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, ''), thumb: p.imageinfo && p.imageinfo[0] && (p.imageinfo[0].thumburl || p.imageinfo[0].url), index: p.index || 0 }))
+    .filter((x) => x.thumb && /\.(jpe?g|png|webp|gif)$/i.test(x.thumb.split('?')[0]))
+    .sort((a, b) => a.index - b.index)
+    .slice(0, 12);
+}
+export async function searchCommons(q, fetchFn = fetch) {
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=18&gsrsearch=${encodeURIComponent(q)}&prop=imageinfo&iiprop=url&iiurlwidth=240&format=json&formatversion=2&origin=*`;
+  const res = await fetchFn(url, withTimeout(8000));
+  if (!res.ok) throw new Error('commons ' + res.status);
+  return parseCommons(await res.json());
+}
 export function imgSearchUrl(q) { return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`; }
 export function refSearchUrl(q) { return `https://www.google.com/search?q=${encodeURIComponent(q)}`; }
 

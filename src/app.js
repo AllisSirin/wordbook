@@ -5,7 +5,7 @@ import { sameWordIn, findDupes } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
-import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech } from './speech.js';
 import { renderMd } from './md.js';
@@ -1107,7 +1107,7 @@ function editWord(w, li) {
     const isRef = w.kind === 'ref';
     $('ed-ref').hidden = !isRef;
     let photo;
-    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; $('ed-imgadd').textContent = d ? 'Change picture' : 'Add picture'; };
+    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; $('ed-imgadd').textContent = d ? 'Change file' : 'Choose file'; };
     if (isRef) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
@@ -1116,7 +1116,17 @@ function editWord(w, li) {
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
       $('ed-imgadd').onclick = () => $('ed-imgfile').click();
-      $('ed-imgfind').href = imgSearchUrl(w.surface || w.word);
+      $('ed-imgres').hidden = true;
+      $('ed-imgfind').onclick = async () => {
+        const box = $('ed-imgres');
+        box.hidden = false;
+        box.innerHTML = '<span class="muted">Searching…</span>';
+        const q = $('ed-word').value.trim() || w.surface || w.word;
+        let list = [];
+        try { list = await searchCommons(q); } catch { box.innerHTML = '<span class="muted">Could not search. Check your connection.</span>'; return; }
+        box.innerHTML = (list.length ? list.map((x, i) => `<button type="button" data-i="${i}" title="${esc(x.title)}"><img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy"></button>`).join('') : '<span class="muted">No pictures found here.</span>') + `<a class="more" href="${imgSearchUrl(q)}" target="_blank" rel="noopener">Not here? Open Google Images</a>`;
+        box.onclick = (ev) => { const b = ev.target.closest('button[data-i]'); if (b) setPic(() => fetchShrunk(list[Number(b.dataset.i)].thumb)).then(() => { box.hidden = true; }); };
+      };
       $('ed-imgurl').value = '';
       const setPic = async (get) => { try { photo = await get(); paintPhoto(photo); $('ed-imgurl').value = ''; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); } };
       $('ed-imgurl').onchange = () => { const u = $('ed-imgurl').value.trim(); if (u) setPic(() => fetchShrunk(u)); };

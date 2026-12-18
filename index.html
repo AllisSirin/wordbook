@@ -182,9 +182,11 @@
     <label>Type<select id="ed-rtype"></select></label>
     <label>Note (optional)<input id="ed-ctx" autocomplete="off"></label>
     <label class="chk"><input type="checkbox" id="ed-review"><span>Include in review</span></label>
-    <div class="photo-row"><img id="ed-img" alt="" hidden><button type="button" class="soft" id="ed-imgadd">Add picture</button><button type="button" class="soft" id="ed-imgdel" hidden>Remove</button><input type="file" id="ed-imgfile" accept="image/*" hidden></div>
-    <label>Picture address<input id="ed-imgurl" type="url" placeholder="Paste a picture link, or paste the picture itself" autocomplete="off"></label>
-    <a id="ed-imgfind" href="#" target="_blank" rel="noopener">Find pictures on the web</a>
+    <div class="fl">Picture
+      <div class="photo-row"><img id="ed-img" alt="" hidden><button type="button" class="soft" id="ed-imgfind">Search online</button><button type="button" class="soft" id="ed-imgadd">Choose file</button><button type="button" class="soft danger" id="ed-imgdel" hidden>Remove</button><input type="file" id="ed-imgfile" accept="image/*" hidden></div>
+      <input id="ed-imgurl" type="url" placeholder="Or paste a picture link, or the picture itself" autocomplete="off">
+      <div id="ed-imgres" class="imgres" hidden></div>
+    </div>
   </div>
   </div>
 </form></div>
