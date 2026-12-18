@@ -1280,7 +1280,7 @@ function editWord(w, li) {
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
     const isSentW = w.kind === 'sent';
-    $('ed-title').textContent = isSentW ? 'Edit sentence' : w.kind === 'ref' ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+
     $('ed-word-l').firstChild.textContent = isSentW ? 'Sentence' : 'Word';
     $('ed-word').value = isSentW ? w.surface || w.word : w.word;
     $('ed-mean-l').hidden = isSentW;
@@ -1288,16 +1288,24 @@ function editWord(w, li) {
     $('ed-focus').value = (w.focus || []).join('\n');
     $('ed-note').value = w.note || '';
     $('ed-drill').value = w.drill || '';
-    const isRef = w.kind === 'ref';
-    $('ed-ref').hidden = !isRef;
+    let isRef = w.kind === 'ref';
+    const paintKind = () => {
+      $('ed-title').textContent = isSentW ? 'Edit sentence' : isRef ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+      $('ed-ref').hidden = !isRef;
+      $('ed-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'ref') === isRef));
+    };
+    $('ed-kind').hidden = isSentW;
+    $('ed-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { isRef = b.dataset.k === 'ref'; paintKind(); } };
+    paintKind();
     let photo;
     const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
     if (!$('ed-imgfind')) $('ed-imgbtns').outerHTML = toolBtn('image', 'Search', 'type="button" id="ed-imgfind"') + toolBtn('trash', 'Remove', 'type="button" id="ed-imgdel" hidden', 'danger');
-    if (isRef) {
+    if (!isSentW) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
       $('ed-ctx').value = w.ctx || '';
-      $('ed-review').checked = !!w.review;
+      // A word turned into a topic stays in review, as it was.
+      $('ed-review').checked = w.kind === 'ref' ? !!w.review : true;
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
       $('ed-imgres').hidden = true;
@@ -1332,7 +1340,7 @@ function editWord(w, li) {
         return done(true);
       }
       const oldKey = w.key;
-      const oldImg = isRef ? await store.getMeta('img:' + oldKey, '') : '';
+      const oldImg = isSentW ? '' : await store.getMeta('img:' + oldKey, '');
       const u = { ...w };
       if (isSentW) {
         const s2 = nw.replace(/\s+/g, ' ');
@@ -1349,6 +1357,7 @@ function editWord(w, li) {
       if (u.lang !== 'ko') u.chapter = $('ed-chap').value.trim() || null;
       delete u.group;
       if (isRef) {
+        u.kind = 'ref';
         u.rtype = $('ed-rtype').value || guessRefType(u.meaning);
         u.ctx = $('ed-ctx').value.trim();
         u.review = $('ed-review').checked;
@@ -1357,6 +1366,10 @@ function editWord(w, li) {
         if (u.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
         if (img) await store.setMeta('img:' + u.key, img);
         else if (photo === '') await store.backend.delete('meta', 'img:' + u.key);
+      } else if (w.kind === 'ref') {
+        // Back to a word: the topic fields go, the picture is kept in case it becomes a topic again.
+        for (const k of ['kind', 'rtype', 'ctx', 'url', 'review']) delete u[k];
+        if (oldImg && u.key !== oldKey) { await store.setMeta('img:' + u.key, oldImg); await store.backend.delete('meta', 'img:' + oldKey); }
       }
       if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
       await store.updateWord(u);
