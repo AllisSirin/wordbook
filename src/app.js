@@ -1389,7 +1389,7 @@ async function renderKoRecent() {
   paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="chip dim">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="s">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="s">· ${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
@@ -1474,10 +1474,10 @@ const wordLi = (w) => {
   const ref = w.kind === 'ref';
   const bk = $('w-book') ? $('w-book').value : '';
   const placeText = [bk ? '' : bookOf(w), chapterOf(w)].filter(Boolean).join(' · ');
-  const place = bookOf(w) || chapterOf(w) ? `<button class="chip place" data-act="group" title="${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}">${esc(placeText || bookOf(w))}</button>` : `<button class="chip dim place" data-act="group" title="Set book and chapter">+ book</button>`;
+  const place = bookOf(w) || chapterOf(w) ? `<button class="chip place" data-act="group" title="${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}">${esc(placeText || bookOf(w))}</button>` : '';
   const sent = w.kind === 'sent';
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
-  const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
+  const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
@@ -1489,8 +1489,8 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div class="wh"><span class="wm">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? ` <span class="s">${esc(normPos(w.pos))}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags}</span>${place}</div>
-    ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
+  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}<span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span>${tags}</span>${place}</div>
+    ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${found}${stat}

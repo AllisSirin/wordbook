@@ -331,3 +331,7 @@ input.big { font-size: 18px; padding: 6px 12px; }
 #edit-form .photo-row #ed-img { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
 #edit-form .tl.danger { color: var(--bad); }
 #edit-form .imgres .more { grid-column: 1 / -1; }
+.list li .wh { align-items: center; }
+.list li .wh .wm { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.list li .wb .thumb { margin: 2px 0 4px 10px; }
+.list li .wb::after { content: ""; display: block; clear: both; }
