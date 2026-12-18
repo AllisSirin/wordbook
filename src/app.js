@@ -51,7 +51,7 @@ function download(name, text, type) {
 async function refreshSaved() {
   const words = await store.words();
   const en = words.filter((w) => w.lang === 'en');
-  const kindOf = (w) => (w.kind === 'sent' ? 'sent' : w.pending ? 'pend' : 'word');
+  const kindOf = (w) => (w.kind === 'sent' ? 'sent' : w.pending ? 'pend' : w.kind === 'ref' ? 'topic' : 'word');
   state.savedEn = new Set(en.map((w) => w.word));
   state.savedNorm = new Set(en.flatMap((w) => [normKey(w.word), normKey(w.surface || '')]).filter(Boolean));
   state.kinds = new Map();
@@ -455,7 +455,7 @@ function phraseHits(tokens) {
   return hit;
 }
 
-const KIND_RANK = { word: 4, foc: 3, pend: 2, sent: 1 };
+const KIND_RANK = { topic: 5, word: 4, foc: 3, pend: 2, sent: 1 };
 const bestKind = (list) => list.reduce((a, b) => ((KIND_RANK[b] || 0) > (KIND_RANK[a] || 0) ? b : a), '');
 function wordKind(tk, hits, i) {
   return bestKind([isKnown(tk.text), ...(hits.get(i) || []).map((h) => h.kind)]);
@@ -470,7 +470,7 @@ function gapKind(tokens, hits, i) {
   if (!a || !b) return '';
   return bestKind(a.filter((x) => b.some((y) => y.id === x.id)).map((x) => x.kind));
 }
-const KCLS = { word: ' known', pend: ' pend', sent: ' sent', foc: ' foc' };
+const KCLS = { word: ' known', topic: ' topic', pend: ' pend', sent: ' sent', foc: ' foc' };
 const TAIL = /^[.,!?;:…"'”’)\]]+/;
 function tailKind(tokens, hits, i) {
   let p = i - 1;
@@ -540,7 +540,7 @@ function refreshKnown() {
   const tokens = tokenize(state.text.body);
   const hits = phraseHits(tokens);
   let k = 0;
-  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); el.classList.toggle('foc', kind === 'foc'); };
+  const paint = (el, kind) => { if (!el) return; el.classList.toggle('known', kind === 'word'); el.classList.toggle('pend', kind === 'pend'); el.classList.toggle('sent', kind === 'sent'); el.classList.toggle('foc', kind === 'foc'); el.classList.toggle('topic', kind === 'topic'); };
   tokens.forEach((tk, i) => { if (tk.type === 'word') paint(state.ws[k++], wordKind(tk, hits, i)); });
   let g = 0;
   tokens.forEach((tk, i) => {
