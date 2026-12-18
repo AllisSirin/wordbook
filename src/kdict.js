@@ -1,7 +1,8 @@
-// A dictionary file the user brings to this device (an English-Korean dictionary plus English learner's dictionaries,
-// trimmed on a computer into one file). It is kept in its own small database on the device, never synced or backed up.
+// A dictionary file the user brings to this device: a Kindle dictionary (.prc, read whole, every dictionary in it)
+// or a file trimmed on a computer. It is kept in its own database on the device, never synced or backed up.
 // Looking a word up here needs no connection and sends nothing anywhere.
 import { candidates, baseForms } from './lemma.js';
+import { isPrc, readPrc } from './prc.js';
 
 export const DICT_MAGIC = 'WBD1';
 const DB = 'wordbook-dict';
@@ -54,6 +55,7 @@ const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o +
 // Reads the file one block at a time, so a big file never has to sit in memory whole.
 export async function importDict(file, onProgress = () => {}) {
   if (!dictSupported()) throw new Error('unsupported');
+  if (isPrc(new Uint8Array(await file.slice(0, 68).arrayBuffer()))) return importPrc(file, onProgress);
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   if (String.fromCharCode(...head.slice(0, 4)) !== DICT_MAGIC) throw new Error('format');
   const hl = u32(head, 4);
@@ -74,6 +76,63 @@ export async function importDict(file, onProgress = () => {}) {
     onProgress(Math.min(total, i + 24) / total);
   }
   const meta = { v: 1, n: info.n, size: file.size, at: Date.now(), blocks: info.blocks.map((b) => b[0]) };
+  await tx(d, 'readwrite', (s) => s.put(meta, 'meta'));
+  mem.meta = meta;
+  return meta;
+}
+
+async function deflate(text) {
+  const s = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate'));
+  return new Response(s).arrayBuffer();
+}
+
+// Puts entries (sorted by key) into blocks of about `size` characters. Entries with the same key stay in one block,
+// so a lookup that lands on a block finds all of them. Gives back [first key, block text] pairs.
+export function toBlocks(rows, size = 65536) {
+  const out = [];
+  let cur = [];
+  let len = 0;
+  let prev = null;
+  const end = () => { if (cur.length) out.push([cur.key, cur.join('\x00')]); cur = []; len = 0; };
+  for (const [key, label, body] of rows) {
+    if (len >= size && key !== prev) end();
+    if (!cur.length) cur.key = key;
+    cur.push(label + '\x01' + body);
+    len += label.length + body.length + 2;
+    prev = key;
+  }
+  end();
+  return out;
+}
+
+// A Kindle dictionary is read whole: every entry with its full text, from every dictionary in the file.
+async function importPrc(file, onProgress) {
+  let rows = [];
+  await readPrc(await file.arrayBuffer(), {
+    onEntry: (label, text) => { const l = label.trim(); if (l) rows.push([l.toLowerCase(), l, text]); },
+    onProgress: (p) => onProgress(p * 0.4),
+  });
+  if (!rows.length) throw new Error('notdict');
+  const n = rows.length;
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const groups = toBlocks(rows);
+  rows = null;
+  const d = await db();
+  if (!d) throw new Error('unsupported');
+  await removeDict();
+  let stored = 0;
+  for (let i = 0; i < groups.length; i += 24) {
+    const part = [];
+    for (let j = i; j < Math.min(groups.length, i + 24); j++) {
+      const buf = await deflate(groups[j][1]);
+      groups[j][1] = null;
+      stored += buf.byteLength;
+      part.push([j, buf]);
+    }
+    await tx(d, 'readwrite', (s) => { for (const [j, buf] of part) s.put(buf, 'b' + j); return null; });
+    onProgress(0.4 + (0.6 * Math.min(groups.length, i + 24)) / groups.length);
+  }
+  const meta = { v: 1, n, size: stored, at: Date.now(), name: file.name || '', full: true, blocks: groups.map((g) => g[0]) };
   await tx(d, 'readwrite', (s) => s.put(meta, 'meta'));
   mem.meta = meta;
   return meta;
@@ -122,16 +181,28 @@ export async function findEntries(key, { meta = null, reader = dbBlock, prefix =
 const POS = { n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb', prep: 'preposition', conj: 'conjunction', pron: 'pronoun', int: 'interjection', exclam: 'interjection', det: 'determiner', abbr: 'abbreviation', 'ph-v': 'phrasal verb', phrase: 'phrase', idiom: 'idiom', modal: 'verb', auxiliary: 'verb', number: 'number', symbol: 'symbol', prefix: 'prefix', suffix: 'suffix' };
 const POS_KO = { n: '명사', v: '동사', adj: '형용사', adv: '부사', prep: '전치사', conj: '접속사', pron: '대명사', int: '감탄사', det: '한정사', abbr: '약어' };
 
-export function splitParts(body) {
-  const out = {};
+// The dictionaries a KALDIC file can hold. Each one's part of an entry starts with its letter, as in "K) ".
+export const BOOKS = { K: 'English-Korean', Q: 'Quick English-Korean', C: 'Collins COBUILD', L: 'Longman', M: 'Macmillan', O: 'Oxford Advanced Learner\'s', S: 'Oxford Collocations', A: 'American Idioms', D: 'Cambridge American Idioms' };
+
+// The parts of one entry in file order: [letter, text]. Text before the first letter (the headword line) gets ''.
+// A letter counts once per entry, so a stray "A) " inside a meaning does not start a new part.
+export function sections(body) {
+  const out = [];
+  const seen = new Set();
   let tag = '';
   let buf = [];
-  const flush = () => { if (tag && !(tag in out)) out[tag] = buf.join('\n'); };
+  const flush = () => { const t = buf.join('\n').trim(); if (t || tag) out.push([tag, t]); };
   for (const line of String(body).split('\n')) {
-    const m = line.match(/^([KOMAD])\) ?(.*)$/);
-    if (m) { flush(); tag = m[1]; buf = [m[2]]; } else buf.push(line);
+    const m = line.match(/^\s*([KQCLMOSAD])\) ?(.*)$/);
+    if (m && !seen.has(m[1])) { flush(); seen.add(m[1]); tag = m[1]; buf = [m[2]]; } else buf.push(line);
   }
   flush();
+  return out;
+}
+
+export function splitParts(body) {
+  const out = {};
+  for (const [t, v] of sections(body)) if (t && !(t in out)) out[t] = v;
   return out;
 }
 
@@ -176,6 +247,17 @@ export function parseK(text) {
   }
   const g = groups.filter((x) => x.words.length).map((x) => ({ pos: x.pos, words: x.words.slice(0, 6) }));
   return { groups: g, example };
+}
+
+// Q (quick English-Korean): one line, "[sound] n, 뜻, 뜻".
+const POS_Q = { n: 'n', a: 'adj', ad: 'adv', v: 'v', vt: 'v', vi: 'v', prep: 'prep', conj: 'conj', pron: 'pron', int: 'int' };
+export function parseQ(text) {
+  const line = String(text).split('\n')[0] || '';
+  const parts = bare(line.replace(/^\s*\[[^\]]*\]\s*/, '')).split(/\s*,\s*/);
+  let pos = '';
+  while (parts.length && /^[a-z]{1,5}\.?$/.test(parts[0])) { const p = POS_Q[parts.shift().replace('.', '')]; pos = pos || (p ? POS_KO[p] : ''); }
+  const words = parts.map((w) => w.trim()).filter((w) => w && /[가-힣]/.test(w) && w.length <= 24);
+  return { groups: words.length ? [{ pos, words: words.slice(0, 6) }] : [], example: '' };
 }
 
 const STOP = /^(Thesaurus|Word Origin|Which Word|Example Bank|Idioms|Collocations|Extra Examples|Language Bank|Culture|Note|Vocabulary|Grammar|Usage|Express Yourself|Verb forms|Topic|Synonyms|Word Family|Wordfamily|Phrasal Verbs?|Derived|Compare|Study Tip|Special)\b/;
@@ -233,23 +315,30 @@ export function readEntry(entries, phrase) {
   const parts = {};
   for (const e of entries) e.body = e.body.replace(/\u00a0/g, ' ');
   let label = '';
+  const full = [];
   for (const e of entries) {
     label = label || e.label;
-    for (const [t, v] of Object.entries(splitParts(e.body))) if (!(t in parts)) parts[t] = v;
+    for (const [t, v] of sections(e.body)) {
+      if (t && !(t in parts)) parts[t] = v;
+      if (t && v) full.push({ tag: t, name: BOOKS[t], text: v });
+      else if (!t && v && v.toLowerCase() !== e.label.toLowerCase().trim()) full.push({ tag: '', name: '', text: v });
+    }
   }
-  const k = parts.K ? parseK(parts.K) : { groups: [], example: '' };
+  let k = parts.K ? parseK(parts.K) : { groups: [], example: '' };
+  if (!k.groups.length && parts.Q) k = parseQ(parts.Q);
   const o = parts.O ? parseEn(parts.O) : null;
   const m = parts.M ? parseEn(parts.M) : null;
   const phr = /\bph-v\b/.test((parts.M || '').split('\n')[0]);
   const order = phrase && phr ? [m, o] : [o, m];
   let senses = [];
   let phonetic = '';
+  for (const t of ['L', 'C']) if (parts[t]) order.push(parseEn(parts[t]));
   for (const s of order) { if (s && s.senses.length && !senses.length) { senses = s.senses; phonetic = s.phonetic || ''; } }
   if (!senses.length) for (const t of ['A', 'D']) { if (parts[t] && !senses.length) senses = parseIdiom(parts[t]); }
   for (const s of senses) if (!s.example && k.example && senses[0] === s) s.example = k.example;
   const ko = k.groups.length ? { text: k.groups.map((g) => g.words.slice(0, 3).join(', ')).join(' · '), groups: k.groups } : null;
-  if (!ko && !senses.length) return null;
-  return { label, ko, senses, phonetic };
+  if (!ko && !senses.length && !full.length) return null;
+  return { label, ko, senses, phonetic, full };
 }
 
 const norm = (raw) => String(raw || '').toLowerCase().replace(/[’]/g, "'").replace(/[“”"]/g, '').replace(/^[^a-z0-9]+|[^a-z0-9.']+$/g, '').replace(/\s+/g, ' ').trim();
@@ -273,11 +362,15 @@ export async function dictLookup(raw, opts = {}) {
   } else {
     tries.push(...candidates(w).slice(0, 6));
   }
+  let only = null;
   for (const key of [...new Set(tries)]) {
     const es = await findEntries(key, { meta, reader: opts.reader || dbBlock });
     if (!es.length) continue;
     const r = readEntry(es, phrase);
-    if (r) return { ok: true, lemma: key, word: key, phonetic: r.phonetic, audio: '', senses: r.senses, ko: r.ko, source: 'dict' };
+    if (!r) continue;
+    const out = { ok: !!(r.ko || r.senses.length), lemma: key, word: key, phonetic: r.phonetic, audio: '', senses: r.senses, ko: r.ko, full: r.full, source: 'dict' };
+    if (out.ok) return out;
+    only = only || out;
   }
-  return null;
+  return only;
 }

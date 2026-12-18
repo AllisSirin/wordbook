@@ -900,6 +900,7 @@ function buildLookupSheet(ctx, data) {
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
+    <details class="pvw" id="lk-full" hidden><summary>Full entry</summary><div id="lk-full-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <div class="actions">
@@ -997,6 +998,20 @@ function buildLookupSheet(ctx, data) {
   paintLookup(ctx, data);
 }
 
+// The whole entry from the dictionary file, one dictionary at a time, as it is in the file.
+function paintFull(full) {
+  const el = $('lk-full');
+  if (!el) return;
+  el.hidden = !full.length;
+  const key = full.map((f) => f.tag + f.text.length).join();
+  if (el.dataset.k === key) return;
+  el.dataset.k = key;
+  el.querySelector('summary').textContent = full.length > 1 ? `Full entry (${full.length} dictionaries)` : 'Full entry';
+  $('lk-full-body').innerHTML = full.length === 1
+    ? `<p class="full-t">${esc(full[0].text)}</p>`
+    : full.map((f) => `<details class="pvw"><summary>${esc(f.name || 'Entry')}</summary><p class="full-t">${esc(f.text)}</p></details>`).join('');
+}
+
 const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
 function lkSetRef(on) {
   document.querySelectorAll('#lk-kind button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'ref') === on));
@@ -1069,6 +1084,7 @@ function paintLookup(ctx, data) {
       if (b.hasAttribute('data-lk-edit') && await editWord(w, sv)) after();
     };
   }
+  paintFull(data.full || []);
   const w = data.lemma || ctx.phrase;
   $('lk-naver').href = naverUrl(w, ctx.lang);
   if ($('lk-search')) $('lk-search').href = refSearchUrl(ctx.phrase);
@@ -2136,7 +2152,7 @@ async function paintDictInfo(msg = '') {
   const el = $('dict-info');
   if (!el) return;
   const m = await dictMeta();
-  el.textContent = msg || (m ? `Installed: ${m.n.toLocaleString()} entries, ${(m.size / 1048576).toFixed(0)} MB.` : dictSupported() ? 'Not installed.' : 'This browser cannot use a dictionary file.');
+  el.textContent = msg || (m ? `Installed: ${m.name ? `${m.name}, ` : ''}${m.n.toLocaleString()} entries, ${(m.size / 1048576).toFixed(0)} MB on this device.` : dictSupported() ? 'Not installed.' : 'This browser cannot use a dictionary file.');
   $('dict-remove').hidden = !m;
   $('dict-import').textContent = m ? 'Replace dictionary' : 'Import dictionary';
 }
@@ -2152,7 +2168,8 @@ $('dict-file').addEventListener('change', async (e) => {
     await paintDictInfo();
     toast('Dictionary ready.');
   } catch (err) {
-    await paintDictInfo(err.message === 'format' ? 'This is not a dictionary file for this app.' : 'Could not import. Free some space and try again.');
+    const why = { format: 'This is not a dictionary file.', notdict: 'This is not a dictionary file.', locked: 'This file is locked (DRM) and cannot be read.', compression: 'This dictionary file is packed in a way the app cannot read.' };
+    await paintDictInfo(why[err.message] || 'Could not import. Free some space and try again.');
   }
   $('dict-import').disabled = false;
 });

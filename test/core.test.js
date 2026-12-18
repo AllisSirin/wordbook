@@ -980,6 +980,43 @@ describe('dictionary file', () => {
   });
 });
 
+describe('Kindle dictionary file', () => {
+  const { palmdoc, plain, isPrc } = require('../src/prc.js');
+  const { sections, toBlocks, readEntry } = require('../src/kdict.js');
+  test('PalmDoc text unpacks literals, copies and space pairs', () => {
+    const t = new TextDecoder().decode(palmdoc(Uint8Array.from([97, 98, 99, 0x80, 0x18, 0xc1])));
+    expect(t).toBe('abcabc A');
+  });
+  test('formatting is removed and line breaks kept', () => {
+    expect(plain('<b>run</b><br/> K) 달리다&amp;<i>x</i></p>&#233;')).toBe('run\n K) 달리다&x\né');
+    const h = new Uint8Array(68);
+    h.set([...'BOOKMOBI'].map((c) => c.charCodeAt(0)), 60);
+    expect(isPrc(h)).toBe(true);
+    expect(isPrc(new Uint8Array(68))).toBe(false);
+  });
+  test('every dictionary part is found, also after a leading space, and a letter counts once', () => {
+    const s = sections('ability\n K) a·bil·i·ty\n1 능력\nC) /x/1) N-sing\nK) not a new part\nL) ability n\n1. skill');
+    expect(s.map((x) => x[0])).toEqual(['', 'K', 'C', 'L']);
+    expect(s[2][1]).toContain('K) not a new part');
+  });
+  test('entries with the same headword stay in one block', () => {
+    const rows = [['a', 'a', 'x'.repeat(10)], ['b', 'b', '1'], ['b', 'B', '2'], ['c', 'c', '3']];
+    const b = toBlocks(rows, 5);
+    expect(b.map((x) => x[0])).toEqual(['a', 'b', 'c']);
+    expect(b[1][1]).toBe('b\x011\x00B\x012');
+  });
+  test('the whole entry comes back with each dictionary named, and Longman fills in English', () => {
+    const r = readEntry([{ label: 'give up', body: 'give up\n C) 1) Ph-V If you give up\nL) give up ph-v\n1. to stop doing something\n　▪ He gave up smoking.' }], true);
+    expect(r.full.map((f) => f.name)).toEqual(['Collins COBUILD', 'Longman']);
+    expect(r.senses[0].def).toBe('to stop doing something');
+  });
+  test('the quick English-Korean part gives the Korean meaning when the main one has none', () => {
+    const r = readEntry([{ label: 'abductor', body: 'abductor\n Q) [æbˈdʌktər] n, 유괴자, 외전근(근육)\nM) abductor n\n1. someone who abducts someone' }], false);
+    expect(r.ko.groups).toEqual([{ pos: '명사', words: ['유괴자', '외전근'] }]);
+    expect(r.phonetic).toBe('');
+  });
+});
+
 describe('review meanings', () => {
   test('a long meaning is shown whole, never cut', () => {
     const { shortMeaning } = require('../src/quiz.js');
