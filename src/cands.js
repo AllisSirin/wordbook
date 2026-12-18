@@ -29,6 +29,14 @@ export function buildCandidates({ ai, ko, senses = [], refs = [], refAi = null }
   return list;
 }
 
+export function tagOf(label) {
+  const l = String(label || '');
+  if (/^Wiki/.test(l)) return 'Wiki';
+  if (l === 'English') return 'EN';
+  if (/^AI|^Context$|^Basic$|^Other$/.test(l)) return 'AI';
+  return 'Dict';
+}
+
 export function joinMeanings(selected, custom) {
   return [...selected, custom].map((x) => String(x || '').trim()).filter(Boolean).join(' / ');
 }

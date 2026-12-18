@@ -6,9 +6,9 @@ import { lookup, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchU
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech } from './speech.js';
 import { renderMd } from './md.js';
-import { ic, iconBtn } from './icons.js';
+import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
-import { buildCandidates, joinMeanings } from './cands.js';
+import { buildCandidates, joinMeanings, tagOf } from './cands.js';
 import { lookupRelay, cleanRelayUrl } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
@@ -514,7 +514,7 @@ $('btn-preview').addEventListener('click', async () => {
     <p class="muted">Words from this text that are not saved yet, most frequent first. Tap one to look it up.</p>
     <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Skipped: words with 1 or 2 letters, very common words (the, and, of...), and anything you saved, including other forms (run, ran, running). Names are included. Shows up to 60. Yellow in the text means saved.</p></details>
     <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>
-    ${counts.length ? `<div class="row"><button id="pv-off">${ic('down')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
+    ${counts.length ? `<div class="row"><button id="pv-off">${ic('download')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
   if ($('pv-off')) {
     $('pv-off').onclick = () => (prep ? (prep.stop = true) : prepareOffline(counts.map(([w]) => w)));
     paintPrep();
@@ -698,7 +698,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
-    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${iconBtn('copy', 'Copy the question for an AI', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}${iconBtn('link', 'Copy and open AI site', 'id="ask-go"')}${iconBtn('globe', 'Translate', 'id="ask-tr"')}${iconBtn('list', 'Add the whole paragraph to the question', 'id="ask-ctx"')}${canBePhrase(text) ? iconBtn('plus', 'Save as phrase', 'id="ask-phrase"') : ''}${iconBtn('clock', 'Mark this sentence to read later', 'id="ask-later"')}</div>
+    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}${toolBtn('sparkle', 'Open AI', 'id="ask-go"')}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('bookmark', 'Sentence', 'id="ask-later"')}</div>
     <div id="ask-out" class="sent" hidden></div>`);
   let cur = mode;
   let sel = text;
@@ -749,33 +749,39 @@ function buildLookupSheet(ctx, data) {
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
   openSheet(`<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="tools">
-      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
-      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('globe')}</a>
-      <button class="ib" id="btn-copy" aria-label="Copy the question for an AI app" title="Copy the question for an AI app">${ic('copy')}</button>
-      <a class="ib" id="lk-img" href="${imgSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>
-      ${sentence ? `<button class="ib" id="btn-ask-s" aria-label="Ask AI about the sentence" title="Ask AI about the sentence">${ic('chat')}</button>` : ''}
+      ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
+      ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
+      ${toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-img"')}
+      ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
+      ${toolBtn('sparkle', 'Ask AI', 'id="btn-ai"')}
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
+    <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
-    <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this name in context' : 'Look up this name'}</span></button></div>
+    <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
-    <label class="chk"><input type="checkbox" id="lk-asref"> Save as a name (brand, place, person…)</label>
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
-      ${sentence ? iconBtn('sentence', 'Mark this sentence to read later', 'id="btn-sent"') : ''}
-      <button class="ib" id="btn-ai" aria-label="Ask AI" title="Open an AI app with a ready question">${ic('sparkle')}</button>
+      ${sentence ? `<button id="btn-sent" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button>` : ''}
     </div>`);
+  $('lk-kind').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    data.kindTouched = true;
+    lkSetRef(b.dataset.k === 'ref');
+    paintLookup(ctx, data);
+  });
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
     if (!c) return;
     data.picked = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
     const onlyRef = data.picked.length && data.picked.every((t) => (data.cands || []).some((x) => x.text === t && x.pos === 'reference'));
-    if (onlyRef) $('lk-asref').checked = true;
+    if (onlyRef && !data.kindTouched) lkSetRef(true);
   });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
@@ -784,7 +790,7 @@ function buildLookupSheet(ctx, data) {
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   $('btn-later').onclick = async () => {
-    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? { pending: true } : { pending: true, plain: true } });
+    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
   };
   $('btn-save').onclick = async () => {
@@ -794,12 +800,12 @@ function buildLookupSheet(ctx, data) {
     const lemma = ctx.multi || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const anchor = firstVisible();
-    const asRef = $('lk-asref').checked;
+    const asRef = lkRef();
     const picU = asRef ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
     let img = '';
     let imgFail = false;
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: $('lk-asref').checked ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     toast((r.created ? 'Saved.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
@@ -816,7 +822,6 @@ function buildLookupSheet(ctx, data) {
     catch { toast('Could not copy.'); }
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
-  if ($('btn-ask-s')) $('btn-ask-s').onclick = () => openAsk({ text: sentence, index: ctx.index, mode: 'grammar' });
   $('btn-retry-ko').onclick = async () => {
     $('btn-retry-ko').disabled = true;
     const ko = await translateGoogle(data.lemma || ctx.phrase, 'en', 'ko', fetch, { tries: 6 });
@@ -843,15 +848,20 @@ function buildLookupSheet(ctx, data) {
   paintLookup(ctx, data);
 }
 
+const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
+function lkSetRef(on) {
+  document.querySelectorAll('#lk-kind button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'ref') === on));
+}
+
 function paintLookup(ctx, data) {
   if (!$('lk-cands')) return;
   data.cands = buildCandidates(data);
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = data.phonetic || '';
-  if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference'))) $('lk-asref').checked = true;
+  if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched) lkSetRef(true);
   $('lk-cands').innerHTML = data.cands
-    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag${i === 0 && data.ai ? ' ctx' : ''}">${esc(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
+    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
@@ -863,9 +873,9 @@ function paintLookup(ctx, data) {
   const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
   if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
   $('lk-retry').hidden = !koMissing || !navigator.onLine;
-  $('lk-ref').hidden = !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
-  if (data.refBusy) st = 'Explaining the name…';
-  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this name. Try the web search button, or tap Later.';
+  $('lk-ref').hidden = !lkRef() || !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
+  if (data.refBusy) st = 'Explaining the topic…';
+  if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this topic. Try the web search button, or tap Later.';
   $('lk-status').textContent = st.trim();
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
@@ -923,7 +933,7 @@ function editWord(w, li) {
     fillPicker('ed-book', all.filter((x) => x.lang === w.lang).map((x) => bookOf(x)), bookOf(w), 'None');
     $('ed-chap').value = chapterOf(w);
     $('ed-chap-l').hidden = w.lang === 'ko';
-    $('ed-title').textContent = w.kind === 'ref' ? 'Edit reference' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
+    $('ed-title').textContent = w.kind === 'ref' ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
     const isRef = w.kind === 'ref';
     $('ed-ref').hidden = !isRef;
     let photo;
@@ -990,12 +1000,12 @@ $('ko-word').addEventListener('keydown', (e) => {
 
 const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
-const REF_TYPES = ['Person', 'Place', 'Brand', 'Food', 'Work', 'Style', 'Event', 'Other'];
+const REF_TYPES = ['Person', 'Place', 'Brand', 'Food', 'Work', 'Style', 'Event', 'Term', 'Other'];
 let koKind = 'word';
 try { koKind = localStorage.getItem('wb-kokind') === 'ref' ? 'ref' : 'word'; } catch {}
 function paintKoKind() {
   $('ko-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === koKind));
-  $('ko-word').placeholder = koKind === 'ref' ? 'Type a name: person, place, brand, food…' : 'Type a Korean word, press Enter to look up';
+  $('ko-word').placeholder = koKind === 'ref' ? 'Type a topic: person, place, brand, food…' : 'Type a Korean word, press Enter to look up';
 }
 $('ko-kind').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -1083,7 +1093,7 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this name">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${isRef ? `<a class="ib" href="${refSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('search')}</a><a class="ib" href="${imgSearchUrl(w)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>` : ''}<a class="ib" href="${naverUrl(w, 'ko')}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a></div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
@@ -1164,7 +1174,7 @@ async function renderKoRecent() {
   paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="chip dim">${w.pending ? 'To look up' : esc(w.rtype || 'Reference')}</span>` : ''}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="chip dim">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="chip dim">${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No Korean words yet.</li>';
 }
 
@@ -1250,16 +1260,16 @@ const wordLi = (w) => {
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip" data-act="group" title="Change book and chapter">${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}</button>` : `<button class="chip dim" data-act="group" title="Set book and chapter">+ book</button>`;
   const sent = w.kind === 'sent';
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
-  const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Reference')}</span>` : '';
+  const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? '' : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    sent ? iconBtn('globe', 'Translate', 'data-act="trans"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm'),
+    sent ? iconBtn('translate', 'Translate', 'data-act="trans"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm'),
     iconBtn('folder', 'Book and chapter', 'data-act="group"', 'sm'),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
-    sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>`,
+    sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
   return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
@@ -1653,7 +1663,7 @@ async function nextCard() {
     const dueN = dueWords(byLang(all)).length;
     const upN = upcomingWords(byLang(all)).length;
     $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} right on the first try.</p>
-      <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('refresh')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
+      <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('fast')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
     if ($('r-more')) $('r-more').onclick = () => startRound(dueN ? 'due' : 'ahead');
     $('r-home').onclick = () => { state.session = null; renderReviewHome(); };
     return;

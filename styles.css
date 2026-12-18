@@ -259,3 +259,20 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 .sheet-body > .sh-top > .row.between { position: static; padding: 0; margin: 0; }
 .sheet-body .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; position: static; padding: 0; box-shadow: none; }
 .sheet-body { max-height: 52vh; }
+
+.tl { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 48px; min-height: 46px; padding: 4px 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-size: 11px; line-height: 1.1; text-decoration: none; cursor: pointer; flex: none; }
+.tl:hover { border-color: var(--accent); }
+.sheet-body .actions .tl, .sheet-body .tools .tl { min-height: 46px; padding: 4px 6px; font-size: 11px; }
+.tl.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.cand .tag.t-ai { color: var(--accent); border-color: var(--accent); }
+.cand .tag.t-dict { color: var(--good); border-color: var(--good); }
+.cand .tag.t-wiki { color: var(--fg); border-color: var(--fg); }
+.seg.sm { margin: 6px 0 4px; }
+.seg.sm button { min-height: 28px; font-size: 13px; padding: 2px 8px; }
+.sheet-body .seg.sm button { min-height: 28px; padding: 2px 8px; font-size: 13px; }
+.sheet-body .tools { gap: 4px; }
+.tl span { text-align: center; max-width: 54px; }
+.sheet-body .actions { gap: 6px; }
+.sheet-body .actions button:not(.tl) { padding: 4px 8px; }
+.sheet-body .tools .tl { min-width: 44px; padding: 4px 3px; }
+.sheet-body .tools .tl span { max-width: 50px; }

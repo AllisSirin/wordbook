@@ -23,6 +23,14 @@ const P = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/>',
+  translate: '<path d="M3 6h9M7.5 4v2M5 10c1.5 3 4 5 7 6M11 6c-1 4-3 7-7 10M13 20l4-10 4 10M14.5 17h5"/>',
+  bookmark: '<path d="M7 4h10v16l-5-4-5 4z"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  fast: '<path d="M4 6l8 6-8 6zM12 6l8 6-8 6z"/>',
+  quote: '<path d="M10 7H6v5h3l-1 4M19 7h-4v5h3l-1 4"/>',
+  qcopy: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  naver: '<path d="M7 18V6l10 12V6"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/>',
 };
 
@@ -32,6 +40,14 @@ export function ic(name, size = 20) {
 
 export function iconBtn(name, label, attrs = '', cls = '') {
   return `<button class="ib ${cls}" ${attrs} aria-label="${label}" title="${label}">${ic(name)}</button>`;
+}
+
+export function toolBtn(name, label, attrs = '', cls = '') {
+  return `<button class="tl ${cls}" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></button>`;
+}
+
+export function toolLink(name, label, href, attrs = '') {
+  return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></a>`;
 }
 
 export const ICON_NAMES = Object.keys(P);

@@ -7,7 +7,7 @@ import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
 import { pickVoice, speechLang } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
-import { buildCandidates, joinMeanings } from '../src/cands.js';
+import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
 import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
 
@@ -938,5 +938,14 @@ describe('AI question keeps the whole sentence', () => {
     expect(p).toContain('선택한 부분]을 중심으로');
     const same = aiPrompt({ text: sentence, sentence, mode: 'grammar' });
     expect(same).not.toContain('[문장 전체]');
+  });
+});
+
+describe('candidate tags', () => {
+  test('every source gets one short tag, English included', () => {
+    expect(['Context', 'Basic', 'Other', 'AI ref', 'AI ref · unsure'].map(tagOf)).toEqual(['AI', 'AI', 'AI', 'AI', 'AI']);
+    expect(['Dict', 'Translation', 'noun'].map(tagOf)).toEqual(['Dict', 'Dict', 'Dict']);
+    expect(tagOf('English')).toBe('EN');
+    expect(['Wiki · en', 'Wiki · ko · closest'].map(tagOf)).toEqual(['Wiki', 'Wiki']);
   });
 });
