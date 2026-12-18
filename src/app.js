@@ -788,11 +788,20 @@ async function openLookup({ phrase, index, todo = false }) {
   dictP
     .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); paintLookup(ctx, data); } })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } });
-  if (hasKey(state.settings)) {
+  const runAi = () => {
+    data.aiDone = false;
+    data.aiSkipped = false;
+    paintLookup(ctx, data);
     aiWord(state.settings, { word: phrase, sentence, context })
       .then((a) => { if (alive()) { data.ai = a; data.aiDone = true; paintLookup(ctx, data); } })
       .catch((e) => { if (alive()) { data.aiError = e.message || 'AI request failed.'; data.aiDone = true; paintLookup(ctx, data); } });
-  }
+  };
+  $('btn-aiw').onclick = runAi;
+  if (!hasKey(state.settings)) return;
+  // With a dictionary file that knows the word, the AI is asked only when you tap the button.
+  const own = (await dictMeta()) ? await dictLookup(phrase).catch(() => null) : null;
+  if (!alive()) return;
+  if (own && own.ok) { data.aiSkipped = true; data.aiDone = true; paintLookup(ctx, data); } else runAi();
 }
 
 async function sendToAi(prompt) {
@@ -899,6 +908,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
+    <div id="lk-aiw" class="row" hidden><button id="btn-aiw">${ic('sparkle')}<span>Write the meaning in context</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details class="pvw" id="lk-full" hidden><summary>Full entry</summary><div id="lk-full-body"></div></details>
     ${hl ? `<div class="sent">${hl} ${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
@@ -1047,6 +1057,7 @@ function paintLookup(ctx, data) {
   if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
   if (data.dictDone && !data.ko && !data.ai && !navigator.onLine && data.cands.length) st = 'No Korean meaning offline. Read the English meaning, then write your own or tap Later. ' + st;
   $('lk-retry').hidden = !koMissing || !navigator.onLine;
+  $('lk-aiw').hidden = !data.aiSkipped || !navigator.onLine || lkRef();
   $('lk-ref').hidden = !lkRef() || !navigator.onLine || !!data.refAi || (!hasKey(state.settings) && !!data.refsDone);
   if (data.refBusy) st = 'Explaining the topic…';
   if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this topic. Try the web search button, or tap Later.';
@@ -1612,12 +1623,12 @@ function paintPending(words) {
   const pend = words.filter((w) => w.pending);
   const open = pend.filter((w) => !w.found);
   const box = $('w-pend');
-  const canFetch = open.length && navigator.onLine;
+  const canFetch = open.length && (navigator.onLine || state.dictOn);
   box.hidden = !pend.length || !canFetch;
   if (pend.length && !canFetch) $('w-count').textContent += ` · ${pend.length} to look up`;
   if (box.hidden) return;
   const n = pend.length;
-  box.innerHTML = `<span class="muted">${n} item${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline, will check when you are back online)' : ''}</span>` + (open.length && navigator.onLine ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
+  box.innerHTML = `<span class="muted">${n} item${n === 1 ? '' : 's'} to look up${open.length && !navigator.onLine ? ' (offline: words from the dictionary file now, names when you are back online)' : ''}</span>` + (canFetch ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : '');
 }
 // Look one waiting word up and keep the answer on it. Names go to Wikipedia, plain words to the dictionary.
 async function fillFound(w) {
@@ -1637,7 +1648,7 @@ async function fillFound(w) {
 }
 // Words that were tried and not found go to the back of the line, so a few stubborn names never block the rest.
 async function fetchPending(all = false) {
-  if (fetching || !navigator.onLine) return 0;
+  if (fetching || (!navigator.onLine && !state.dictOn)) return 0;
   fetching = true;
   let n = 0;
   try {
@@ -1645,6 +1656,7 @@ async function fetchPending(all = false) {
     const todo = all ? open : open.filter((w) => !w.tryAt || Date.now() - w.tryAt > 864e5).slice(0, 8);
     let i = 0;
     for (const w of todo) {
+      if (!navigator.onLine && (w.kind === 'ref' || w.lang !== 'en')) continue;
       if (all) $('w-pend').innerHTML = `<span class="muted">Looking up… ${i++} / ${todo.length}</span>`;
       let ok = false;
       try { ok = await fillFound(w); } catch {}
@@ -1950,7 +1962,7 @@ $('r-quit').addEventListener('click', () => { state.session = null; renderReview
 // A card with only the sentence you read is too easy: you remember the sentence, not the word.
 // Before asking, add one or two other sentences from the dictionary, then an AI sentence if a key is set. Tried once a week at most.
 async function ensureExamples(card) {
-  if (card.lang !== 'en' || card.kind === 'ref' || !navigator.onLine) return;
+  if (card.lang !== 'en' || card.kind === 'ref' || (!navigator.onLine && !state.dictOn)) return;
   if (sentencePool(card).length >= 2 || Date.now() - (card.exTried || 0) < 7 * 864e5) return;
   const add = [];
   const job = (async () => {
@@ -1959,7 +1971,7 @@ async function ensureExamples(card) {
       for (const x of (r && r.senses) || []) if (x.example && x.example.length < 160 && x.example.split(/\s+/).length >= 5) add.push(x.example);
     } catch {}
     card.examples = [...new Set([...(card.examples || []), ...add])].slice(0, 6);
-    if (sentencePool(card).length < 2 && hasKey(state.settings)) {
+    if (sentencePool(card).length < 2 && hasKey(state.settings) && navigator.onLine) {
       try { const t = await aiExample(state.settings, { word: card.word, meaning: card.meaning, pos: card.pos }); if (t) card.examples = [...(card.examples || []), t].slice(0, 6); } catch {}
     }
   })();
@@ -2152,6 +2164,7 @@ async function paintDictInfo(msg = '') {
   const el = $('dict-info');
   if (!el) return;
   const m = await dictMeta();
+  state.dictOn = !!m;
   el.textContent = msg || (m ? `Installed: ${m.name ? `${m.name}, ` : ''}${m.n.toLocaleString()} entries, ${(m.size / 1048576).toFixed(0)} MB on this device.` : dictSupported() ? 'Not installed.' : 'This browser cannot use a dictionary file.');
   $('dict-remove').hidden = !m;
   $('dict-import').textContent = m ? 'Replace dictionary' : 'Import dictionary';
