@@ -176,9 +176,9 @@ const stored = async (key, ttl, use, go) => {
 export async function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
   const google = opts.google !== false;
   const d = opts.dict === false ? null : await dictLookup(raw).catch(() => null);
-  if (d && (d.ko || !google || isOffline())) return d;
+  if (d && (d.ko || ((!google || isOffline()) && d.ok))) return d;
   const r = await stored(`en:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google }));
-  if (d && !(r && r.ok && r.senses && r.senses.length)) return r && r.ok && r.ko ? { ...d, ko: r.ko, ok: true } : d;
+  if (d && d.ok && !(r && r.ok && r.senses && r.senses.length)) return r && r.ok && r.ko ? { ...d, ko: r.ko, ok: true } : d;
   return d && d.full && d.full.length ? { ...r, full: d.full } : r;
 }
 
@@ -186,7 +186,7 @@ export async function lookupPhrase(phrase, fetchFn = fetch) {
   const d = await dictLookup(phrase).catch(() => null);
   if (d && d.ko) return d;
   const ko = await translateGoogle(phrase, 'en', 'ko', fetchFn);
-  return d ? { ...d, ko, ok: d.ok || !!ko } : { ok: false, error: 'phrase', ko };
+  return d ? { ...d, ko, ok: d.ok || !!ko, ...(d.ok || ko ? {} : { error: 'phrase' }) } : { ok: false, error: 'phrase', ko };
 }
 async function lookupEnglishNet(raw, fetchFn, { google }) {
   const tried = [];

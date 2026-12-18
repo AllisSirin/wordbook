@@ -998,6 +998,7 @@ describe('Kindle dictionary file', () => {
     const s = sections('ability\n K) a·bil·i·ty\n1 능력\nC) /x/1) N-sing\nK) not a new part\nL) ability n\n1. skill');
     expect(s.map((x) => x[0])).toEqual(['', 'K', 'C', 'L']);
     expect(s[2][1]).toContain('K) not a new part');
+    expect(sections('x\nO) x n\n1. a\nC) inside Oxford').map((p) => p[0])).toEqual(['', 'O']);
   });
   test('entries with the same headword stay in one block', () => {
     const rows = [['a', 'a', 'x'.repeat(10)], ['b', 'b', '1'], ['b', 'B', '2'], ['c', 'c', '3']];

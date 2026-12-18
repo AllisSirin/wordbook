@@ -52,7 +52,7 @@ export async function removeDict() {
 
 const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 
-// Reads the file one block at a time, so a big file never has to sit in memory whole.
+// A file made for this app is read one block at a time; a Kindle file goes to importPrc.
 export async function importDict(file, onProgress = () => {}) {
   if (!dictSupported()) throw new Error('unsupported');
   if (isPrc(new Uint8Array(await file.slice(0, 68).arrayBuffer()))) return importPrc(file, onProgress);
@@ -94,7 +94,9 @@ export function toBlocks(rows, size = 65536) {
   let len = 0;
   let prev = null;
   const end = () => { if (cur.length) out.push([cur.key, cur.join('\x00')]); cur = []; len = 0; };
-  for (const [key, label, body] of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const [key, label, body] = rows[i];
+    rows[i] = null;
     if (len >= size && key !== prev) end();
     if (!cur.length) cur.key = key;
     cur.push(label + '\x01' + body);
@@ -106,6 +108,7 @@ export function toBlocks(rows, size = 65536) {
 }
 
 // A Kindle dictionary is read whole: every entry with its full text, from every dictionary in the file.
+// The file and its text sit in memory while it is read (about 0.5 GB for a 130 MB file), which a computer handles.
 async function importPrc(file, onProgress) {
   let rows = [];
   await readPrc(await file.arrayBuffer(), {
@@ -114,6 +117,7 @@ async function importPrc(file, onProgress) {
   });
   if (!rows.length) throw new Error('notdict');
   const n = rows.length;
+  await new Promise((r) => setTimeout(r, 0));
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const groups = toBlocks(rows);
   rows = null;
@@ -186,15 +190,17 @@ export const BOOKS = { K: 'English-Korean', Q: 'Quick English-Korean', C: 'Colli
 
 // The parts of one entry in file order: [letter, text]. Text before the first letter (the headword line) gets ''.
 // A letter counts once per entry, so a stray "A) " inside a meaning does not start a new part.
+const ORDER = 'KQCLMOSAD';
 export function sections(body) {
   const out = [];
   const seen = new Set();
+  let last = -1;
   let tag = '';
   let buf = [];
   const flush = () => { const t = buf.join('\n').trim(); if (t || tag) out.push([tag, t]); };
   for (const line of String(body).split('\n')) {
     const m = line.match(/^\s*([KQCLMOSAD])\) ?(.*)$/);
-    if (m && !seen.has(m[1])) { flush(); seen.add(m[1]); tag = m[1]; buf = [m[2]]; } else buf.push(line);
+    if (m && !seen.has(m[1]) && ORDER.indexOf(m[1]) > last) { last = ORDER.indexOf(m[1]); flush(); seen.add(m[1]); tag = m[1]; buf = [m[2]]; } else buf.push(line);
   }
   flush();
   return out;
