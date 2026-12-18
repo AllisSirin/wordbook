@@ -1320,9 +1320,11 @@ async function koSave() {
     const u = (picks.find((x) => x.img) || {}).img;
     if (u) { try { img = await fetchShrunk(u); } catch { imgFail = true; } }
   }
-  const target = koFor && (await store.words()).find((x) => x.id === koFor && x.pending);
+  const target = koFor && (await store.words()).find((x) => x.id === koFor);
   if (target) {
-    Object.assign(target, { meaning, pending: false, rtype: ref ? ref.rtype : target.rtype, url: ref ? ref.url : target.url, review: false });
+    const had = target.pending ? [] : String(target.meaning || '').split(/\s*\/\s*/).filter(Boolean);
+    const merged = [...new Set([...had, ...meaning.split(/\s*\/\s*/).filter(Boolean)])].join(' / ');
+    Object.assign(target, { meaning: merged, pending: false, rtype: (ref && ref.rtype) || target.rtype, url: (ref && ref.url) || target.url });
     delete target.found;
     await store.updateWord(target);
     if (img) await store.setMeta('img:' + target.key, img);
@@ -1454,7 +1456,7 @@ const wordLi = (w) => {
   const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
   const tags = sent ? '<span class="chip dim">Sentence</span>' : w.pending ? '<span class="chip dim">To look up</span>' : ref ? `<span class="chip dim">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
-  const found = !w.found ? (w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
+  const found = !w.found ? (ref && !w.pending ? '<div class="s"><button class="chip" data-act="resolve">Search more info</button> <button class="chip" data-act="edit">Add a note</button></div>' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button class="chip" data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button class="chip" data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button class="chip" data-act="add">Add</button> <button class="chip" data-act="replace">Replace</button> <button class="chip dim" data-act="dismiss">Dismiss</button></div>`;
   const stat = sent ? '' : !ref || w.review ? `<div class="s">${(w.stats || {}).right || 0} right · ${(w.stats || {}).wrong || 0} wrong · next ${dayKey((w.srs || {}).due || Date.now())}</div>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
