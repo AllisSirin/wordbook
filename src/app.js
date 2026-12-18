@@ -798,7 +798,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const sentence = body.slice(sentenceBounds(body, at)[0], sentenceBounds(body, Math.min(body.length - 1, at + text.length - 1))[1]).replace(/\s+/g, ' ').trim().slice(0, 1500);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <div class="tools">${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}</div></div>
+    <div class="tools">${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}</div></div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div class="modes">${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
@@ -857,8 +857,8 @@ function buildLookupSheet(ctx, data) {
       ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
       ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
       ${toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-img"')}
-      ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
       ${toolBtn('sparkle', 'Ask AI', 'id="btn-ai"')}
+      ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
@@ -1234,7 +1234,7 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}</div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button><button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
