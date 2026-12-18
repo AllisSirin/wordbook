@@ -898,7 +898,7 @@ function buildLookupSheet(ctx, data) {
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     let replaced = false;
-    if (!r.created && data.saved && r.word.kind !== 'sent' && r.word.meaning !== meaning) {
+    if (!r.created && data.saved && r.word.kind !== 'sent' && (data.preDone || !data.saved.meaning || data.saved.pending) && r.word.meaning !== meaning) {
       r.word.meaning = meaning;
       r.word.pending = false;
       delete r.word.found;
