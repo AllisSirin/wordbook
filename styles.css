@@ -330,3 +330,10 @@ input.big { font-size: 18px; padding: 6px 12px; }
 #edit-form .imgres .more { color: var(--accent); }
 #edit-form .photo-row .btn { min-height: 34px; padding: 4px 12px; font-size: 14px; color: var(--fg); }
 #edit-form .photo-row .btn.danger { color: var(--danger, #c92a2a); }
+#edit-form .photo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; align-items: stretch; }
+#edit-form .photo-row #ed-img { grid-column: 1 / -1; width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+#edit-form .photo-row .btn { min-height: 36px; width: 100%; padding: 4px 8px; font-size: 14px; }
+#edit-form .imgres { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
+#edit-form .imgres button { height: 72px; }
+#edit-form .imgres .more { font-size: 13px; color: var(--muted); text-decoration: none; justify-self: start; }
+#edit-form .imgres .more:hover { color: var(--accent); }
