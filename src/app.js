@@ -16,6 +16,8 @@ import { lookupRelay, cleanRelayUrl } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
+import { fullHtml, tabsOf } from './fullview.js';
+import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
@@ -121,14 +123,18 @@ function syncSheetPad() {
   const h = sh.hidden ? 0 : Math.ceil($('sheet-body').getBoundingClientRect().height);
   document.documentElement.style.setProperty('--sheet-h', h + 'px');
 }
-async function saveSentence(sentence, focus) {
+async function saveSentence(sentence, focus, note = '') {
   const a = firstVisible();
   const clean = String(sentence || '').replace(/\s+/g, ' ').trim();
   if (!clean) return toast('No sentence found here.');
   const f = String(focus || '').replace(/\s+/g, ' ').trim();
   const r = await store.saveWord({ lang: 'en', word: clean, surface: clean, meaning: '', textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { sent: true } });
   const w = r.word;
-  if (f && f !== clean && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); await store.updateWord(w); }
+  const q = String(note || '').trim();
+  let dirty = false;
+  if (f && f !== clean && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); dirty = true; }
+  if (q && !(w.note || '').includes(q)) { w.note = w.note ? `${w.note}\n${q}` : q; dirty = true; }
+  if (dirty) await store.updateWord(w);
   toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : f && f !== clean ? 'Sentence already saved. Marked this part too.' : 'This sentence is already saved.');
   await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
 }
@@ -820,9 +826,32 @@ async function streamInto(out, prompt) {
     await aiAsk(state.settings, prompt, (t) => { latest = t; if (!raf) raf = setTimeout(paint, 60); });
     clearTimeout(raf);
     paint();
+    return latest;
   } catch (e) {
     out.textContent = e.message;
+    return '';
   }
+}
+
+// The explanation of a saved sentence: the saved one when there is one, otherwise asked once and kept,
+// so it opens again offline and in review.
+async function drillInto(out, w, { again = false } = {}) {
+  out.hidden = false;
+  out.classList.add('md');
+  if (w.drill && !again) { out.innerHTML = renderMd(w.drill); return true; }
+  const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
+  if (!hasKey(state.settings)) {
+    out.innerHTML = `<p>No explanation saved yet. Add an AI key in Settings to get one here, or copy the question and ask an AI.</p><button data-drillcopy>${ic('qcopy')}<span>Copy question</span></button>`;
+    out.querySelector('[data-drillcopy]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied.'); } catch { toast('Could not copy.'); } };
+    return false;
+  }
+  if (!navigator.onLine) { out.textContent = 'You are offline, and no explanation is saved for this sentence yet.'; return false; }
+  const t = await streamInto(out, prompt);
+  if (!t.trim()) return false;
+  const cur = (await store.words()).find((x) => x.id === w.id);
+  if (cur) { cur.drill = t; await store.updateWord(cur); }
+  w.drill = t;
+  return true;
 }
 
 function openAsk({ text, index, mode = 'grammar' }) {
@@ -850,7 +879,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
-  $('ask-later').onclick = () => saveSentence(sentence, text);
+  $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value);
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
@@ -1019,10 +1048,16 @@ function paintFull(full) {
   const key = full.map((f) => f.tag + f.text.length).join();
   if (el.dataset.k === key) return;
   el.dataset.k = key;
-  el.querySelector('summary').textContent = full.length > 1 ? `Full entry (${full.length} dictionaries)` : 'Full entry';
-  $('lk-full-body').innerHTML = full.length === 1
-    ? `<p class="full-t">${esc(full[0].text)}</p>`
-    : full.map((f) => `<details class="pvw"><summary>${esc(f.name || 'Entry')}</summary><p class="full-t">${esc(f.text)}</p></details>`).join('');
+  el.open = true;
+  const body = $('lk-full-body');
+  const paint = () => { body.innerHTML = fullHtml(full, localStorage.getItem('wb-ftab') || ''); };
+  paint();
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-ftab]');
+    if (!b) return;
+    const t = tabsOf(full).tabs[+b.dataset.ftab];
+    if (t) { localStorage.setItem('wb-ftab', t.tag); paint(); }
+  };
 }
 
 const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
@@ -1508,7 +1543,7 @@ const wordLi = (w) => {
   const placeText = [bk ? '' : bookOf(w), chapterOf(w)].filter(Boolean).join(' · ');
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip place" data-act="group" title="${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}">${esc(placeText || bookOf(w))}</button>` : '';
   const sent = w.kind === 'sent';
-  const sentHtml = (() => { let h = esc(w.surface); for (const f of w.focus || []) h = h.replace(esc(f), (m) => `<b>${m}</b>`); return h; })();
+  const sentHtml = sent ? markParts(w.surface, w.focus, esc) : '';
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const found = !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found: ${esc(w.found.text)}${src} <button data-act="use">Use this</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
@@ -1516,7 +1551,7 @@ const wordLi = (w) => {
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
-    sent ? iconBtn('translate', 'Translate', 'data-act="trans"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
+    sent ? iconBtn('sparkle', 'Break it down', 'data-act="drill"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
@@ -1525,6 +1560,8 @@ const wordLi = (w) => {
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
+    ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
+    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><button data-act="redrill" class="sm-btn">Ask again</button></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
@@ -1750,16 +1787,14 @@ $('w-list').addEventListener('click', async (e) => {
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
-  if (btn.dataset.act === 'trans') {
-    if (!navigator.onLine) return toast('You are offline. Try again when you are connected.');
-    btn.disabled = true;
+  if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill') {
     const li = btn.closest('li');
-    let out = li.querySelector('.tr-out');
+    const saved = li.querySelector('details.drill');
+    if (btn.dataset.act === 'drill' && saved) { saved.open = !saved.open; return; }
+    btn.disabled = true;
+    let out = saved ? saved.querySelector('.md') : li.querySelector('.tr-out');
     if (!out) { out = document.createElement('div'); out.className = 'sent tr-out'; li.querySelector('.wf').before(out); }
-    out.textContent = 'Translating…';
-    if (hasKey(state.settings)) { await streamInto(out, aiPrompt({ text: w.surface.slice(0, 3000), context: w.surface, mode: 'translate' })); btn.disabled = false; return; }
-    const r = await translateGoogle(w.surface.slice(0, 1500), 'en', 'ko');
-    out.textContent = r ? r.text : 'Could not translate. Try again later.';
+    await drillInto(out, w, { again: btn.dataset.act === 'redrill' });
     btn.disabled = false;
     return;
   }
@@ -1920,6 +1955,19 @@ $('set-relay-test').onclick = async () => {
 /* ---------- review ---------- */
 let rLang = '*';
 try { rLang = localStorage.getItem('wb-rlang') || '*'; } catch {}
+let rMode = 'word';
+try { rMode = localStorage.getItem('wb-rmode') === 'sent' ? 'sent' : 'word'; } catch {}
+$('r-mode').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-m]');
+  if (!b) return;
+  rMode = b.dataset.m;
+  try { localStorage.setItem('wb-rmode', rMode); } catch {}
+  renderReviewHome();
+});
+// Words and saved sentences are reviewed apart: each has its own due list.
+const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter(isSent) : byLang(ws));
+const dueOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? dueSentences : dueWords)(ws, now, lim);
+const upOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? upcomingSentences : upcomingWords)(ws, now, lim);
 const byLang = (ws) => (rLang === '*' ? ws : ws.filter((w) => w.lang === rLang));
 $('r-lang').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-l]');
@@ -1939,18 +1987,24 @@ async function renderReviewHome() {
     b.classList.toggle('on', l === rLang);
     b.textContent = `${{ '*': 'All', en: 'English', ko: 'Korean' }[l]}${d ? ` · ${d}` : ''}`;
   });
-  const words = byLang(allWords);
+  $('r-mode').querySelectorAll('button').forEach((b) => {
+    const m = b.dataset.m, d = dueOf(poolOf(allWords, m), nowT, Infinity, m).length;
+    b.classList.toggle('on', m === rMode);
+    b.textContent = `${m === 'sent' ? 'Sentences' : 'Words'}${d ? ` · ${d}` : ''}`;
+  });
+  $('r-lang').hidden = rMode === 'sent';
+  const words = poolOf(allWords);
   fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
   const bv = $('r-book').value, cv = $('r-chap').value;
   const scoped = words.filter((w) => inScope(w, bv, cv));
-  const n = dueWords(scoped).length;
-  const up = upcomingWords(scoped, Date.now(), state.settings.limit).length;
+  const n = dueOf(scoped).length;
+  const up = upOf(scoped, Date.now(), state.settings.limit).length;
   $('due-line').textContent = n ? `${n} due` : 'All caught up';
   $('btn-review').hidden = n === 0;
   $('btn-review').querySelector('span').textContent = n > state.settings.limit ? `Start (${state.settings.limit} of ${n})` : 'Start';
   $('btn-ahead').hidden = n > 0 || up === 0;
   $('review-note').textContent =
-    words.length === 0 ? 'Save words while reading and they will show up here.'
+    words.length === 0 ? (rMode === 'sent' ? 'Save a sentence from Ask AI while reading, and it comes back here until it reads easily.' : 'Save words while reading and they will show up here.')
     : n === 0 && up ? `Nothing is due. You can review ${up > state.settings.limit ? 'the next ' + state.settings.limit : up} cards ahead of schedule.`
     : '';
   const log = await store.getMeta('log', {});
@@ -1961,12 +2015,12 @@ async function renderReviewHome() {
 
 async function startRound(kind) {
   const all = await store.words();
-  const words = byLang(all).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
+  const words = poolOf(all).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
   const now = Date.now();
-  const list = kind === 'ahead' ? upcomingWords(words, now, state.settings.limit) : dueWords(words, now, state.settings.limit);
+  const list = kind === 'ahead' ? upOf(words, now, state.settings.limit) : dueOf(words, now, state.settings.limit);
   const queue = list.map((w) => w.id);
   if (!queue.length) return renderReviewHome();
-  state.session = { queue, all: words, requeued: new Set(), done: 0, total: queue.length, unique: queue.length, right: 0 };
+  state.session = { mode: rMode, queue, all: words, requeued: new Set(), done: 0, total: queue.length, unique: queue.length, right: 0 };
   $('review-home').hidden = true;
   $('review-run').hidden = false;
   nextCard();
@@ -2004,10 +2058,10 @@ async function nextCard() {
   if (!s) return;
   if (!s.queue.length) {
     $('r-progress').textContent = '';
-    const scoped = byLang(await store.words()).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
-    const dueN = dueWords(scoped).length;
-    const upN = upcomingWords(scoped).length;
-    $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} right on the first try.</p>
+    const scoped = poolOf(await store.words(), s.mode).filter((w) => inScope(w, $('r-book').value, $('r-chap').value));
+    const dueN = dueOf(scoped, Date.now(), Infinity, s.mode).length;
+    const upN = upOf(scoped, Date.now(), Infinity, s.mode).length;
+    $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.unique} ${s.mode === 'sent' ? 'read without Again' : 'right on the first try'}.</p>
       <div class="row wrap">${dueN ? `<button class="primary" id="r-more">${ic('play')}<span>Next round (${dueN} due)</span></button>` : upN ? `<button id="r-more">${ic('fast')}<span>Review ahead</span></button>` : ''}<button id="r-home">Done</button></div>`;
     if ($('r-more')) $('r-more').onclick = () => startRound(dueN ? 'due' : 'ahead');
     $('r-home').onclick = () => { state.session = null; renderReviewHome(); };
@@ -2017,6 +2071,7 @@ async function nextCard() {
   s.all = words;
   const card = words.find((w) => w.id === s.queue[0]);
   if (!card) { s.queue.shift(); return nextCard(); }
+  if (s.mode === 'sent') return sentCard(card);
   await ensureExamples(card);
   const q = buildQuestion(card, words, pickType(card, words));
   if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.backend.put('words', card).catch(() => {}); }
@@ -2037,6 +2092,34 @@ async function nextCard() {
     $('r-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
     $('r-input').focus();
   }
+}
+
+// A saved sentence: read it with the stuck parts marked, then open the explanation and say how it went.
+function sentCard(card) {
+  const s = state.session;
+  s.cur = { card };
+  $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
+  $('r-card').innerHTML = `<div class="muted">Can you read it now?</div>
+    <div class="sq">${markParts(card.surface, card.focus, esc)}</div>
+    ${card.note ? `<div class="muted" style="margin-top:8px">Your question: ${esc(card.note)}</div>` : ''}
+    ${(card.textTitle || bookOf(card)) ? `<div class="muted" style="margin-top:4px">${esc(bookOf(card) || card.textTitle)}</div>` : ''}
+    <div class="row wrap" style="margin-top:12px"><button class="primary" id="r-show">${ic('sparkle')}<span>Show explanation</span></button>${canSpeak() ? iconBtn('speaker', 'Listen', 'id="r-ssay"') : ''}</div>
+    <div id="r-drill" hidden></div>`;
+  if ($('r-ssay')) $('r-ssay').onclick = () => say(card.surface.slice(0, 600), 'en');
+  $('r-show').onclick = async () => {
+    $('r-show').disabled = true;
+    await drillInto($('r-drill'), card);
+    $('r-show').hidden = true;
+    const pv = previewIntervals(card.srs);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<div class="grades g4">
+      <button data-g="again">Again<small>${pv.again}</small></button>
+      <button data-g="hard">Hard<small>${pv.hard}</small></button>
+      <button data-g="good" class="primary">Good<small>${pv.good}</small></button>
+      <button data-g="easy">Easy<small>${pv.easy}</small></button></div>`;
+    $('r-card').appendChild(wrap);
+    wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, b.dataset.g !== 'again')));
+  };
 }
 
 function reveal(ok, given) {
@@ -2077,7 +2160,8 @@ async function grade(g, ok) {
   const { card } = s.cur;
   const now = Date.now();
   card.srs = review(card.srs, g, now);
-  card.stats = { right: card.stats.right + (ok ? 1 : 0), wrong: card.stats.wrong + (ok ? 0 : 1) };
+  const st = card.stats || { right: 0, wrong: 0 };
+  card.stats = { right: (st.right || 0) + (ok ? 1 : 0), wrong: (st.wrong || 0) + (ok ? 0 : 1) };
   await store.updateWord(card);
   await store.logReview(now);
   s.queue.shift();
