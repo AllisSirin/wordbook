@@ -1107,7 +1107,7 @@ function editWord(w, li) {
     const isRef = w.kind === 'ref';
     $('ed-ref').hidden = !isRef;
     let photo;
-    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
+    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; $('ed-imgadd').textContent = d ? 'Change picture' : 'Add picture'; };
     if (isRef) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
@@ -1115,6 +1115,13 @@ function editWord(w, li) {
       $('ed-review').checked = !!w.review;
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
+      $('ed-imgadd').onclick = () => $('ed-imgfile').click();
+      $('ed-imgfile').onchange = async () => {
+        const f = $('ed-imgfile').files[0];
+        $('ed-imgfile').value = '';
+        if (!f) return;
+        try { photo = await shrinkImage(f); paintPhoto(photo); } catch { toast('That file could not be read as a picture.'); }
+      };
     }
     const done = (ok) => { dlg.hidden = true; resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
