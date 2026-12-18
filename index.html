@@ -160,7 +160,8 @@
 </nav>
 <script type="module" src="src/app.js"></script>
 <div id="edit-dlg" hidden><form id="edit-form">
-  <h2 id="ed-title">Edit</h2>
+  <div class="ed-head"><h2 id="ed-title">Edit</h2><div class="ed-btns"><button type="button" class="btn" id="ed-cancel">Cancel</button><button class="primary" id="ed-save" type="submit">Save</button></div></div>
+  <div class="ed-body">
   <label>Word<input id="ed-word" autocomplete="off"></label>
   <label>Meaning<textarea id="ed-meaning" rows="3"></textarea></label>
   <div class="fl">Category / book<div class="picker"><select id="ed-book" data-picker></select><input id="ed-book-new" hidden placeholder="New name, press Enter" autocomplete="off"></div></div>
@@ -171,7 +172,7 @@
     <label class="chk"><input type="checkbox" id="ed-review"><span>Include in review</span></label>
     <div class="photo-row"><img id="ed-img" alt="" hidden><button type="button" class="soft" id="ed-imgdel" hidden>Remove</button></div>
   </div>
-  <div class="actions"><button type="button" class="btn" id="ed-cancel">Cancel</button><button class="primary" id="ed-save" type="submit">Save</button></div>
+  </div>
 </form></div>
 </body>
 </html>

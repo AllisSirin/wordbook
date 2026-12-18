@@ -247,3 +247,11 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 .sheet-body .actions { position: sticky; bottom: -10px; z-index: 1; background: var(--card); padding: 8px 0 10px; margin: 8px 0 -10px; box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }
 .sheet-body > .row.between:first-child { position: sticky; top: -10px; z-index: 1; background: var(--card); padding: 6px 0; margin-top: -6px; }
 .sheet-body .actions.tools { position: static; box-shadow: none; margin: 8px 0 0; padding: 0; }
+#edit-dlg { position: fixed; left: 0; right: 0; top: 0; height: 100%; z-index: 30; margin: 0; padding: 12px; border: 0; width: auto; display: flex; align-items: flex-start; justify-content: center; background: rgba(0,0,0,.45); }
+#edit-dlg[hidden] { display: none; }
+#edit-form { display: flex; flex-direction: column; gap: 0; width: 100%; max-width: 560px; max-height: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 32px rgba(0,0,0,.25); overflow: hidden; }
+#edit-form .ed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex: none; }
+#edit-form .ed-head h2 { font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
+#edit-form .ed-btns { display: flex; gap: 8px; flex: none; }
+#edit-form .ed-btns button { min-height: 40px; padding: 4px 16px; }
+#edit-form .ed-body { display: grid; gap: 10px; padding: 12px; overflow: auto; min-height: 0; }

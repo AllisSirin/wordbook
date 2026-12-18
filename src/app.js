@@ -906,6 +906,13 @@ $('sheet-body').addEventListener('click', async (e) => {
 });
 
 /* ---------- edit dialog (all words) ---------- */
+function fitDlg() {
+  const dlg = $('edit-dlg'), v = window.visualViewport;
+  if (!v) return;
+  dlg.style.top = v.offsetTop + 'px';
+  dlg.style.height = v.height + 'px';
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', () => !$('edit-dlg').hidden && fitDlg()); visualViewport.addEventListener('scroll', () => !$('edit-dlg').hidden && fitDlg()); }
 function editWord(w, li) {
   return new Promise(async (resolve) => {
     const dlg = $('edit-dlg');
@@ -928,7 +935,7 @@ function editWord(w, li) {
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
     }
-    const done = (ok) => { dlg.hidden = true; document.body.appendChild(dlg); resolve(ok); };
+    const done = (ok) => { dlg.hidden = true; resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
@@ -954,8 +961,9 @@ function editWord(w, li) {
       await store.updateWord(w);
       done(true);
     };
-    li.appendChild(dlg);
+    document.body.appendChild(dlg);
     dlg.hidden = false;
+    fitDlg();
     $('ed-meaning').focus();
   });
 }
