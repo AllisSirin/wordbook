@@ -1,7 +1,9 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { dictMeta, importDict, removeDict, dictSupported } from './kdict.js';
+import { sameWordIn, findDupes } from './dupes.js';
+import { normPos } from './pos.js';
+import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage, isOffline } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
@@ -201,18 +203,30 @@ async function renderTextList() {
   const curBook = (texts.find((x) => x.id === rd.open) || {}).book || '';
   const fold = state.settings.libFold || {};
   const hasBooks = texts.some((x) => x.book);
-  const folded = (key) => (q ? false : key in fold ? fold[key] : texts.length > FOLD_AFTER && key !== curBook);
-  const shown = texts.filter((t) => !q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q));
+  const folded = (key) => (q || (state.settings.libShow || 'all') !== 'all' ? false : key in fold ? fold[key] : texts.length > FOLD_AFTER && key !== curBook);
+  const sortBy = state.settings.libSort || 'title';
+  const showOnly = state.settings.libShow || 'all';
+  $('lib-sort').value = sortBy;
+  $('lib-show').value = showOnly;
+  const frac = (t) => (rd.pos[t.id] || 0) / Math.max(1, t.body.length);
+  const stateOf = (t) => (frac(t) > 0.95 ? 'done' : frac(t) > 0 ? 'reading' : 'new');
+  const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && (showOnly === 'all' || stateOf(t) === showOnly));
+  const added = (t) => { const n = parseInt(String(t.id).slice(0, 8), 36); return n > 1e12 && n < 4e12 ? n : t.updatedAt || 0; };
+  const when = (t) => (sortBy === 'added' ? added(t) : t.updatedAt || 0);
   const groups = new Map();
+  const totals = new Map();
+  for (const t of texts) { const k = t.book || ''; const o = totals.get(k) || { n: 0, done: 0 }; o.n++; if (stateOf(t) === 'done') o.done++; totals.set(k, o); }
   for (const t of shown) { const k = t.book || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
-  const keys = [...groups.keys()].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y));
+  const latest = (k) => Math.max(...groups.get(k).map(when));
+  const keys = [...groups.keys()].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || (sortBy === 'title' ? x.localeCompare(y, undefined, { numeric: true }) : latest(y) - latest(x)));
   const rows = [];
   for (const k of keys) {
-    const list = groups.get(k).sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }));
+    const list = groups.get(k).sort(sortBy === 'title' ? (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }) : sortBy === 'added' && k ? (x, y) => when(x) - when(y) : (x, y) => when(y) - when(x));
     const isF = folded(k);
     if (hasBooks) {
-      const done = list.filter((t) => ((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) > 0.95).length;
-      rows.push(`<li class="hd" data-fold="${esc(k)}" data-folded="${isF ? 1 : 0}">${ic(isF ? 'down' : 'up', 18)}<span class="grow">${esc(k || 'Other')}</span><span class="cnt">${done ? done + '/' : ''}${list.length}</span>${k ? iconBtn('plus', 'Add a chapter to this book', `data-add="${esc(k)}"`, 'sm') : ''}</li>`);
+      const tot = totals.get(k) || { n: list.length, done: 0 };
+      const done = tot.done;
+      rows.push(`<li class="hd" data-fold="${esc(k)}" data-folded="${isF ? 1 : 0}">${ic(isF ? 'down' : 'up', 18)}<span class="grow">${esc(k || 'Other')}</span><span class="cnt">${done ? done + '/' : ''}${tot.n}</span>${k ? iconBtn('plus', 'Add a chapter to this book', `data-add="${esc(k)}"`, 'sm') : ''}</li>`);
     }
     if (isF) continue;
     for (const t of list) {
@@ -221,9 +235,16 @@ async function renderTextList() {
       <div class="acts"><button class="primary" data-act="open">${pct ? 'Continue' : 'Read'}</button>${iconBtn('edit', 'Edit', 'data-act="edit"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`);
     }
   }
-  $('text-list').innerHTML = rows.length ? rows.join('') : `<li class="muted">${q ? 'No texts match.' : 'No saved texts yet. Tap New text to add one.'}</li>`;
+  $('text-list').innerHTML = rows.length ? rows.join('') : `<li class="muted">${q || showOnly !== 'all' ? 'No texts match.' : 'No saved texts yet. Tap New text to add one.'}</li>`;
 }
 $('lib-search').addEventListener('input', () => renderTextList());
+for (const id of ['lib-sort', 'lib-show']) {
+  $(id).addEventListener('change', async () => {
+    state.settings[id === 'lib-sort' ? 'libSort' : 'libShow'] = $(id).value;
+    await store.setMeta('settings', state.settings);
+    renderTextList();
+  });
+}
 
 function showCompose(on) {
   $('lib').hidden = on;
@@ -537,6 +558,7 @@ async function gotoNextTodo(from, skipSame = false) {
 }
 
 function refreshKnown() {
+  if (!state.text) return;
   refreshTodo();
   const tokens = tokenize(state.text.body);
   const hits = phraseHits(tokens);
@@ -843,6 +865,12 @@ function openAsk({ text, index, mode = 'grammar' }) {
   refresh();
 }
 
+// The base form of a single word, from the dictionary file when there is one ("looked" -> "look").
+async function baseOf(w) {
+  try { const d = await dictLookup(w); if (d && d.lemma && !/\s/.test(d.lemma)) return d.lemma; } catch {}
+  return w.toLowerCase();
+}
+
 const NOTE = {
   network: 'Dictionary unreachable. Use the Naver button or type a meaning.',
   offline: 'Offline, and not looked up before. Tap Later and it fills in when you are back online.',
@@ -896,7 +924,9 @@ function buildLookupSheet(ctx, data) {
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   $('btn-later').onclick = async () => {
-    const r = await store.saveWord({ lang, word: phrase, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
+    const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
+    const base = same ? same.word : lang === 'en' && !ctx.multi ? await baseOf(phrase) : phrase.toLowerCase();
+    const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
   };
   $('btn-save').onclick = async () => {
@@ -1415,7 +1445,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
+  return `<li data-id="${w.id}"><div>${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}<span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? ` <span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? ` <span class="s">${esc(normPos(w.pos))}</span>` : ''} <span class="s">${w.lang === 'ko' ? 'KO' : 'EN'}</span> ${tags} ${place}</div>
     ${w.meaning ? `<div>${esc(w.meaning)}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
@@ -1441,6 +1471,7 @@ async function renderWords() {
     if (d) { im.src = d; im.hidden = false; }
   });
   paintPending(words);
+  paintTools(words);
   paintWMan();
   const log = await store.getMeta('log', {});
   const total = Object.values(log).reduce((a, b) => a + b, 0);
@@ -1449,6 +1480,68 @@ async function renderWords() {
 
 /* ---------- names to look up later ---------- */
 let fetching = false;
+let phBusy = false;
+function paintTools(words) {
+  const dup = findDupes(words);
+  const box = $('w-dup');
+  box.hidden = !dup.length;
+  if (dup.length) {
+    box.innerHTML = `<span class="muted">${dup.length} word${dup.length === 1 ? '' : 's'} saved twice in different forms</span><button id="dup-open">Review</button>`;
+    box.dataset.n = dup.length;
+  }
+  const noPh = words.filter(needsPhonetic).length;
+  const ph = $('w-ph');
+  ph.hidden = !noPh && !phBusy;
+  if (!ph.hidden && !phBusy) ph.innerHTML = `<span class="muted">${noPh} word${noPh === 1 ? ' has' : 's have'} no pronunciation</span><button id="ph-fill"${navigator.onLine ? '' : ' disabled'}>Fill pronunciations</button>`;
+}
+const PH_RETRY = 30 * 864e5;
+function needsPhonetic(w) {
+  return w.lang === 'en' && !w.phonetic && !w.pending && w.kind !== 'sent' && w.kind !== 'ref' && !(w.phNone && Date.now() - w.phNone < PH_RETRY);
+}
+$('w-ph').addEventListener('click', async (e) => {
+  if (!e.target.closest('#ph-fill') || phBusy) return;
+  phBusy = true;
+  const todo = (await store.words()).filter(needsPhonetic);
+  let got = 0, i = 0, fails = 0;
+  for (const w of todo) {
+    $('w-ph').innerHTML = `<span class="muted">Looking up pronunciations… ${i} / ${todo.length}</span>`;
+    i++;
+    if (!navigator.onLine) break;
+    let r = await lookupEnglish(w.word, fetch, { google: false }).catch(() => null);
+    if (!(r && r.ok && r.phonetic) && !/\s/.test(w.word)) r = await lookupEnglish(w.word, fetch, { google: false, dict: false }).catch(() => r);
+    const cur = (await store.words()).find((x) => x.id === w.id);
+    if (!cur) continue;
+    if (r && r.ok && r.phonetic) {
+      cur.phonetic = r.phonetic;
+      if (!cur.pos) cur.pos = normPos(r.senses && r.senses[0] && r.senses[0].pos);
+      delete cur.phNone;
+      got++;
+      fails = 0;
+    } else if (r && r.error === 'network') { if (++fails >= 3) break; continue; } else cur.phNone = Date.now();
+    await store.updateWord(cur);
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  phBusy = false;
+  toast(got ? `Filled ${got} of ${todo.length}. The rest have no pronunciation in the dictionaries.` : 'No pronunciation found for these.');
+  renderWords();
+});
+$('w-dup').addEventListener('click', async (e) => {
+  const words = await store.words();
+  const pairs = findDupes(words);
+  const row = e.target.closest('[data-merge]');
+  if (e.target.closest('#dup-open')) {
+    $('w-dup').innerHTML = `<div class="dups">${pairs.map((p) => `<div class="dup"><span><b>${esc(p.drop.word)}</b> → <b>${esc(p.keep.word)}</b><span class="s"> ${esc((p.drop.meaning || 'not looked up yet').slice(0, 60))} | ${esc((p.keep.meaning || 'not looked up yet').slice(0, 60))}</span></span><button data-merge="${p.drop.id}">Join</button></div>`).join('')}</div><div class="row"><button id="dup-all" class="primary">Join all ${pairs.length}</button><button id="dup-close">Close</button></div>`;
+    return;
+  }
+  if (e.target.closest('#dup-close')) return renderWords();
+  const todoPairs = row ? pairs.filter((p) => p.drop.id === row.dataset.merge) : e.target.closest('#dup-all') ? pairs : [];
+  if (!todoPairs.length) return;
+  if (!row && !confirm(`Join ${todoPairs.length} pairs? The meanings, sentences and counts of each pair are combined into the base word. Back up first in Settings if you like.`)) return;
+  for (const p of todoPairs) await store.mergeInto(p.keep.id, p.drop.id);
+  await refreshSaved(); if (state.text) refreshKnown(); refreshBadge();
+  toast(`Joined ${todoPairs.length}.`);
+  renderWords();
+});
 function paintPending(words) {
   const pend = words.filter((w) => w.pending);
   const open = pend.filter((w) => !w.found);
@@ -1469,7 +1562,7 @@ async function fillFound(w) {
     if (!r || !r.ok) return false;
     const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
     if (!text) return false;
-    w.found = { text, url: '', img: '', pos: (r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '', phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
+    w.found = { text, url: '', img: '', pos: normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || ''), phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
   }
   await store.updateWord(w);
   return true;
@@ -1623,10 +1716,12 @@ $('w-list').addEventListener('click', async (e) => {
     else { w.pos = w.found.pos || w.pos; w.phonetic = w.found.phonetic || w.phonetic; }
     w.url = w.found.url || w.url;
     const lem = w.found.lemma;
-    if (lem && lem !== w.word && !(await store.words()).some((x) => x.lang === w.lang && x.id !== w.id && x.word === lem)) { await store.tombstone('w:' + w.key); w.word = lem; w.key = wordKey(w.lang, lem); }
+    const twin = lem && lem !== w.word ? (await store.words()).find((x) => x.lang === w.lang && x.id !== w.id && x.word === lem) : null;
+    if (lem && lem !== w.word && !twin) { await store.tombstone('w:' + w.key); w.word = lem; w.key = wordKey(w.lang, lem); }
     w.pending = false;
     delete w.found;
     await store.updateWord(w);
+    if (twin) { await store.mergeInto(twin.id, w.id); await refreshSaved(); refreshKnown(); refreshBadge(); toast('Saved. It was already in your list, so they were joined.'); return renderWords(); }
     let imgFail = false;
     if (img) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch { imgFail = true; } }
     toast(imgFail ? 'Saved. The picture could not be saved.' : 'Saved.');

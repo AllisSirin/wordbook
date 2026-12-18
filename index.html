@@ -18,6 +18,10 @@
       <div id="lib">
         <div class="row between"><h1>Read</h1><button id="btn-new" class="primary"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New text</span></button></div>
         <input id="lib-search" type="search" placeholder="Search your texts" autocomplete="off">
+        <div class="row">
+          <select id="lib-sort" aria-label="Sort texts"><option value="title">Title (1, 2, 10)</option><option value="added">Order added</option><option value="edited">Recently edited</option></select>
+          <select id="lib-show" aria-label="Show texts"><option value="all">All</option><option value="new">Not started</option><option value="reading">In progress</option><option value="done">Finished</option></select>
+        </div>
         <ul id="text-list" class="list"></ul>
       </div>
       <div id="compose" hidden>
@@ -65,6 +69,8 @@
     </div>
     <div id="w-man" class="catman" hidden></div>
     <div id="w-pend" class="catman" hidden></div>
+    <div id="w-dup" class="catman" hidden></div>
+    <div id="w-ph" class="catman" hidden></div>
     <p id="w-count" class="muted"></p>
     <ul id="w-list" class="list"></ul>
   </section>

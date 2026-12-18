@@ -1,4 +1,5 @@
 import { newCard } from './srs.js';
+import { normPos } from './pos.js';
 
 export function memoryBackend() {
   const data = { words: new Map(), texts: new Map(), meta: new Map() };
@@ -67,7 +68,7 @@ export function createStore(backend, now = () => Date.now()) {
         const merged = {
           ...existing,
           meaning: meaning && !String(existing.meaning).includes(meaning) ? (existing.meaning ? existing.meaning + ' / ' + meaning : meaning) : existing.meaning,
-          pos: pos || existing.pos,
+          pos: normPos(pos) || existing.pos,
           phonetic: phonetic || existing.phonetic,
           surface: surface || existing.surface,
           sentence: existing.sentence || sentence,
@@ -94,7 +95,7 @@ export function createStore(backend, now = () => Date.now()) {
         word: word.toLowerCase().trim(),
         surface: surface || word,
         meaning,
-        pos,
+        pos: normPos(pos),
         phonetic,
         sentence,
         sentences: sentence ? [{ text: sentence, textId, textTitle }] : [],
@@ -115,6 +116,36 @@ export function createStore(backend, now = () => Date.now()) {
     async updateWord(w) {
       w.updatedAt = now();
       await backend.put('words', w);
+    },
+    // Folds `dropId` into `keepId` (the same word saved twice): meanings, sentences, examples and the counts are kept.
+    async mergeInto(keepId, dropId) {
+      const all = await backend.all('words');
+      const k = all.find((w) => w.id === keepId);
+      const d = all.find((w) => w.id === dropId);
+      if (!k || !d || k.id === d.id) return null;
+      const parts = (m) => String(m || '').split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
+      const meaning = [...new Set([...parts(k.meaning), ...parts(d.meaning)])].join(' / ');
+      const sentences = [...(k.sentences || [])];
+      for (const s of d.sentences || []) if (!sentences.some((x) => x.text === s.text)) sentences.push(s);
+      const useD = (k.pending && !k.meaning && d.meaning) || false;
+      const merged = {
+        ...k,
+        meaning,
+        pos: k.pos || normPos(d.pos),
+        phonetic: k.phonetic || d.phonetic,
+        sentence: k.sentence || d.sentence,
+        sentences,
+        examples: [...new Set([...(k.examples || []), ...(d.examples || [])])].slice(0, 6),
+        stats: { right: (k.stats?.right || 0) + (d.stats?.right || 0), wrong: (k.stats?.wrong || 0) + (d.stats?.wrong || 0) },
+        srs: useD ? d.srs : k.srs,
+        book: k.book || d.book,
+        chapter: k.chapter || d.chapter,
+        updatedAt: now(),
+      };
+      if (meaning) { merged.pending = false; delete merged.found; }
+      await backend.put('words', merged);
+      await this.deleteWord(dropId);
+      return merged;
     },
     async deleteWord(id) {
       const w = await backend.get('words', id);

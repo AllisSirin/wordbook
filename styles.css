@@ -311,3 +311,6 @@ button.tl, a.tl, .sheet-body .tools .tl, .sheet-body .actions .tl { min-height: 
 .sheet-body .modes button:not(.ib):not(.tl) { min-height: 30px; padding: 2px 10px; font-size: 13px; }
 input.big { font-size: 18px; padding: 6px 12px; }
 #lib-search { min-height: 36px; }
+.dups { display: grid; gap: 6px; width: 100%; }
+.dup { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.dup .s { display: block; }

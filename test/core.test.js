@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
+import { normPos } from '../src/pos.js';
+import { findDupes, sameWordIn } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
@@ -982,5 +984,38 @@ describe('review meanings', () => {
     const { shortMeaning } = require('../src/quiz.js');
     const m = '가'.repeat(150);
     expect(shortMeaning(m)).toBe(m);
+  });
+});
+
+describe('품사 통일·중복 찾기·합치기', () => {
+  const mk = () => createStore(memoryBackend(), () => 1000);
+  test('normPos 는 영/한 품사명을 한 꼴로', () => {
+    expect(normPos('noun')).toBe('n.');
+    expect(normPos('동사')).toBe('v.');
+    expect(normPos('Adjective')).toBe('adj.');
+    expect(normPos('')).toBe('');
+  });
+  test('findDupes: look/looked, give up/gave up 는 원형이 남는다', () => {
+    const w = (id, word) => ({ id, lang: 'en', word });
+    const r = findDupes([w('1', 'looked'), w('2', 'look'), w('3', 'gave up'), w('4', 'give up'), w('5', 'cat')]);
+    const pair = (a) => r.find((x) => x.keep.id === a);
+    expect(pair('2').drop.id).toBe('1');
+    expect(pair('4').drop.id).toBe('3');
+    expect(r.length).toBe(2);
+    expect(sameWordIn('looked', [w('2', 'look')])?.id).toBe('2');
+  });
+  test('mergeInto: 뜻·문장·횟수 합산, 뒤쪽 삭제', async () => {
+    const s = mk();
+    const a = await s.saveWord({ lang: 'en', word: 'look', meaning: '보다', sentence: 'Look.' });
+    const b = await s.saveWord({ lang: 'en', word: 'looked', meaning: '봤다', sentence: 'I looked.' });
+    const m = await s.mergeInto(a.word.id, b.word.id);
+    expect(m.meaning).toBe('보다 / 봤다');
+    expect(m.sentences.length).toBe(2);
+    expect((await s.words()).length).toBe(1);
+  });
+  test('saveWord 는 품사를 통일해 저장', async () => {
+    const s = mk();
+    const a = await s.saveWord({ lang: 'en', word: 'run', meaning: '달리다', pos: 'verb' });
+    expect(a.word.pos).toBe('v.');
   });
 });
