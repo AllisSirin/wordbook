@@ -1,5 +1,5 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -792,16 +792,20 @@ $('reader').addEventListener('click', (e) => {
   openLookup({ phrase: span.textContent, index: st });
 });
 
-async function openLookup({ phrase, index, todo = false }) {
+// free: a word typed in the Look up tab, with no text around it ({ book, done }).
+async function openLookup({ phrase, index, todo = false, free = null }) {
   state.copyText = phrase;
-  const body = state.text.body;
-  const at = Math.min(index, body.length - 1);
-  const [s0, e0] = sentenceBounds(body, at);
-  const sentence = sentenceAt(body, at);
-  const context = body.slice(Math.max(0, s0 - 200), Math.min(body.length, e0 + 200)).replace(/\s+/g, ' ').trim();
+  let sentence = '', context = '';
+  if (!free) {
+    const body = state.text.body;
+    const at = Math.min(index, body.length - 1);
+    const [s0, e0] = sentenceBounds(body, at);
+    sentence = sentenceAt(body, at);
+    context = body.slice(Math.max(0, s0 - 200), Math.min(body.length, e0 + 200)).replace(/\s+/g, ' ').trim();
+  }
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', textId: state.text.id, textTitle: state.text.title };
+  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', free, textId: free ? '' : state.text.id, textTitle: free ? '' : state.text.title, book: free ? free.book : state.text.book || '' };
   const data = { ok: false, ko: null, senses: [], ai: null, aiError: '', phonetic: '', lemma: '', dictDone: false, aiDone: !hasKey(state.settings), picked: null, saved: null };
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
@@ -1057,14 +1061,15 @@ function buildLookupSheet(ctx, data) {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
   };
-  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
+  const closeAfterSave = (anchor) => { if (ctx.free) { closeSheet(); ctx.free.done(); } else closeKeepingPlace(anchor); };
+  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
     const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
-    const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
-    await afterSave(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
+    const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
+    await afterSave(r.created ? 'Saved to look up later.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.');
   };
   $('btn-save').onclick = async () => {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
@@ -1078,7 +1083,7 @@ function buildLookupSheet(ctx, data) {
     let img = '';
     let imgFail = false;
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: state.text.book || '', ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     let replaced = false;
     if (!r.created && data.saved && r.word.kind !== 'sent' && (data.preDone || !data.saved.meaning || data.saved.pending) && r.word.meaning !== meaning) {
@@ -1089,11 +1094,11 @@ function buildLookupSheet(ctx, data) {
       replaced = true;
     }
     const stayed = asRef && r.word.kind !== 'ref';
-    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : 'Already saved. Added the sentence.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
+    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     refreshKnown();
     refreshBadge();
-    closeKeepingPlace(anchor);
+    closeAfterSave(anchor);
     if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350);
   };
   const sw = document.querySelector('#sheet-body [data-say]');
@@ -1201,7 +1206,7 @@ function paintLookup(ctx, data) {
   sv.hidden = !data.saved;
   if (data.saved) {
     const pend = !!data.saved.pending && !data.saved.meaning;
-    if (pend) sv.innerHTML = `<div><b>Not looked up yet.</b> <span class="muted">Pick or type a meaning, then Save.</span></div><div class="acts2"><button data-lk-rm>${ic('trash', 16)}<span>Remove</span></button><button data-lk-next>${ic('play', 16)}<span>Next</span></button></div>`;
+    if (pend) sv.innerHTML = `<div><b>Not looked up yet.</b> <span class="muted">Pick or type a meaning, then Save.</span></div><div class="acts2"><button data-lk-rm>${ic('trash', 16)}<span>Remove</span></button>${ctx.free ? '' : `<button data-lk-next>${ic('play', 16)}<span>Next</span></button>`}</div>`;
     else sv.innerHTML = `<div>Saved: <b>${esc(data.saved.meaning)}</b> <span class="muted">Save replaces it with what you pick below.</span></div><div class="acts2">${iconBtn('edit', 'Edit saved word', 'data-lk-edit', 'sm')}${iconBtn('trash', 'Delete saved word', 'data-lk-del', 'sm danger')}</div>`;
     sv.onclick = async (e) => {
       const b = e.target.closest('button');
@@ -1210,6 +1215,7 @@ function paintLookup(ctx, data) {
       const live = () => ctx.seq === state.lookupSeq;
       const after = async () => {
         await refreshSaved(); refreshKnown(); refreshBadge();
+        if (ctx.free) renderKoRecent();
 
         data.saved = (await store.words()).find((x) => x.id === w.id) || null;
         if (live()) paintLookup(ctx, data);
@@ -1219,6 +1225,7 @@ function paintLookup(ctx, data) {
         await store.deleteWord(w.id);
         await refreshSaved(); refreshKnown(); refreshBadge();
         toast('Removed.');
+        if (ctx.free) renderKoRecent();
         if (!live()) return;
         if (ctx.todo) return gotoNextTodo(ctx.index);
         data.saved = null;
@@ -1362,18 +1369,27 @@ let koCat = '';
 try { koCat = localStorage.getItem('wb-kocat') || ''; } catch {}
 let koTimer;
 let koCur = null;
+// In Word mode an English entry opens the same word panel as in reading; Topic mode keeps one search for both.
+const isEnEntry = (w) => koKind === 'word' && isEnglishEntry(w);
+const lookupEntry = (w) => (isEnEntry(w) ? enLookup(w) : koLookup(w));
+function enLookup(w) {
+  koCur = null;
+  $('ko-result').hidden = true;
+  return openLookup({ phrase: w, index: 0, free: { book: koRememberCat(), done: koDone } });
+}
+const tabWord = (w) => w.lang === 'ko' || (w.lang === 'en' && !w.textId && w.kind !== 'sent');
 $('ko-word').addEventListener('input', () => {
   clearTimeout(koTimer);
   const w = $('ko-word').value.trim();
   if (!w) { koCur = null; $('ko-result').hidden = true; return; }
-  koTimer = setTimeout(() => koLookup(w), 700);
+  koTimer = setTimeout(() => lookupEntry(w), 700);
 });
 $('ko-word').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing) return;
   e.preventDefault();
   clearTimeout(koTimer);
   const w = $('ko-word').value.trim();
-  if (w) koLookup(w);
+  if (w) lookupEntry(w);
 });
 
 const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
@@ -1384,7 +1400,7 @@ let koFor = ''; // id of the waiting card this search is for
 try { koKind = localStorage.getItem('wb-kokind') === 'ref' ? 'ref' : 'word'; } catch {}
 function paintKoKind() {
   $('ko-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === koKind));
-  $('ko-word').placeholder = koKind === 'ref' ? 'Type a topic: person, place, brand, food…' : 'Type a Korean word, press Enter to look up';
+  $('ko-word').placeholder = koKind === 'ref' ? 'Type a topic: person, place, brand, food…' : 'Type a word in English or Korean, press Enter to look up';
 }
 $('ko-kind').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -1394,7 +1410,7 @@ $('ko-kind').addEventListener('click', (e) => {
   paintKoKind();
   koCur = null;
   const w = $('ko-word').value.trim();
-  if (w) koLookup(w); else $('ko-result').hidden = true;
+  if (w) lookupEntry(w); else $('ko-result').hidden = true;
 });
 paintKoKind();
 
@@ -1553,6 +1569,13 @@ async function koLater() {
 }
 
 function resolveRef(w) {
+  if (w.lang === 'en' && w.kind !== 'ref') {
+    if (koKind !== 'word') { koKind = 'word'; paintKoKind(); }
+    showTab('ko');
+    $('ko-word').value = w.surface || w.word;
+    window.scrollTo(0, 0);
+    return enLookup($('ko-word').value);
+  }
   koFor = w.id;
   koKind = w.kind === 'ref' ? 'ref' : 'word';
   try { localStorage.setItem('wb-kokind', koKind); } catch {}
@@ -1564,14 +1587,14 @@ function resolveRef(w) {
 }
 
 async function renderKoRecent() {
-  const all = (await store.words()).filter((w) => w.lang === 'ko');
+  const all = (await store.words()).filter(tabWord);
   const cats = [...new Set(all.map((w) => w.book).filter(Boolean))].sort((x, y) => x.localeCompare(y));
   fillPicker('ko-cat', cats, koCat, 'No category');
   paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
     ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="s">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="s">· ${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
-    : '<li class="muted">No Korean words yet.</li>';
+    : '<li class="muted">No words yet.</li>';
 }
 
 async function paintCatMan(mode = '') {
@@ -1579,7 +1602,7 @@ async function paintCatMan(mode = '') {
   const c = $('ko-cat').value;
   box.hidden = !c || c === NEW_OPT;
   if (box.hidden) return;
-  const n = (await store.words()).filter((w) => w.lang === 'ko' && w.book === c).length;
+  const n = (await store.words()).filter((w) => tabWord(w) && w.book === c).length;
   if (mode === 'rename') {
     box.innerHTML = `<input id="catman-name" value="${esc(c)}" aria-label="New name"><button class="primary" id="catman-ok">Rename</button><button id="catman-no">Cancel</button>`;
     $('catman-name').focus();
@@ -1590,7 +1613,7 @@ async function paintCatMan(mode = '') {
     box.innerHTML = `<span class="muted">${n} word${n === 1 ? '' : 's'}</span><button id="catman-rename">Rename</button><button class="danger" id="catman-remove">Remove</button>`;
   }
   const go = async (to) => {
-    for (const w of (await store.words()).filter((x) => x.lang === 'ko' && x.book === c)) { w.book = to; await store.updateWord(w); }
+    for (const w of (await store.words()).filter((x) => tabWord(x) && x.book === c)) { w.book = to; await store.updateWord(w); }
     koCat = to;
     try { localStorage.setItem('wb-kocat', koCat); } catch {}
     await renderKoRecent();

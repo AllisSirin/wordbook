@@ -720,6 +720,14 @@ describe('koCandidates', () => {
   });
 });
 
+import { isEnglishEntry } from '../src/text.js';
+describe('look up box', () => {
+  test('English words and phrases go to the English panel, anything with Korean stays Korean', () => {
+    for (const w of ['run', 'Paris', 'give up', "o'clock", 'well-known', 'e.g.']) expect(isEnglishEntry(w)).toBe(true);
+    for (const w of ['사과', 'MZ세대', 'ㅋㅋ', '', '123', 'café', 'run!']) expect(isEnglishEntry(w)).toBe(false);
+  });
+});
+
 import { parseDictJson, lookupRelay, cleanRelayUrl } from '../src/relay.js';
 describe('relay', () => {
   const sample = { channel: { item: [

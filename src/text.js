@@ -105,6 +105,12 @@ export function normKey(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/[\u2010-\u2012-]/g, ' ').replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// An English word or phrase typed in the look-up box: Latin letters and no Korean.
+export function isEnglishEntry(s) {
+  const t = String(s || '').trim();
+  return /[A-Za-z]/.test(t) && !/[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]/.test(t) && /^[A-Za-z][A-Za-z\s'’.\-]*$/.test(t);
+}
+
 export function canBePhrase(text) {
   const t = text.trim();
   return t.split(/\s+/).length <= 8 && t.length <= 80;
