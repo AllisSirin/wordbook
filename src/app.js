@@ -747,7 +747,15 @@ const NOTE = {
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
-  openSheet(`<div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+  openSheet(`<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <div class="tools">
+      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
+      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('globe')}</a>
+      <button class="ib" id="btn-copy" aria-label="Copy the question for an AI app" title="Copy the question for an AI app">${ic('copy')}</button>
+      <a class="ib" id="lk-img" href="${imgSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>
+      ${sentence ? `<button class="ib" id="btn-ask-s" aria-label="Ask AI about the sentence" title="Ask AI about the sentence">${ic('chat')}</button>` : ''}
+    </div>
+    </div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-cands" class="cands"></div>
     <p id="lk-status" class="muted"></p>
@@ -761,13 +769,6 @@ function buildLookupSheet(ctx, data) {
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
       ${sentence ? iconBtn('sentence', 'Mark this sentence to read later', 'id="btn-sent"') : ''}
       <button class="ib" id="btn-ai" aria-label="Ask AI" title="Open an AI app with a ready question">${ic('sparkle')}</button>
-    </div>
-    <div class="actions tools">
-      <a class="ib" id="lk-naver" href="${naverUrl(phrase, lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('link')}</a>
-      <a class="ib" id="lk-search" href="${refSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Search the web" title="Search the web">${ic('globe')}</a>
-      <button class="ib" id="btn-copy" aria-label="Copy the question for an AI app" title="Copy the question for an AI app">${ic('copy')}</button>
-      <a class="ib" id="lk-img" href="${imgSearchUrl(phrase)}" target="_blank" rel="noopener" aria-label="Image search" title="Image search">${ic('eye')}</a>
-      ${sentence ? `<button class="ib" id="btn-ask-s" aria-label="Ask AI about the sentence" title="Ask AI about the sentence">${ic('chat')}</button>` : ''}
     </div>`);
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');

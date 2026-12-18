@@ -255,3 +255,7 @@ button.soft { background: var(--sel); border-color: transparent; color: var(--ac
 #edit-form .ed-btns { display: flex; gap: 8px; flex: none; }
 #edit-form .ed-btns button { min-height: 40px; padding: 4px 16px; }
 #edit-form .ed-body { display: grid; gap: 10px; padding: 12px; overflow: auto; min-height: 0; }
+.sheet-body > .sh-top { position: sticky; top: -10px; z-index: 1; background: var(--card); padding: 6px 0 6px; margin-top: -6px; }
+.sheet-body > .sh-top > .row.between { position: static; padding: 0; margin: 0; }
+.sheet-body .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; position: static; padding: 0; box-shadow: none; }
+.sheet-body { max-height: 52vh; }
