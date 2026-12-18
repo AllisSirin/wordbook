@@ -209,7 +209,7 @@ async function renderTextList() {
   $('lib-sort').value = sortBy;
   $('lib-show').value = showOnly;
   const frac = (t) => (rd.pos[t.id] || 0) / Math.max(1, t.body.length);
-  const stateOf = (t) => (frac(t) > 0.95 ? 'done' : frac(t) > 0 ? 'reading' : 'new');
+  const stateOf = (t) => ((rd.done && rd.done[t.id]) || frac(t) > 0.95 ? 'done' : frac(t) > 0 ? 'reading' : 'new');
   const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && (showOnly === 'all' || stateOf(t) === showOnly));
   const added = (t) => { const n = parseInt(String(t.id).slice(0, 8), 36); return n > 1e12 && n < 4e12 ? n : t.updatedAt || 0; };
   const when = (t) => (sortBy === 'added' ? added(t) : t.updatedAt || 0);
@@ -230,7 +230,7 @@ async function renderTextList() {
     }
     if (isF) continue;
     for (const t of list) {
-      const pct = Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
+      const pct = rd.done && rd.done[t.id] ? 100 : Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
       rows.push(`<li data-id="${t.id}"><div class="grow" data-act="open"><div class="t">${esc(t.title || 'Untitled')}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
       <div class="acts"><button class="primary" data-act="open">${pct ? 'Continue' : 'Read'}</button>${iconBtn('edit', 'Edit', 'data-act="edit"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`);
     }
@@ -442,7 +442,10 @@ async function savePos() {
   state.hold = { pos, off };
   updateProgress(pos);
   const rd = await readingMeta();
-  if (rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
+  const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 120;
+  const newDone = atEnd && !(rd.done && rd.done[state.text.id]);
+  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = true; }
+  if (!newDone && rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
   rd.pos[state.text.id] = pos;
   rd.off = rd.off || {};
   rd.off[state.text.id] = off;
