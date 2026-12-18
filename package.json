@@ -1,6 +1,6 @@
 {
   "name": "wordbook",
-  "version": "79.0.0",
+  "version": "0.80.0",
   "private": true,
   "type": "module",
   "scripts": {

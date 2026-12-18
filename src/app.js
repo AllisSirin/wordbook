@@ -844,9 +844,15 @@ async function drillInto(out, w, { again = false } = {}) {
   out.classList.add('md');
   const canAsk = hasKey(state.settings) && navigator.onLine;
   if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
-  if (w.drill && !again && !(w.drillStale && canAsk)) { out.innerHTML = renderMd(w.drill); return true; }
-  if (!hasKey(state.settings)) { pasteDrill(out, w, 'No explanation saved yet. Ask an AI yourself and paste the answer here.'); return false; }
-  if (!navigator.onLine) { out.textContent = 'You are offline, and no explanation is saved for this sentence yet.'; return false; }
+  if (w.drill && !again && !w.drillStale) { out.innerHTML = renderMd(w.drill); return true; }
+  if (again) return askDrill(out, w);
+  // No saved explanation yet: ask the AI here, or copy the question to any AI and paste its answer.
+  pasteDrill(out, w, w.drillStale ? 'You added a part or a question after this explanation was saved.' : 'No explanation saved yet.');
+  return false;
+}
+
+async function askDrill(out, w) {
+  if (!navigator.onLine) { toast('You are offline. Copy the question and ask later.'); return false; }
   const t = await streamInto(out, drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
   if (!t.trim()) { pasteDrill(out, w, `${out.textContent} You can ask an AI yourself and paste the answer here.`); return false; }
   await keepDrill(w, t);
@@ -860,16 +866,18 @@ async function keepDrill(w, t) {
   delete w.drillStale;
 }
 
-// When the AI here cannot answer: copy the same question, ask any AI, and paste its answer to keep it.
+// Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
 function pasteDrill(out, w, msg) {
   const prompt = drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' });
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
-    <div class="row wrap"><button data-dq>${ic('qcopy')}<span>Copy question</span></button>${state.settings.ai ? `<button data-dgo>${ic('sparkle')}<span>Open AI</span></button>` : ''}</div>
+    <div class="row wrap">${hasKey(state.settings) ? `<button class="primary" data-da>${ic('sparkle')}<span>Answer here</span></button>` : ''}<button data-dq>${ic('qcopy')}<span>Copy question</span></button>${state.settings.ai ? `<button data-dgo>${ic('link')}<span>Open AI</span></button>` : ''}</div>
     <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(w.drill || '')}</textarea>
-    <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
+    <div class="row"><button${hasKey(state.settings) ? '' : ' class="primary"'} data-ds>${ic('check')}<span>Save answer</span></button></div>`;
   out.querySelector('[data-dq]').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it into any AI.'); } catch { toast('Could not copy.'); } };
+  const da = out.querySelector('[data-da]');
+  if (da) da.onclick = () => askDrill(out, w);
   const go = out.querySelector('[data-dgo]');
   if (go) go.onclick = () => sendToAi(prompt);
   out.querySelector('[data-ds]').onclick = async () => {
