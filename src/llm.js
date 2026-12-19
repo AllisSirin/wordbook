@@ -60,13 +60,22 @@ async function withBackup(cfg, primary, backup) {
   }
 }
 
-async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000) {
+// A streamed answer can take longer than the wait for the first reply; its timer stops once the reply starts (`stream`).
+async function post(cfg, endpoint, body, fetchFn, timeoutMs = 20000, { stream = false } = {}) {
   let model = (cfg.model || '').trim() || (lastGood && FALLBACK_MODELS.concat(DEFAULT_MODEL).includes(lastGood) ? lastGood : DEFAULT_MODEL);
   const url0 = () => `${BASE}${encodeURIComponent(model)}:${endpoint}`;
   const send = async (b) => {
     const url = url0();
     try {
       const init = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key.trim() }, body: JSON.stringify(b) };
+      if (stream && typeof AbortController !== 'undefined') {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), timeoutMs);
+        init.signal = ac.signal;
+        try { return await fetchFn(url, init); }
+        catch (e) { if (ac.signal.aborted) throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); throw e; }
+        finally { clearTimeout(timer); }
+      }
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(timeoutMs);
       return await fetchFn(url, init);
     } catch (e) {
@@ -143,7 +152,7 @@ export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
 }
 
 async function geminiStreamOnly(cfg, prompt, onText, fetchFn) {
-  const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn);
+  const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn, 20000, { stream: true });
   if (!res.body || !res.body.getReader) {
     const t = textOf(await res.json()).trim();
     if (!t) throw new LlmError('empty', 'Empty answer. Try again.');
@@ -163,8 +172,16 @@ async function geminiStreamOnly(cfg, prompt, onText, fetchFn) {
       if (t) { full += t; onText(full); }
     } catch {}
   };
+  // Stopped only when nothing arrives for a while, not for being long.
+  const IDLE = 30000;
   for (;;) {
-    const { done, value } = await reader.read();
+    let idle;
+    const quiet = new Promise((_, no) => { idle = setTimeout(() => { reader.cancel().catch(() => {}); no(new LlmError('timeout', 'The AI stopped answering partway. Try again.')); }, IDLE); });
+    let got;
+    try { got = await Promise.race([reader.read(), quiet]); }
+    catch (e) { if (e instanceof LlmError) throw e; throw new LlmError('network', 'The connection dropped partway through the answer. Try again.'); }
+    finally { clearTimeout(idle); }
+    const { done, value } = got;
     if (done) break;
     buf += dec.decode(value, { stream: true });
     const lines = buf.split('\n');

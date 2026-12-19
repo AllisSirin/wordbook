@@ -878,7 +878,10 @@ async function streamInto(out, prompt) {
     paint();
     return latest;
   } catch (e) {
-    out.textContent = e.message;
+    // A paint still waiting would put the cut-off answer back over the error, as if it had arrived whole.
+    clearTimeout(raf);
+    if (latest.trim()) out.innerHTML = renderMd(latest) + `<p class="muted">${esc(e.message)} This part was not saved.</p>`;
+    else out.textContent = e.message;
     return '';
   }
 }
