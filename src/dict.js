@@ -68,7 +68,20 @@ export function parseEnglish(json) {
     }
   }
   if (!senses.length) return null;
-  return { word: entry.word, phonetic: phon, audio, senses };
+  // Words spelled alike can sound different (lead the metal, lead the way): each entry keeps its own.
+  const prons = json.map((e) => {
+    const pos = {};
+    for (const m of e.meanings || []) { const k = normPos(m.partOfSpeech); if (k) pos[k] = (pos[k] || 0) + (m.definitions || []).length; }
+    return { ipa: e.phonetic || (e.phonetics || []).map((p) => p.text).find(Boolean) || '', pos };
+  }).filter((p) => p.ipa);
+  return { word: entry.word, phonetic: phon, audio, senses, ...(new Set(prons.map((p) => p.ipa)).size > 1 ? { prons } : {}) };
+}
+
+// The entry with the most senses in the saved word's part of speech: lead as a verb is mostly "go first".
+export function pronForPos(r, pos) {
+  const p = normPos(pos);
+  const best = p && r && r.prons ? r.prons.reduce((a, x) => ((x.pos[p] || 0) > ((a && a.pos[p]) || 0) ? x : a), null) : null;
+  return (best && best.ipa) || (r && r.phonetic) || '';
 }
 
 function stripHtml(html) {

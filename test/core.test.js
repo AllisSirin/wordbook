@@ -1516,3 +1516,55 @@ describe('sounds', () => {
     expect(isWeak({ n: 2, bad: 2 })).toBe(false);
   });
 });
+
+import { pronWord, pronStale } from '../src/ipa.js';
+import { renderMd as renderMd2 } from '../src/md.js';
+describe('pronunciation of the base form', () => {
+  test('a word corrected to its base form is looked up by that form', () => {
+    expect(pronWord({ lang: 'en', word: 'lead', surface: 'leads' })).toBe('lead');
+    expect(pronWord({ lang: 'en', word: 'paris', surface: 'Paris' })).toBe('Paris');
+    expect(pronWord({ lang: 'en', kind: 'ref', word: 'goethe', surface: 'Goethe' })).toBe('Goethe');
+  });
+  test('a pronunciation found for another form is looked up again', () => {
+    expect(pronStale({ lang: 'en', word: 'lead', surface: 'leads', phonetic: '/liːdz/' })).toBe(true);
+    expect(pronStale({ lang: 'en', word: 'lead', surface: 'leads', phonetic: '/liːd/', phFor: 'lead' })).toBe(false);
+    expect(pronStale({ lang: 'en', word: 'lead', surface: 'lead', phonetic: '/liːdz/', phFor: 'leads' })).toBe(true);
+    expect(pronStale({ lang: 'en', word: 'run', surface: 'run', phonetic: '/ɹʌn/' })).toBe(false);
+    expect(pronStale({ lang: 'en', kind: 'ref', word: 'goethe', surface: 'Goethe!', phonetic: '/x/' })).toBe(false);
+    expect(pronStale({ lang: 'en', word: 'lead', surface: 'leads', phonetic: '' })).toBe(false);
+  });
+  test('saving keeps which form the pronunciation is for', async () => {
+    const s = createStore(memoryBackend());
+    const r = await s.saveWord({ lang: 'en', word: 'lead', surface: 'leads', meaning: '이어지다', phonetic: '/liːdz/', phFor: 'leads' });
+    expect(pronStale(r.word)).toBe(true);
+    const r2 = await s.saveWord({ lang: 'en', word: 'lead', surface: 'leads', meaning: '이어지다', phonetic: '/liːd/', phFor: 'lead' });
+    expect(pronStale(r2.word)).toBe(false);
+  });
+});
+describe('numbered lines in an explanation', () => {
+  const t = '1. 전체 뜻\n   - **이유:**\n     1) **lead**를 떠올리기 쉽습니다.\n2) 전치사 **off**가 붙어 있어 꺼지다로 오해하기 쉽지만 여기서는 바깥으로 갈라져 나가는 방향성을 나타냅니다.';
+  test('only a short line at the left edge is a heading; the rest are items whose bold still shows', () => {
+    const h = renderMd2(t);
+    expect(h).toContain('<p class="num">1. 전체 뜻</p>');
+    expect(h).toContain('<li class="n" style="margin-left:28px">1) <b>lead</b>를');
+    expect(h).toContain('<li class="n" style="margin-left:0px">2) 전치사 <b>off</b>');
+    expect(h).not.toMatch(/<p class="num">\s*(1\)|2\))/);
+  });
+});
+
+import { pronForPos } from '../src/dict.js';
+describe('words spelled alike', () => {
+  const json = [
+    { word: 'lead', phonetic: '/lɛd/', meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'A heavy metal.' }, { definition: 'A plummet.' }] }, { partOfSpeech: 'verb', definitions: [{ definition: 'To cover with lead.' }] }] },
+    { word: 'lead', phonetic: '/liːd/', meanings: [{ partOfSpeech: 'verb', definitions: [{ definition: 'To go first.' }, { definition: 'To go to a place.' }] }, { partOfSpeech: 'noun', definitions: [{ definition: 'The front.' }] }, { partOfSpeech: 'adjective', definitions: [{ definition: 'Main.' }] }] },
+  ];
+  test('the pronunciation follows the entry with most senses in that part of speech', () => {
+    const r = parseEnglish(json);
+    expect(pronForPos(r, 'adjective')).toBe('/liːd/');
+    expect(pronForPos(r, 'adj.')).toBe('/liːd/');
+    expect(pronForPos(r, 'v.')).toBe('/liːd/');
+    expect(pronForPos(r, 'n.')).toBe('/lɛd/');
+    expect(pronForPos(r, '')).toBe('/lɛd/');
+    expect(parseEnglish([json[1]]).prons).toBeUndefined();
+  });
+});

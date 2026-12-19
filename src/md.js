@@ -25,6 +25,8 @@ export function unfence(text) {
   return m && /\*\*|^\s*([-*]|\d+[.)])\s/m.test(m[2]) ? m[2].trim() : t;
 }
 
+const depthOf = (indent) => Math.min(3, Math.floor(indent.replace(/\t/g, '    ').length / 2));
+
 export function renderMd(text) {
   const out = [];
   let list = false;
@@ -39,8 +41,15 @@ export function renderMd(text) {
     m = line.match(/^(\s*)[*\-•]\s+(.*)$/);
     if (m) {
       if (!list) { out.push('<ul>'); list = true; }
-      const depth = Math.min(3, Math.floor(m[1].replace(/\t/g, '    ').length / 2));
-      out.push(`<li style="margin-left:${depth * 14}px">${inline(m[2])}</li>`);
+      out.push(`<li style="margin-left:${depthOf(m[1]) * 14}px">${inline(m[2])}</li>`);
+      continue;
+    }
+    // Only a short number line at the left edge is a section heading. Indented under a list item or written
+    // as a whole paragraph, it is a numbered item: in bold, the bold words inside it would not stand out.
+    m = line.match(/^(\s*)(\d+[.)])\s+(.*)$/);
+    if (m && (m[1] || m[3].length > 40)) {
+      if (!list) { out.push('<ul>'); list = true; }
+      out.push(`<li class="n" style="margin-left:${depthOf(m[1]) * 14}px">${inline(m[2] + ' ' + m[3])}</li>`);
       continue;
     }
     close();

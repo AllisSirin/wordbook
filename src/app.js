@@ -5,10 +5,10 @@ import { sameWordIn, findDupes, hasOwnMeaning, pairKey } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
-import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice } from './speech.js';
-import { wiktPron } from './ipa.js';
+import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
@@ -822,10 +822,10 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   })();
   const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
   dictP
-    .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); paintLookup(ctx, data); } })
+    .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); if (data.phonetic) data.phFor = String(data.word || phrase).toLowerCase(); paintLookup(ctx, data); } })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } })
-    .then(() => (alive() && !data.phonetic ? wiktPron(phrase, { accent: state.settings.accent }) : null))
-    .then((p) => { if (p && !p.error && alive() && (p.phonetic || p.native)) { data.phonetic = data.phonetic || p.phonetic; data.phNative = p.native; paintLookup(ctx, data); } });
+    .then(() => (alive() && !data.phonetic ? wiktPron(data.lemma || phrase, { accent: state.settings.accent }) : null))
+    .then((p) => { if (p && !p.error && alive() && (p.phonetic || p.native)) { if (!data.phonetic && p.phonetic) data.phFor = String(data.lemma || phrase).toLowerCase(); data.phonetic = data.phonetic || p.phonetic; data.phNative = p.native; paintLookup(ctx, data); } });
   const runAi = () => {
     data.aiDone = false;
     data.aiSkipped = false;
@@ -1092,13 +1092,14 @@ function buildLookupSheet(ctx, data) {
     if (!meaning) return toast('Pick or type a meaning.');
     const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
+    const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
     const anchor = firstVisible();
     const asRef = lkRef();
     const picU = asRef ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
     let img = '';
     let imgFail = false;
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', phNative: data.phNative || null, sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: phonetic || '', phFor: data.phFor || '', phNative: data.phNative || null, sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     let replaced = false;
     if (!r.created && data.saved && r.word.kind !== 'sent' && (data.preDone || !data.saved.meaning || data.saved.pending) && r.word.meaning !== meaning) {
@@ -1372,6 +1373,9 @@ function editWord(w, li) {
         if (w.phNative) { const p2 = $('ed-ph2').value.trim(); if (p2) u.phNative = { ...w.phNative, ipa: p2 }; else delete u.phNative; }
         // Cleared on purpose, so Fill pronunciations does not put it straight back.
         if (!u.phonetic && w.phonetic) u.phNone = Date.now();
+        // Typed by hand, it belongs to the word as it now reads; left as it was, it still belongs to the old form.
+        if (u.phonetic && u.phonetic !== (w.phonetic || '')) u.phFor = u.word;
+        else if (u.phonetic && u.word !== w.word) u.phFor = w.phFor || w.word;
       }
       if (u.meaning && u.pending) { u.pending = false; delete u.found; }
       u.book = pickerValue('ed-book') || null;
@@ -1395,6 +1399,7 @@ function editWord(w, li) {
       }
       if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
       await store.updateWord(u);
+      if (pronStale(u)) addPron(u.id);
       done(true);
     };
     document.body.appendChild(dlg);
@@ -1811,9 +1816,10 @@ function paintTools(words) {
   tb.hidden = !tidy.length;
   if (tidy.length) tb.innerHTML = `<span class="muted">${tidy.length} meaning${tidy.length === 1 ? ' has' : 's have'} [명사]-style labels</span><button id="tidy-run">Change to n. v. adj.</button>`;
   const noPh = words.filter(needsPhonetic).length;
+  const old = words.filter((w) => needsPhonetic(w) && pronStale(w)).length;
   const ph = $('w-ph');
   ph.hidden = !noPh && !phBusy;
-  if (!ph.hidden && !phBusy) ph.innerHTML = `<span class="muted">${noPh} word${noPh === 1 ? ' has' : 's have'} no pronunciation</span><button id="ph-fill"${navigator.onLine ? '' : ' disabled'}>Fill pronunciations</button>`;
+  if (!ph.hidden && !phBusy) ph.innerHTML = `<span class="muted">${[noPh - old && `${noPh - old} word${noPh - old === 1 ? ' has' : 's have'} no pronunciation`, old && `${old} still ha${old === 1 ? 's' : 've'} the pronunciation of the form you saved, not the base form`].filter(Boolean).join(' · ')}</span><button id="ph-fill"${navigator.onLine ? '' : ' disabled'}>Fill pronunciations</button>`;
 }
 const PH_RETRY = 30 * 864e5;
 // English words and topics want their phonetic symbols (a topic also its own language's); a Korean word
@@ -1821,7 +1827,7 @@ const PH_RETRY = 30 * 864e5;
 function needsPhonetic(w) {
   if (w.pending || w.kind === 'sent' || (w.phNone && Date.now() - w.phNone < PH_RETRY)) return false;
   if (w.lang === 'ko') return w.kind !== 'ref' && (!w.phonetic || (!!state.settings.relay && !w.phDict));
-  return !w.phonetic || (w.kind === 'ref' && !w.phNative);
+  return !w.phonetic || pronStale(w) || (w.kind === 'ref' && !w.phNative);
 }
 
 // The pronunciation is filled in after saving, so saving never waits on Wiktionary.
@@ -1829,7 +1835,7 @@ async function addPron(id) {
   if (!navigator.onLine) return;
   const w = (await store.words()).find((x) => x.id === id);
   if (!w || !needsPhonetic(w)) return;
-  const r = await wiktPron(w.surface || w.word, { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
+  const r = await wiktPron(pronWord(w), { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
   if (!r || r.error) return;
   const cur = (await store.words()).find((x) => x.id === id);
   if (cur && takePron(cur, r)) { await store.updateWord(cur); if (!$('tab-words').hidden) renderWords(); }
@@ -1839,7 +1845,8 @@ function takePron(w, r) {
   let got = false;
   // The dictionary's standard pronunciation replaces one taken from Wiktionary before.
   if (r.src === 'dict' && r.phonetic) { got = r.phonetic !== w.phonetic || !w.phDict; w.phonetic = r.phonetic; w.phDict = true; }
-  else if (r.phonetic && !w.phonetic) { w.phonetic = r.phonetic; got = true; }
+  else if (r.phonetic && (!w.phonetic || pronStale(w))) { got = r.phonetic !== w.phonetic || pronStale(w); w.phonetic = r.phonetic; }
+  if (r.phonetic && w.lang === 'en' && w.kind !== 'ref') w.phFor = w.word;
   if (r.native && !w.phNative) { w.phNative = r.native; got = true; }
   if (got) delete w.phNone; else w.phNone = Date.now();
   return got;
@@ -1863,17 +1870,17 @@ $('w-ph').addEventListener('click', async (e) => {
     i++;
     if (!navigator.onLine) break;
     let r = null;
-    if (w.lang === 'en' && w.kind !== 'ref' && !w.phonetic) {
+    if (w.lang === 'en' && w.kind !== 'ref' && (!w.phonetic || pronStale(w))) {
       r = await lookupEnglish(w.word, fetch, { google: false }).catch(() => null);
       if (!(r && r.ok && r.phonetic) && !/\s/.test(w.word)) r = await lookupEnglish(w.word, fetch, { google: false, dict: false }).catch(() => r);
       if (r && r.error === 'network') { if (++fails >= 3) break; continue; }
     }
-    const k = r && r.ok && r.phonetic ? null : await wiktPron(w.surface || w.word, { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
+    const k = r && r.ok && r.phonetic ? null : await wiktPron(pronWord(w), { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
     if (k && k.error) { if (++fails >= 3) break; await new Promise((ok) => setTimeout(ok, 3000)); continue; }
     const cur = (await store.words()).find((x) => x.id === w.id);
     if (!cur) continue;
     if (r && r.ok && r.phonetic && !cur.pos) cur.pos = normPos(r.senses && r.senses[0] && r.senses[0].pos);
-    if (takePron(cur, { phonetic: (r && r.ok && r.phonetic) || (k && k.phonetic) || '', native: k && k.native, src: k && k.src })) got++;
+    if (takePron(cur, { phonetic: (r && r.ok && pronForPos(r, cur.pos)) || (k && k.phonetic) || '', native: k && k.native, src: k && k.src })) got++;
     fails = 0;
     await store.updateWord(cur);
     await new Promise((ok) => setTimeout(ok, 500));
@@ -1941,7 +1948,8 @@ async function fillFound(w) {
     if (!r || !r.ok) return false;
     const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
     if (!text) return false;
-    found = { text, url: '', img: '', pos: normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || ''), phonetic: r.phonetic || '', lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
+    const fpos = normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '');
+    found = { text, url: '', img: '', pos: fpos, phonetic: pronForPos(r, w.pos || fpos), lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
   }
   const cur = (await store.words()).find((x) => x.id === w.id);
   if (!cur || (w.pending && (!cur.pending || cur.meaning))) return false;
@@ -2146,11 +2154,16 @@ $('w-list').addEventListener('click', async (e) => {
     w.url = w.found.url || w.url;
     const lem = w.found.lemma;
     const twin = lem && lem !== w.word ? (await store.words()).find((x) => x.lang === w.lang && x.id !== w.id && x.word === lem) : null;
-    if (lem && lem !== w.word && !twin) { await store.tombstone('w:' + w.key); w.word = lem; w.key = wordKey(w.lang, lem); }
+    if (lem && lem !== w.word && !twin) {
+      await store.tombstone('w:' + w.key);
+      if (w.phonetic) w.phFor = w.found.phonetic ? lem : w.phFor || w.word;
+      w.word = lem; w.key = wordKey(w.lang, lem);
+    }
     w.pending = false;
     delete w.found;
     await store.updateWord(w);
     if (twin) { await store.mergeInto(twin.id, w.id); await refreshSaved(); refreshKnown(); refreshBadge(); toast('Saved. It was already in your list, so they were joined.'); return renderWords(); }
+    if (pronStale(w)) addPron(w.id);
     let imgFail = false;
     if (img) { try { await store.setMeta('img:' + w.key, await fetchShrunk(img)); } catch { imgFail = true; } }
     toast(imgFail ? 'Saved. The picture could not be saved.' : 'Saved.');

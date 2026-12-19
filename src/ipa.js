@@ -14,6 +14,15 @@ const UK = /Received Pronunciation|Standard Southern British|\bUK\b|\bRP\b|Engla
 const strip = (h) => h.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&#32;|&nbsp;/g, ' ').replace(/&#8206;/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 // Each IPA in a Pronunciation part with the label of its line, e.g. "(General American) IPA: /ˈpɛɹɪs/".
+// The base form is what gets looked up: a word saved from "leads" as "lead" wants the sound of lead.
+export const pronWord = (w) => (w.kind === 'ref' || !w.surface || w.surface.toLowerCase() === w.word ? w.surface || w.word : w.word);
+
+// A pronunciation found for another form (the word was corrected to its base form) has to be looked up again.
+export function pronStale(w) {
+  if (w.lang !== 'en' || w.kind === 'ref' || w.kind === 'sent' || !w.phonetic) return false;
+  return w.phFor ? w.phFor !== w.word : !!w.surface && w.surface.toLowerCase() !== w.word;
+}
+
 export function parsePron(html) {
   const out = [];
   const h = String(html || '');

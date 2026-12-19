@@ -63,7 +63,7 @@ export function createStore(backend, now = () => Date.now()) {
       return backend.all('words');
     },
 
-    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', phNative = null, sentence = '', textId = '', textTitle = '', book = '', ref = null, examples = [] }) {
+    async saveWord({ lang, word, surface, meaning, pos = '', phonetic = '', phFor = '', phNative = null, sentence = '', textId = '', textTitle = '', book = '', ref = null, examples = [] }) {
       const key = wordKey(lang, word);
       const existing = (await backend.all('words')).find((w) => w.key === key);
       if (existing) {
@@ -74,6 +74,7 @@ export function createStore(backend, now = () => Date.now()) {
           meaning: meaning && !String(existing.meaning).includes(meaning) ? (existing.meaning ? existing.meaning + ' / ' + meaning : meaning) : existing.meaning,
           pos: normPos(pos) || existing.pos,
           phonetic: phonetic || existing.phonetic,
+          ...(phonetic && phFor ? { phFor } : {}),
           ...(existing.phNative || phNative ? { phNative: existing.phNative || phNative } : {}),
           surface: surface || existing.surface,
           sentence: existing.sentence || sentence,
@@ -102,6 +103,7 @@ export function createStore(backend, now = () => Date.now()) {
         meaning,
         pos: normPos(pos),
         phonetic,
+        ...(phonetic && phFor ? { phFor } : {}),
         ...(phNative ? { phNative } : {}),
         sentence,
         sentences: sentence ? [{ text: sentence, textId, textTitle }] : [],
