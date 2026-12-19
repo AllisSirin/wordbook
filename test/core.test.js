@@ -1664,3 +1664,24 @@ describe('saving a saved word again as a topic', () => {
     expect(r.word.kind).toBeUndefined();
   });
 });
+
+describe('app files', () => {
+  const read = (f) => require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', f), 'utf8');
+  const srcFiles = () => {
+    const seen = new Set(), todo = ['src/app.js'];
+    while (todo.length) {
+      const f = todo.pop();
+      if (seen.has(f)) continue;
+      seen.add(f);
+      for (const m of read(f).matchAll(/(?:^|\n)\s*import\b[^'"]*['"]\.\/([\w.-]+\.js)['"]/g)) todo.push('src/' + m[1]);
+    }
+    return [...seen].sort();
+  };
+  test('every module is kept offline and fetched at once on start', () => {
+    const shell = [...read('sw.js').matchAll(/'(src\/[\w.-]+\.js)'/g)].map((m) => m[1]).sort();
+    const pre = [...read('index.html').matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]);
+    const all = srcFiles();
+    expect(shell).toEqual(all);
+    expect([...pre, 'src/app.js'].sort()).toEqual(all);
+  });
+});

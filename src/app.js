@@ -118,7 +118,7 @@ async function refreshBadge() {
   const b = $('badge');
   b.hidden = n === 0;
   b.textContent = n > 99 ? '99+' : n;
-  return { n, words, done };
+  return { n, words, done, log };
 }
 
 /* ---------- tabs ---------- */
@@ -2435,7 +2435,7 @@ $('r-lang').addEventListener('click', (e) => {
 async function renderReviewHome() {
   $('review-home').hidden = false;
   $('review-run').hidden = true;
-  const { n: nAll, words: allWords, done } = await refreshBadge();
+  const { words: allWords, log } = await refreshBadge();
   const nowT = Date.now();
   $('r-lang').querySelectorAll('button').forEach((b) => {
     const l = b.dataset.l, ws = l === '*' ? allWords : allWords.filter((w) => w.lang === l);
@@ -2472,7 +2472,6 @@ async function renderReviewHome() {
     : '';
   $('r-nodrill').hidden = !noDrill;
   if (noDrill) $('r-nodrill').innerHTML = `<span class="muted">${noDrill} saved sentence${noDrill === 1 ? ' has' : 's have'} no explanation yet, so ${noDrill === 1 ? 'it is' : 'they are'} not in review.</span><button id="r-nodrill-go">Add explanations</button>`;
-  const log = await store.getMeta('log', {});
   const total = Object.values(log).reduce((a, b) => a + b, 0);
   $('stats').hidden = !total;
   $('stats').textContent = `Streak ${streak(log)} days · Today ${log[dayKey(Date.now())] || 0} · Total ${total} reviews`;
