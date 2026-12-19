@@ -66,3 +66,64 @@ export function baseForms(raw) {
   if (/s$/.test(w) && !/(ss|us|is)$/.test(w) && !KEEP_S.has(w)) return all;
   return [];
 }
+
+// Dictionaries list a phrase in one form: the verb as its base, "someone" or "something" for the person or thing,
+// "one's" and "oneself" for the owner ("made ourselves scarce" is under "make oneself scarce").
+const OBJ = new Set(['me', 'you', 'him', 'her', 'us', 'them', 'it']);
+const POSS = new Set(['my', 'your', 'his', 'her', 'its', 'our', 'their']);
+const REFL = new Set(['myself', 'yourself', 'himself', 'herself', 'itself', 'ourselves', 'yourselves', 'themselves']);
+const AUX = new Set(['had', 'has', 'have', "'ve", 'was', 'were', 'is', 'are', 'be', 'been', 'will', 'would', 'to', 'even', 'just', 'never', 'ever', 'already', 'always', 'still', 'also', 'not', 'really', 'only']);
+const SMALL = new Set(['a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'by', 'from', 'into', 'onto', 'upon', 'out', 'off', 'up', 'down', 'over', 'away', 'back', 'round', 'around', 'about', 'after', 'behind', 'through', 'along', 'across', 'under', 'one', "one's", 'oneself']);
+const PARTICLE = new Set([...SMALL, ...OBJ, ...POSS, ...REFL].filter((w) => !['one', "one's", 'oneself'].includes(w)));
+
+export const phraseWords = (raw) => String(raw || '').toLowerCase().replace(/[’]/g, "'").replace(/[“”"]/g, '').replace(/[^a-z' -]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+
+function slotsFor(w) {
+  const out = [];
+  if (OBJ.has(w)) out.push(...(w === 'it' ? ['something', 'someone'] : ['someone', 'something']), 'somebody', 'sb', 'sth', '');
+  if (POSS.has(w)) out.push("one's", "someone's", 'their', "somebody's", "sb's");
+  if (REFL.has(w)) out.push('oneself');
+  if (w === 'an') out.push('a');
+  return out;
+}
+
+// Spellings to look up for a phrase, the likeliest dictionary forms first. The phrase as read is among them.
+export function phraseForms(raw, max = 50) {
+  let ws = phraseWords(raw);
+  if (ws.length < 2) return [];
+  while (AUX.has(ws[0]) && ws.length > 2 && !SMALL.has(ws[1])) ws = ws.slice(1);
+  const heads = [...baseForms(ws[0]), ws[0]];
+  const out = [];
+  const add = (arr) => { const t = arr.filter(Boolean).join(' '); if (t.includes(' ') && !out.includes(t)) out.push(t); };
+  const variants = (rest, limit) => {
+    const res = [[rest, 0]];
+    rest.forEach((w, i) => {
+      for (const s of slotsFor(w)) {
+        for (const [r, n] of res.slice()) if (n < limit && r[i] === w) res.push([r.map((x, j) => (j === i ? s : x)), n + 1]);
+      }
+    });
+    return res.sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+  };
+  const rest = ws.slice(1);
+  for (const h of heads) for (const r of variants(rest, 2)) add([h, ...r]);
+  add(phraseWords(raw));
+  if (rest.length >= 2 && SMALL.has(rest[rest.length - 1])) for (const h of heads) add([h, ...rest.slice(0, -1)]);
+  for (let i = 0; i < rest.length - 1; i++) {
+    if (SMALL.has(rest[i])) continue;
+    const dropped = rest.filter((_, j) => j !== i);
+    for (const h of heads) for (const r of variants(dropped, 1)) add([h, ...r]);
+  }
+  for (const h of heads.slice(0, 2)) for (const s of ['something', 'someone', 'somebody', 'sth', 'sb']) add([h, ...rest, s]);
+  return out.slice(0, max);
+}
+
+// Without a dictionary: only a verb followed by a small word ("fell into", "snuffed out") is put into its base form.
+export function verbHead(raw) {
+  const ws = phraseWords(raw);
+  return ws.length >= 2 && PARTICLE.has(ws[1]) && baseForms(ws[0]).length ? ws[0] : '';
+}
+
+// Forms a base word can take in a sentence, including irregular ones (fall: falls, fell, fallen).
+export function irregularOf(base) {
+  return Object.keys(IRREGULAR).filter((k) => IRREGULAR[k] === base);
+}

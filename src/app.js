@@ -5,7 +5,7 @@ import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './d
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
-import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { phraseBase, lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
@@ -19,7 +19,7 @@ import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
-import { VOWELS, CONSONANTS, PAIRS, TIPS, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
+import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
@@ -893,13 +893,19 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   const alive = () => seq === state.lookupSeq;
   (async () => {
     const forms = candidates(phrase);
-    data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && w.word === phrase.toLowerCase()) : (await store.words()).find((w) => w.lang === 'en' && forms.includes(w.word));
+    data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && (w.word === phrase.toLowerCase() || normKey(w.surface || '') === normKey(phrase))) || data.saved : (await store.words()).find((w) => w.lang === 'en' && forms.includes(w.word));
     if (alive()) paintLookup(ctx, data);
   })();
   const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
   if (!multi) dictP.catch(() => null).then((r) => synonymsOf((r && r.word) || phrase, (r && r.syns) || [])).then((list) => { if (alive()) { data.sim = list; paintSim(data); } });
   dictP
-    .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); if (data.phonetic) data.phFor = String(data.word || phrase).toLowerCase(); paintLookup(ctx, data); } })
+    .then(async (r) => {
+      if (!alive()) return;
+      Object.assign(data, r, { dictDone: true });
+      if (data.phonetic) data.phFor = String(data.word || phrase).toLowerCase();
+      if (multi && !data.saved && data.lemma) data.saved = (await store.words()).find((w) => w.lang === 'en' && w.word === data.lemma.toLowerCase()) || null;
+      if (alive()) paintLookup(ctx, data);
+    })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } })
     .then(() => (alive() && !data.phonetic ? wiktPron(data.lemma || phrase, { accent: state.settings.accent }) : null))
     .then((p) => { if (p && !p.error && alive() && (p.phonetic || p.native)) { if (!data.phonetic && p.phonetic) data.phFor = String(data.lemma || phrase).toLowerCase(); data.phonetic = data.phonetic || p.phonetic; data.phNative = p.native; paintLookup(ctx, data); } });
@@ -1193,7 +1199,7 @@ function buildLookupSheet(ctx, data) {
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
-    const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
+    const base = same ? same.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
     const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.');
   };
@@ -1201,7 +1207,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
     const anchor = firstVisible();
@@ -2292,12 +2298,14 @@ async function fillFound(w) {
   } else if (w.lang === 'ko' && state.settings.relay && (found = await koDictFound(w.surface || w.word))) {
     // A Korean word goes by the national dictionaries when they are connected, as the Look up tab does.
   } else {
-    const r = await lookup(w.surface || w.word, w.lang);
-    if (!r || !r.ok) return false;
-    const text = w.lang === 'ko' ? (r.senses[0] && r.senses[0].def) || '' : koMeaning(r.ko) || (r.senses[0] && r.senses[0].def) || '';
+    const phrase = w.lang === 'en' && /\s/.test(w.word);
+    const r = phrase ? await lookupPhrase(w.surface || w.word) : await lookup(w.surface || w.word, w.lang);
+    if (!r || !(r.ok || (phrase && r.ko))) return false;
+    const s0 = (r.senses || [])[0];
+    const text = w.lang === 'ko' ? (s0 && s0.def) || '' : koMeaning(r.ko) || (s0 && s0.def) || '';
     if (!text) return false;
     const fpos = normPos((r.senses && r.senses[0] && r.senses[0].pos) || (r.ko && r.ko.groups[0] && r.ko.groups[0].pos) || '');
-    found = { text, url: '', img: '', pos: fpos, phonetic: pronForPos(r, w.pos || fpos), lemma: w.lang === 'en' && r.lemma && !/[\s\-\u2010-\u2012]/.test(w.word) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
+    found = { text, url: '', img: '', pos: fpos, phonetic: pronForPos(r, w.pos || fpos), lemma: w.lang === 'en' && r.lemma && (phrase || !/[\s\-\u2010-\u2012]/.test(w.word)) ? String(r.lemma).toLowerCase() : '', cands: buildCandidates({ ko: r.ko, senses: r.senses || [] }) };
   }
   const cur = (await store.words()).find((x) => x.id === w.id);
   if (!cur || (w.pending && (!cur.pending || cur.meaning))) return false;
@@ -2771,7 +2779,7 @@ async function openSoundSheet(sym) {
   const pw = pair ? pairWords(all, sym, other) : [];
   const conf = topConfusion(st);
   openSheet(`<div class="row between"><span class="word" style="font-size:28px">${esc(sym)}</span><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <p class="muted" style="margin:4px 0 0">${esc(TIPS[sym] || '')}</p>
+    ${tipLines(sym).map((t) => `<p class="muted" style="margin:4px 0 0">${esc(t)}</p>`).join('')}
     <p class="muted" style="margin:2px 0 0">${st && st.n ? `Practice wrong ${st.bad} of ${st.n}${conf ? ` · often heard as ${esc(conf)}` : ''}` : 'Not practiced yet.'}</p>
     ${list.length ? `<ul class="wl">${list.map(row).join('')}</ul>` : '<p class="muted">None of your words has this sound yet.</p>'}
     ${pw.length ? `<div class="grp">With ${esc(other)} next to it</div><ul class="wl">${pw.map(({ x, y }) => `<li><span><b>${esc(shownWord(x))}</b> <span class="ipa">${markIpa(x.phonetic, sym, esc)}</span> · <b>${esc(shownWord(y))}</b> <span class="ipa">${markIpa(y.phonetic, other, esc)}</span></span>${listen(`${x.word}, ${y.word}`, 'Listen to both')}</li>`).join('')}</ul>` : ''}
@@ -2826,7 +2834,8 @@ async function soundAnswer(picked) {
   });
   $('r-skip').disabled = true;
   const mark = q.type === 'pair' ? q.sym : r.miss;
-  const why = r.miss && r.took ? `<div class="muted">${esc(r.miss)}, not ${esc(r.took)}.</div>` : '';
+  const note = r.right ? '' : missNote(r.miss, r.took);
+  const why = (r.miss && r.took ? `<div class="muted">${esc(r.miss)}, not ${esc(r.took)}.</div>` : '') + (note ? `<div class="muted" style="margin-top:4px">${esc(note)}</div>` : '');
   const wrap = document.createElement('div');
   wrap.innerHTML = `<p class="verdict ${r.right ? 'ok' : 'no'}">${r.right ? 'Correct' : picked < 0 ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(q.word)}</span></p>
     <div class="ipa">${mark ? markIpa(q.ipa, mark, esc) : esc(q.ipa)}</div>${why}${canSpeak() ? `<div style="margin-top:8px">${iconBtn('speaker', 'Listen', 'data-rsay', 'sm')}</div>` : ''}
@@ -3215,6 +3224,32 @@ async function upgradeOld() {
   }
 }
 
+// Phrases saved from a text before 0.115.0 kept the form they had there ("snuffed out"); they move to the dictionary form
+// when Wiktionary knows it. One you typed in yourself, or changed, is left alone.
+async function basePhrases() {
+  if (!navigator.onLine) return;
+  const all = await view('words');
+  const todo = all.filter((w) => w.lang === 'en' && !w.kind && !w.pending && /\s/.test(w.word) && w.word === normKey(w.surface || '') && (w.sentences || []).some((s) => normKey(s.text).includes(w.word)));
+  let moved = 0;
+  for (const w0 of todo) {
+    const { base, sure } = await phraseBase(w0.surface || w0.word).catch(() => ({}));
+    if (!sure || !base || base === w0.word) continue;
+    const twin = (await store.words()).find((x) => x.lang === 'en' && x.id !== w0.id && x.word === base);
+    moved++;
+    // Joined before any rename: the drop's tombstone must be its old key, not the twin's.
+    if (twin) { await store.mergeInto(twin.id, w0.id); continue; }
+    const w = await store.withLong(w0);
+    const oldKey = w.key;
+    w.word = base;
+    w.key = wordKey('en', base);
+    await store.updateWord(w);
+    await store.tombstone('w:' + oldKey);
+  }
+  if (!moved) return;
+  await refreshSaved();
+  if (!$('tab-words').hidden) renderWords();
+}
+
 (async function boot() {
   const saved = await store.getMeta('settings', null);
   if (saved) Object.assign(state.settings, saved);
@@ -3237,7 +3272,7 @@ async function upgradeOld() {
   renderTextList();
   refreshBadge();
   paintSync();
-  if (canSync()) syncNow();
+  (canSync() ? syncNow() : Promise.resolve()).then(basePhrases).catch(() => {});
   let last = 'read';
   try { last = localStorage.getItem('wb-tab') || 'read'; } catch {}
   if (last !== 'read' && $('tab-' + last)) showTab(last);

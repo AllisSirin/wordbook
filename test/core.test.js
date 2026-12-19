@@ -1891,3 +1891,84 @@ describe('saved words keep their own capitals', () => {
     expect(isCorrect(q, 'aslaug')).toBe(true);
   });
 });
+
+describe('phrases in their dictionary form', () => {
+  const { phraseForms, verbHead } = require('../src/lemma.js');
+  const { phraseCloze } = require('../src/quiz.js');
+  const { phraseBase, lookupPhrase } = require('../src/dict.js');
+  const wikt = (obj) => async (url) => (String(url).includes('wiktionary') ? { ok: true, json: async () => obj } : { ok: false });
+  const down = async () => { throw new Error('offline'); };
+  test('the spellings to look up include the base form, with slots for the words that change', () => {
+    expect(phraseForms('snuffed out')).toContain('snuff out');
+    expect(phraseForms('had taken the liberty of').slice(0, 1)).toEqual(['take the liberty of']);
+    expect(phraseForms('had taken the liberty of')).toContain('take the liberty');
+    expect(phraseForms('left to his own devices')).toContain("leave to one's own devices");
+    expect(phraseForms('cutting an impressive figure')).toContain('cut a figure');
+    expect(phraseForms('make ourselves scarce')).toContain('make oneself scarce');
+    expect(phraseForms('polished it off')).toContain('polish something off');
+    expect(phraseForms('on my doorstep')).toContain("on someone's doorstep");
+    expect(phraseForms('word')).toEqual([]);
+    expect(verbHead('fell into step')).toBe('fell');
+    expect(verbHead('the big dog')).toBe('');
+  });
+  test('Wiktionary decides the form, and a redirect gives the entry it points to', async () => {
+    const r = await phraseBase('left to his own devices', wikt({ query: { redirects: [{ from: "leave to one's own devices", to: 'leave someone to their own devices' }], pages: { 1: { title: 'leave someone to their own devices' } } } }));
+    expect(r).toEqual({ base: 'leave someone to their own devices', sure: true });
+    expect(await phraseBase('snuffed out', wikt({ query: { pages: { 1: { title: 'snuff out' } } } }))).toEqual({ base: 'snuff out', sure: true });
+  });
+  test('a phrase Wiktionary does not have keeps its words, with only a known verb put into its base form', async () => {
+    expect(await phraseBase('fell into step', wikt({ query: { pages: { '-1': { title: 'fall into step', missing: '' }, 2: { title: 'fall' } } } }))).toEqual({ base: 'fall into step', sure: false });
+    expect(await phraseBase('the big dog', wikt({ query: { pages: {} } }))).toEqual({ base: '', sure: false });
+  });
+  test('without a connection only an irregular verb is put into its base form', async () => {
+    expect(await phraseBase('fell into step', down)).toEqual({ base: 'fall into step', sure: false });
+    expect(await phraseBase('snuffed out', down)).toEqual({ base: '', sure: false });
+  });
+  test('looking a phrase up gives its dictionary form with the Korean meaning', async () => {
+    const f = async (url) => (String(url).includes('wiktionary')
+      ? { ok: true, json: async () => ({ query: { pages: { 1: { title: 'snuff out' } } } }) }
+      : { ok: true, json: async () => [[['끄다', 'snuffed out']]] });
+    const r = await lookupPhrase('snuffed out', f);
+    expect(r.lemma).toBe('snuff out');
+    expect(r.ko.text).toBe('끄다');
+  });
+  test('a sentence blank finds the phrase in the form it was read', () => {
+    expect(phraseCloze('The candle was snuffed out.', 'snuff out')).toEqual({ text: 'The candle was _____ _____.', answer: 'snuffed out' });
+    expect(phraseCloze('We polished it off in an hour.', 'polish off')).toEqual({ text: 'We _____ it _____ in an hour.', answer: 'polished it off' });
+    expect(phraseCloze('He was cutting an impressive figure.', 'cut a figure').text).toBe('He was _____ _____ impressive _____.');
+    expect(phraseCloze('We should make ourselves scarce.', 'make oneself scarce').answer).toBe('make ourselves scarce');
+    expect(phraseCloze('They fell into step behind us.', 'fall into step').answer).toBe('fell into step');
+    expect(phraseCloze('He was left to his own devices.', 'leave someone to their own devices').text).toBe('He was _____ _____ his _____ _____.');
+    expect(phraseCloze('He never got round to it.', 'get round to').answer).toBe('got round to');
+  });
+  test('a sentence without the phrase gets no blank', () => {
+    expect(phraseCloze('We will see it off.', 'come off')).toBeNull();
+    expect(phraseCloze('A Rundown of events.', 'run down')).toBeNull();
+  });
+  test('a saved phrase can be asked as a blank in its sentence', () => {
+    const card = { lang: 'en', word: 'fall into step', surface: 'fell into step', meaning: '보조를 맞추다', sentences: [{ text: 'She falls into step with him.' }] };
+    expect(availableTypes(card, [card])).toEqual(['cloze', 'typing']);
+  });
+});
+
+describe('how to make each sound', () => {
+  const { VOWELS, CONSONANTS, PAIRS, TIPS, tipLines, missNote } = require('../src/sounds.js');
+  test('every sound in the table has the steps, the usual slip and example words', () => {
+    for (const s of [...VOWELS, ...CONSONANTS, 'l']) {
+      const t = TIPS[s];
+      expect(t && t.how.length >= 2 && t.slip && t.ex.split(', ').length >= 3).toBe(true);
+      for (const line of [...t.how, t.slip]) expect(line.endsWith('.')).toBe(true);
+    }
+  });
+  test('the sheet shows the steps, the slip and the examples', () => {
+    expect(tipLines('θ')).toHaveLength(3);
+    expect(tipLines('θ')[1].startsWith('자주 하는 실수: ')).toBe(true);
+    expect(tipLines('zz')).toEqual([]);
+  });
+  test('after a wrong pick the note tells the pair apart, or says how to make the missed sound', () => {
+    for (const p of PAIRS) expect(missNote(p.a, p.b)).toBe(p.diff);
+    expect(missNote('ɛ', 'æ')).toBe(PAIRS[0].diff);
+    expect(missNote('ŋ', 'ʃ')).toBe(TIPS['ŋ'].how.join(' '));
+    expect(missNote('', '')).toBe('');
+  });
+});

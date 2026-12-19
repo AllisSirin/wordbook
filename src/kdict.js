@@ -1,7 +1,7 @@
 // A dictionary file the user brings to this device: a Kindle dictionary (.prc, read whole, every dictionary in it)
 // or a file trimmed on a computer. It is kept in its own database on the device, never synced or backed up.
 // Looking a word up here needs no connection and sends nothing anywhere.
-import { candidates, baseForms } from './lemma.js';
+import { candidates, baseForms, phraseForms } from './lemma.js';
 import { isPrc, readPrc } from './prc.js';
 
 export const DICT_MAGIC = 'WBD1';
@@ -373,6 +373,7 @@ export async function dictLookup(raw, opts = {}) {
     const first = w.split(' ')[0];
     const rest = w.slice(first.length);
     for (const b of baseForms(first)) tries.push(b + rest);
+    tries.push(...phraseForms(w));
     for (const s of SLOTS) tries.push(`${w} ${s}`);
     for (const b of baseForms(first)) tries.push(`${b}${rest} something`);
   } else {

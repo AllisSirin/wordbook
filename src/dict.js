@@ -1,4 +1,4 @@
-import { candidates, baseForms } from './lemma.js';
+import { candidates, baseForms, phraseForms, verbHead, phraseWords } from './lemma.js';
 import { cget, cset, isOffline } from './offline.js';
 import { dictLookup } from './kdict.js';
 import { normPos } from './pos.js';
@@ -200,11 +200,40 @@ export async function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
   return d && d.full && d.full.length ? { ...r, full: d.full } : r;
 }
 
+// The dictionary form a phrase is saved under. Wiktionary says which spellings are entries (a redirect gives the entry it
+// points to: "left to one's own devices" is under "leave someone to their own devices"). Without an answer from it, only a verb
+// before a small word is put into its base form ("fell into step" is saved as "fall into step").
+export async function phraseBase(phrase, fetchFn = fetch, opts = {}) {
+  const cands = phraseForms(phrase);
+  if (!cands.length) return { base: '', sure: false };
+  const head = verbHead(phrase);
+  const asked = [...cands, ...(head ? baseForms(head) : [])].slice(0, 50);
+  const ck = `pb:${phraseWords(phrase).join(' ')}`;
+  let known = null;
+  try {
+    known = await stored(ck, 90 * DAY, useCache(fetchFn, opts), async () => {
+      const j = await getJson(fetchFn, `https://en.wiktionary.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(asked.join('|'))}`);
+      if (!j || !j.query) return null;
+      const to = new Map((j.query.redirects || []).map((r) => [r.from, r.to]));
+      const have = new Set(Object.values(j.query.pages || {}).filter((p) => p.missing === undefined).map((p) => p.title));
+      return { ok: true, pages: asked.filter((t) => have.has(to.get(t) || t)).map((t) => [t, to.get(t) || t]) };
+    });
+  } catch { known = null; }
+  const pages = new Map(known && known.pages);
+  const hit = cands.find((c) => pages.has(c));
+  if (hit) return { base: pages.get(hit).toLowerCase(), sure: true };
+  if (!head) return { base: '', sure: false };
+  const verb = known ? baseForms(head).find((b) => pages.has(b)) : baseForms(head).length === 1 && !/(ed|ing|s)$/.test(head) ? baseForms(head)[0] : '';
+  const ws = phraseWords(phrase);
+  return { base: verb ? [verb, ...ws.slice(ws.indexOf(head) + 1)].join(' ') : '', sure: false };
+}
+
 export async function lookupPhrase(phrase, fetchFn = fetch) {
   const d = await dictLookup(phrase).catch(() => null);
   if (d && d.ko) return d;
-  const ko = await translateGoogle(phrase, 'en', 'ko', fetchFn);
-  return d ? { ...d, ko, ok: d.ok || !!ko, ...(d.ok || ko ? {} : { error: 'phrase' }) } : { ok: false, error: 'phrase', ko };
+  const [pb, ko] = await Promise.all([d && d.ok ? null : phraseBase(phrase, fetchFn).catch(() => null), translateGoogle(phrase, 'en', 'ko', fetchFn)]);
+  const lemma = (d && d.ok && d.lemma) || (pb && pb.base) || '';
+  return d ? { ...d, lemma, ko, ok: d.ok || !!ko, ...(d.ok || ko ? {} : { error: 'phrase' }) } : { ok: false, error: 'phrase', ko, lemma };
 }
 async function lookupEnglishNet(raw, fetchFn, { google }) {
   const tried = [];
