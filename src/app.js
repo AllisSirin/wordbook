@@ -865,7 +865,9 @@ async function sendToAi(prompt) {
   window.open(state.settings.ai, '_blank', 'noopener');
 }
 
+// On failure the part that arrived stays on `out.partial`, in its own form, so the paste box can start from it instead of a copy of the screen.
 async function streamInto(out, prompt) {
+  out.partial = '';
   out.hidden = false;
   out.classList.add('md');
   out.textContent = 'Writing the answer…';
@@ -880,7 +882,8 @@ async function streamInto(out, prompt) {
   } catch (e) {
     // A paint still waiting would put the cut-off answer back over the error, as if it had arrived whole.
     clearTimeout(raf);
-    if (latest.trim()) out.innerHTML = renderMd(latest) + `<p class="muted">${esc(e.message)} This part was not saved.</p>`;
+    out.partial = latest.trim();
+    if (latest.trim()) out.innerHTML = renderMd(latest) + `<p class="muted">${esc(e.message)} This part was not saved. It is in the box below as it arrived; save it or ask again.</p>`;
     else out.textContent = e.message;
     return '';
   }
@@ -920,7 +923,11 @@ async function copyDrill(out, w) {
 async function askDrill(out, w) {
   if (!navigator.onLine) { toast('You are offline. Copy the question and ask later.'); return false; }
   const t = await streamInto(out, drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
-  if (!t.trim()) { pasteDrill(out, w, `${out.textContent} You can ask an AI yourself and paste the answer here.`); return false; }
+  if (!t.trim()) {
+    const part = out.partial;
+    pasteDrill(out, w, part ? 'The answer stopped partway and was not saved. What arrived is in the box as it came; save it or ask again.' : `${out.textContent} You can ask an AI yourself and paste the answer here.`, { draft: part });
+    return false;
+  }
   await keepDrill(w, t);
   return true;
 }
@@ -933,14 +940,14 @@ async function keepDrill(w, t) {
 }
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
-function pasteDrill(out, w, msg, { tools = true, showQ = false } = {}) {
+function pasteDrill(out, w, msg, { tools = true, showQ = false, draft = '' } = {}) {
   const prompt = forPaste(drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
     ${tools ? `<div class="tools">${drillTools()}</div>` : ''}
     ${showQ ? `<pre class="pvw">${esc(prompt)}</pre>` : ''}
-    <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(w.drill || '')}</textarea>
+    <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(draft || w.drill || '')}</textarea>
     <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
   if (tools) bindDrillTools(out, out, w);
   out.querySelector('[data-ds]').onclick = async () => {
@@ -1022,6 +1029,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     if (cur !== 'drill') return;
     wantPaste = !t.trim();
     refresh();
+    if (!t.trim() && out.partial) $('ask-pt').value = out.partial;
     if (t.trim()) await keepAnswer(t);
   };
   $('ask-keep').onclick = async () => {
