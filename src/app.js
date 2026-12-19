@@ -42,10 +42,29 @@ function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accen
 const rawBackend = idbBackend();
 let muted = false;
 const NOISY = new Set(['settings', 'reading']);
+// Reading every word from the database again on each tab open and each save is what slowed a phone once the list grew.
+// The rows are kept in memory, frozen so nothing changes them without saving; store.words() still hands out copies.
+const KEPT = new Set(['words', 'texts']);
+const kept = new Map();
+const keptBus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wb-store') : null;
+const forget = (st, tell) => { if (!KEPT.has(st)) return; kept.delete(st); if (tell && keptBus) keptBus.postMessage(st); };
+if (keptBus) keptBus.onmessage = (e) => forget(e.data, false);
+const deepFreeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
+function view(st) {
+  if (!kept.has(st)) {
+    const p = rawBackend.all(st).then(deepFreeze);
+    kept.set(st, p);
+    p.catch(() => { if (kept.get(st) === p) kept.delete(st); });
+  }
+  return kept.get(st);
+}
+const written = async (st, job) => { forget(st, false); try { return await job(); } finally { forget(st, true); } };
 const backend = {
   ...rawBackend,
-  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
-  delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
+  all: (st) => (KEPT.has(st) ? view(st).then((rows) => structuredClone(rows)) : rawBackend.all(st)),
+  put: async (st, v) => { const r = await written(st, () => rawBackend.put(st, v)); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
+  delete: async (st, k) => { const r = await written(st, () => rawBackend.delete(st, k)); if (!muted) scheduleSync(); return r; },
+  clear: async () => { try { return await rawBackend.clear(); } finally { for (const st of KEPT) forget(st, true); } },
 };
 const store = createStore(backend);
 const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, koSeq: 0, bookByText: {} };
@@ -70,7 +89,7 @@ function download(name, text, type) {
 }
 
 async function refreshSaved() {
-  const words = await store.words();
+  const words = await view('words');
   const en = words.filter((w) => w.lang === 'en');
   const kindOf = (w) => (w.kind === 'sent' ? 'sent' : w.pending ? 'pend' : w.kind === 'ref' ? 'topic' : 'word');
   state.savedEn = new Set(en.map((w) => w.word));
@@ -87,12 +106,12 @@ async function refreshSaved() {
   }
   state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: unitsOf(key), kind })).filter((p) => p.u.length);
   for (const w of en) if (w.kind === 'sent') for (const f of w.focus || []) { const u = unitsOf(f); if (u.length) state.phrases.push({ u, kind: 'foc' }); }
-  state.bookByText = Object.fromEntries((await store.texts()).filter((t) => t.book).map((t) => [t.id, t.book]));
+  state.bookByText = Object.fromEntries((await view('texts')).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
 
 async function refreshBadge() {
-  const words = await store.words();
+  const words = await view('words');
   const log = await store.getMeta('log', {});
   const done = log[dayKey(Date.now())] || 0;
   const n = dueWords(words).length;
@@ -2875,7 +2894,7 @@ paintOnline();
 // Answers pasted before the paste box cleaned them still carry their code block or a line of chatter.
 // The text before cleaning is kept on this device in case something was taken that should not have been.
 async function cleanDrills() {
-  const todo = (await store.words()).filter((w) => w.drill && cleanSaved(w.drill) && cleanSaved(w.drill) !== w.drill.trim());
+  const todo = structuredClone((await view('words')).filter((w) => w.drill && cleanSaved(w.drill) && cleanSaved(w.drill) !== w.drill.trim()));
   if (!todo.length) return;
   const was = await store.getMeta('drill-before-clean', {});
   for (const w of todo) was[w.id] = w.drill;
