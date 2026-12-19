@@ -89,6 +89,7 @@
       <select id="w-book" aria-label="Book"></select><select id="w-chap" aria-label="Chapter" hidden></select>
       <select id="w-lang" aria-label="Language"><option value="">EN + KO</option><option value="en">English</option><option value="ko">Korean</option></select>
       <select id="w-kind" aria-label="Type"><option value="">All types</option><option value="word">Words</option><option value="ref">Topics</option><option value="pending">To look up</option><option value="sent">Sentences</option></select>
+      <select id="w-rtype" aria-label="Topic type" hidden></select>
     </div>
     <div id="w-man" class="catman" hidden></div>
     <div class="notes">
@@ -97,9 +98,21 @@
       <div id="w-ph" class="catman" hidden></div>
       <div id="w-tidy" class="catman" hidden></div>
     </div>
-    <p id="w-count" class="muted"></p>
+    <div class="row between" id="w-count-row"><p id="w-count" class="muted"></p><button type="button" id="w-sel">Select</button></div>
     <ul id="w-list" class="list"></ul>
     <div class="row" id="w-more-row" hidden><button id="w-more" class="grow"></button></div>
+    <div id="w-bulk" class="sheet" hidden><div class="sheet-body" id="wb-body">
+      <div id="wb-form" class="bulkf" hidden>
+        <div class="fl">Category / book<div class="picker"><select id="wb-book" data-picker></select><input id="wb-book-new" hidden placeholder="New name, press Enter" autocomplete="off"></div></div>
+        <div class="fl" id="wb-chap-l">Chapter<div class="picker"><select id="wb-chap" data-picker></select><input id="wb-chap-new" hidden placeholder="New name, press Enter" autocomplete="off"></div></div>
+        <label id="wb-kind-l">Save as<select id="wb-kind"><option value="__keep__">Leave as is</option><option value="word">Word</option><option value="ref">Topic</option></select></label>
+        <label id="wb-rtype-l"><span id="wb-rtype-n">Type</span><select id="wb-rtype"></select></label>
+        <label id="wb-review-l"><span id="wb-review-n">Include in review</span><select id="wb-review"><option value="__keep__">Leave as is</option><option value="on">On</option><option value="off">Off</option></select></label>
+        <button class="primary" id="wb-apply" type="button">Apply</button>
+      </div>
+      <div class="row between"><span id="wb-n"></span><button type="button" id="wb-all"></button></div>
+      <div class="actions"><button type="button" id="wb-edit">Change</button><button type="button" id="wb-del" class="danger">Delete</button><button type="button" id="wb-done">Done</button></div>
+    </div></div>
   </section>
 
   <section id="tab-settings" class="tab" hidden>

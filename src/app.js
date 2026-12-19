@@ -5,7 +5,7 @@ import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './d
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
-import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
@@ -81,11 +81,20 @@ const putRow = (st, v) => (rows) => {
   return i < 0 ? [...rows, row] : rows.map((x, j) => (j === i ? row : x));
 };
 const dropRow = (st, k) => (rows) => rows.filter((x) => keyOf(st, x) !== k);
+const putRows = (st, vs) => (rows) => {
+  const next = new Map(vs.map((v) => [keyOf(st, v), deepFreeze(structuredClone(v))]));
+  const out = rows.map((x) => { const k = keyOf(st, x); const v = next.get(k); next.delete(k); return v || x; });
+  return [...out, ...next.values()];
+};
+const dropRows = (st, ks) => { const gone = new Set(ks); return (rows) => rows.filter((x) => !gone.has(keyOf(st, x))); };
+const cached = (st, ks) => st !== 'meta' || ks.some((k) => String(k).startsWith('long:'));
 const backend = {
   ...rawBackend,
   all: (st) => (KEPT.has(st) ? view(st).then((rows) => structuredClone(rows)) : rawBackend.all(st)),
   put: async (st, v) => { const r = await (st === 'meta' && !String(v.key).startsWith('long:') ? rawBackend.put(st, v) : written(st, () => rawBackend.put(st, v), putRow(st, v))); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await (st === 'meta' && !String(k).startsWith('long:') ? rawBackend.delete(st, k) : written(st, () => rawBackend.delete(st, k), dropRow(st, k))); if (!muted) scheduleSync(); return r; },
+  putMany: async (st, vs) => { if (!vs.length) return; const r = await (cached(st, vs.map((v) => keyOf(st, v))) ? written(st, () => rawBackend.putMany(st, vs), putRows(st, vs)) : rawBackend.putMany(st, vs)); if (!muted) scheduleSync(); return r; },
+  deleteMany: async (st, ks) => { if (!ks.length) return; const r = await (cached(st, ks) ? written(st, () => rawBackend.deleteMany(st, ks), dropRows(st, ks)) : rawBackend.deleteMany(st, ks)); if (!muted) scheduleSync(); return r; },
   clear: async () => { try { return await rawBackend.clear(); } finally { for (const st of [...KEPT, 'meta']) forget(st, true); } },
 };
 const store = createStore(backend);
@@ -93,12 +102,22 @@ const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [
 
 const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
-function toast(msg) {
+function toast(msg, act = null) {
   const t = $('toast');
   t.textContent = msg;
+  if (act) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = act.label;
+    b.onclick = () => { t.hidden = true; act.run(); };
+    t.append(' ', b);
+  }
+  // Above the selection bar of the Words tab while it is open.
+  const bar = $('w-bulk');
+  t.style.bottom = bar && !bar.hidden && !$('tab-words').hidden ? `calc(${Math.ceil($('wb-body').getBoundingClientRect().height) + 64}px + env(safe-area-inset-bottom))` : '';
   t.hidden = false;
   clearTimeout(toast.id);
-  toast.id = setTimeout(() => (t.hidden = true), 2800);
+  toast.id = setTimeout(() => (t.hidden = true), act ? 8000 : 2800);
 }
 
 function download(name, text, type) {
@@ -150,6 +169,7 @@ function showTab(name) {
   const curEl = [...document.querySelectorAll('.tab')].find((s) => !s.hidden);
   const cur = curEl ? curEl.id.slice(4) : '';
   if (cur === 'ko' && name !== 'ko') koFor = '';
+  if (name !== 'words') wSel = null;
   if (cur && cur !== name) { if (cur === 'read') savePos(); else tabY[cur] = window.scrollY; }
   try { localStorage.setItem('wb-tab', name); } catch {}
   document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
@@ -1118,7 +1138,7 @@ function buildLookupSheet(ctx, data) {
     <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
     <div id="lk-sim" class="sim" hidden></div>
-    ${ctx.free ? '' : picField('lk')}
+    ${ctx.free ? '' : refFields('lk') + picField('lk')}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
@@ -1154,12 +1174,16 @@ function buildLookupSheet(ctx, data) {
     lkPaintPic(data);
   });
   $('lk-sim').addEventListener('click', (e) => { const b = e.target.closest('[data-sim]'); if (b) openSimilar(b.dataset.sim); });
+  if ($('lk-rtype')) {
+    $('lk-rtype').onchange = () => { data.typeSet = true; };
+    $('lk-review').onchange = () => { data.reviewSet = true; };
+  }
   // Until one is picked here, the topic keeps the picture of the page ticked above.
   if ($('lk-pic')) data.paintPic = wirePicField('lk', { query: () => phrase, set: (d) => { data.pic = d; } });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     // Topic picked by hand turns a saved word into a topic; picked by itself from the meanings it does not.
-    return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false, ...(data.kindTouched ? {} : { keepKind: true }) };
+    return { rtype: $('lk-rtype').value, typePicked: true, ctx: '', url: u ? u.url : '', review: $('lk-review').checked, pending: false, ...(data.kindTouched ? {} : { keepKind: true }) };
   };
   const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
@@ -1309,6 +1333,16 @@ async function gotoSaved(id) {
   setTimeout(() => li.classList.remove('hl'), 1600);
 }
 
+// The topic fields of the edit window, offered wherever a topic is saved.
+const typeOptions = () => ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
+function refFields(id) {
+  return `<div class="reff" id="${id}-reff"><label>Type<select id="${id}-rtype">${typeOptions()}</select></label><label class="chk"><input type="checkbox" id="${id}-review"><span>Include in review</span></label></div>`;
+}
+// The kind the AI picked, else a guess from the short lines: the AI's kind in words, and the Wikipedia lines ticked. Never the meaning.
+function topicType(refAi, wikiLines) {
+  if (refAi && REF_TYPES.includes(refAi.kind)) return refAi.kind;
+  return guessRefType(refAi && refAi.type, ...wikiLines, refAi && refAi.what);
+}
 // The picture box of the edit window, offered wherever a topic is saved.
 function picField(id) {
   return `<div class="fl picf" id="${id}-pic">Picture
@@ -1344,6 +1378,10 @@ const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
 function lkPaintPic(data) {
   if (!$('lk-pic')) return;
   $('lk-pic').hidden = !lkRef();
+  $('lk-reff').hidden = !lkRef();
+  const was = data.saved && data.saved.kind === 'ref' ? data.saved : null;
+  if (!data.typeSet) $('lk-rtype').value = (was && was.rtype) || topicType(data.refAi, (data.cands || []).filter((x) => x.url && [...$('lk-cands').querySelectorAll('input:checked')].some((i) => i.value === x.text)).map((x) => x.text));
+  if (!data.reviewSet) $('lk-review').checked = !!(was && was.review);
   if (data.pic !== undefined || !data.paintPic) return;
   const on = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
   data.paintPic(((data.cands || []).find((x) => x.img && on.includes(x.text)) || {}).img || '');
@@ -1490,7 +1528,7 @@ function editWord(w0, li) {
     let photo;
     if (!$('ed-imgfind')) $('ed-pic').outerHTML = picField('ed');
     if (!isSentW) {
-      $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
+      $('ed-rtype').innerHTML = typeOptions();
       $('ed-rtype').value = w.rtype || '';
       $('ed-review').checked = !!w.review;
       wirePicField('ed', { query: () => $('ed-word').value.trim() || w.surface || w.word, shown: await store.getMeta('img:' + w.key, ''), set: (d) => { photo = d; }, pasteOn: $('edit-form'), when: () => isRef });
@@ -1539,7 +1577,7 @@ function editWord(w0, li) {
       delete u.group;
       if (isRef) {
         u.kind = 'ref';
-        u.rtype = $('ed-rtype').value || guessRefType(u.meaning);
+        u.rtype = $('ed-rtype').value;
         u.review = $('ed-review').checked;
         if (u.meaning) { u.pending = false; delete u.found; }
       } else if (w.kind === 'ref') {
@@ -1596,7 +1634,6 @@ $('ko-word').addEventListener('keydown', (e) => {
 
 const KO_SRC = { ref: 'Wikipedia reference', mine: 'Saved', std: 'Standard Korean Dictionary', ai: 'AI, check it', dict: 'Dictionary', open: 'Urimalsaem (user-written)', wiki: 'Wikipedia', mt: 'Machine translation' };
 const koSrcOf = (x) => (x.pos === 'machine translation' ? 'mt' : x.pos === '위키백과' ? 'wiki' : 'dict');
-const REF_TYPES = ['Person', 'Place', 'Brand', 'Food', 'Work', 'Style', 'Event', 'Term', 'Other'];
 let koKind = 'word';
 let koFor = ''; // id of the waiting card this search is for
 try { koKind = localStorage.getItem('wb-kokind') === 'ref' ? 'ref' : 'word'; } catch {}
@@ -1675,6 +1712,7 @@ async function koLookup(w) {
   box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
   let touched = false;
   let pron = '';
+  let prior = null;
   if (!isRef) wiktPron(w, { lang: 'ko', relay: state.settings.relay }).then((r) => {
     if (!r || !r.phonetic || seq !== state.koSeq) return;
     pron = r.phonetic;
@@ -1688,7 +1726,8 @@ async function koLookup(w) {
   const ticked = new Set(touched ? [...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => koCur && koCur.cands[Number(x.value)] && koCur.cands[Number(x.value)].text) : []);
   const list = got.list;
   const error = !list.length && !navigator.onLine ? 'offline' : got.error;
-  koCur = { word: w, cands: list, pic: koCur && koCur.word === w ? koCur.pic : undefined };
+  const same = koCur && koCur.word === w;
+  koCur = { word: w, cands: list, pic: same ? koCur.pic : undefined, rtype: same ? koCur.rtype : undefined, review: same ? koCur.review : undefined };
   const pre = touched ? -1 : list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
@@ -1698,14 +1737,14 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${got.aiError && !pending.length ? `<p class="muted">AI: ${esc(got.aiError)}</p>` : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
-    ${isRef ? picField('ko') : ''}
+    ${isRef ? refFields('ko') + picField('ko') : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   if (box.querySelector('[data-ksay]')) box.querySelector('[data-ksay]').onclick = () => say(w, 'ko');
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
-  if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 브랜드, 음식, 작품, 양식 중 무엇인지도 알려 주세요: ${w}`);
+  if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 단체, 사건, 작품, 물건, 음식, 용어 중 무엇인지도 알려 주세요: ${w}`);
   $('ko-meaning').value = keep;
   if (hadFocus) $('ko-meaning').focus();
   $('ko-meaning').addEventListener('input', sync);
@@ -1717,10 +1756,20 @@ async function koLookup(w) {
     const auto = () => { if (cur.pic === undefined) paintPic(([...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => list[Number(x.value)]).find((x) => x && x.img) || {}).img || ''); };
     box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', auto));
     auto();
+    const type = () => { if (cur.rtype === undefined) $('ko-rtype').value = (prior && prior.rtype) || topicType(null, [...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => list[Number(x.value)]).filter((x) => x && x.url).map((x) => x.text)); };
+    box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', type));
+    type();
+    $('ko-rtype').onchange = () => { cur.rtype = $('ko-rtype').value; };
+    $('ko-review').checked = cur.review !== undefined ? cur.review : !!(prior && prior.review);
+    $('ko-review').onchange = () => { cur.review = $('ko-review').checked; };
   }
   sync();
   };
   paint({ list: [], error: '' }, ['all']);
+  if (isRef) {
+    const ws = await store.words();
+    prior = ws.find((x) => x.id === koFor) || ws.find((x) => x.lang === 'ko' && x.kind === 'ref' && x.word === w.toLowerCase()) || null;
+  }
   paint(await koCandidates(w, (g, left) => { if (g.list.length) paint(g, left); }), []);
 }
 
@@ -1751,7 +1800,7 @@ async function koSave() {
   if (!meaning) return toast('Pick a meaning or type one.');
   const cat = koRememberCat();
   const isRef = koKind === 'ref';
-  const ref = isRef ? { rtype: guessRefType(...picks.map((x) => x.text), meaning), ctx: '', url: (picks.find((x) => x.url) || {}).url || '', review: false, pending: false } : null;
+  const ref = isRef ? { rtype: $('ko-rtype').value, typePicked: true, ctx: '', url: (picks.find((x) => x.url) || {}).url || '', review: $('ko-review').checked, pending: false } : null;
   let img = '';
   let imgFail = false;
   if (isRef && koCur.pic) img = koCur.pic;
@@ -1764,7 +1813,8 @@ async function koSave() {
   if (target) {
     const had = target.pending ? [] : String(target.meaning || '').split(/\s*\/\s*/).filter(Boolean);
     const merged = [...new Set([...had, ...meaning.split(/\s*\/\s*/).filter(Boolean)])].join(' / ');
-    Object.assign(target, { meaning: merged, pending: false, rtype: (ref && ref.rtype) || target.rtype, url: (ref && ref.url) || target.url });
+    Object.assign(target, { meaning: merged, pending: false, url: (ref && ref.url) || target.url });
+    if (ref && target.kind === 'ref') Object.assign(target, { rtype: ref.rtype, review: ref.review });
     delete target.found;
     await store.updateWord(target);
     if (img) await store.setMeta('img:' + target.key, img);
@@ -1926,7 +1976,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
+  return `<li data-id="${w.id}"${wSel && wSel.has(w.id) ? ' class="picked"' : ''}>${wSel ? `<input type="checkbox" class="wpick" tabindex="-1" aria-hidden="true"${wSel.has(w.id) ? ' checked' : ''}>` : ''}<div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
@@ -1946,12 +1996,15 @@ async function renderWords() {
   const lang = $('w-lang').value;
   const kind = $('w-kind').value;
   fillScope($('w-book'), $('w-chap'), words);
+  paintTypeFilter(words, kind);
+  const rt = kind === 'ref' ? $('w-rtype').value : '*';
   const bv = $('w-book').value, cv = $('w-chap').value;
   const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
   const notes = q ? await noteIndex() : null;
   const list = words
-    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)))
+    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && (rt === '*' || (w.rtype || '-') === rt) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
+  wMatch = list.map((w) => w.id);
   const shown = Math.min(wShown, list.length);
   $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (shown < list.length ? ` · newest ${shown} shown` : '');
   $('w-list').innerHTML = list.length ? list.slice(0, shown).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
@@ -1964,7 +2017,128 @@ async function renderWords() {
   paintPending(words);
   paintTools(words);
   paintWMan();
+  paintBulk();
 }
+function paintTypeFilter(words, kind) {
+  const sel = $('w-rtype');
+  sel.hidden = kind !== 'ref';
+  if (sel.hidden) return;
+  const n = new Map();
+  for (const w of words) if (w.kind === 'ref') n.set(w.rtype || '-', (n.get(w.rtype || '-') || 0) + 1);
+  const cur = sel.value || '*';
+  sel.innerHTML = `<option value="*">All topics</option>` + [...REF_TYPES, '-'].filter((t) => n.has(t) || t === cur).map((t) => `<option value="${t}">${t === '-' ? 'No type' : t} (${n.get(t) || 0})</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '*';
+}
+
+/* ---------- choose several and change them together ---------- */
+// null while not choosing. Picked ids are kept beyond the rows shown, so Select all reaches every match.
+let wSel = null;
+let wMatch = [];
+const KEEP = '__keep__';
+async function paintBulk() {
+  const on = !!wSel;
+  $('w-sel').hidden = on;
+  $('w-list').classList.toggle('selecting', on);
+  $('w-bulk').hidden = !on;
+  if (!on) { $('wb-form').hidden = true; $('tab-words').style.paddingBottom = ''; return; }
+  const shownIds = new Set(wMatch);
+  for (const id of [...wSel]) if (!shownIds.has(id)) wSel.delete(id);
+  const n = wSel.size;
+  $('wb-n').textContent = `${n} selected`;
+  $('wb-all').textContent = n < wMatch.length ? `Select all ${wMatch.length}` : 'Clear';
+  $('wb-all').hidden = !wMatch.length;
+  $('wb-edit').disabled = $('wb-del').disabled = !n;
+  if (!n) $('wb-form').hidden = true;
+  $('wb-edit').classList.toggle('on', !$('wb-form').hidden);
+  await bulkCounts();
+  $('tab-words').style.paddingBottom = Math.ceil($('wb-body').getBoundingClientRect().height) + 16 + 'px';
+}
+const picked = async () => (await store.words()).filter((w) => wSel && wSel.has(w.id));
+// Type and Include in review belong to topics: they are offered for the ones that are or become topics.
+async function bulkCounts() {
+  if ($('wb-form').hidden) return;
+  const ws = await picked();
+  const toRef = $('wb-kind').value;
+  const topics = ws.filter((w) => (toRef === 'ref' ? w.kind !== 'sent' : toRef === 'word' ? false : w.kind === 'ref')).length;
+  const part = topics && topics < ws.length ? ` (${topics} ${topics === 1 ? 'topic' : 'topics'})` : '';
+  $('wb-rtype-n').textContent = 'Type' + part;
+  $('wb-review-n').textContent = 'Include in review' + part;
+  $('wb-rtype-l').hidden = $('wb-review-l').hidden = !topics;
+  $('wb-chap-l').hidden = !ws.some((w) => w.lang !== 'ko');
+  $('wb-kind-l').hidden = ws.every((w) => w.kind === 'sent');
+}
+async function openBulkForm() {
+  const all = await store.words();
+  const keep = (id) => { const s = $(id); s.insertAdjacentHTML('afterbegin', `<option value="${KEEP}">Leave as is</option>`); s.value = KEEP; s.dataset.prev = KEEP; };
+  fillPicker('wb-book', all.map((w) => bookOf(w)), '', 'None');
+  keep('wb-book');
+  fillPicker('wb-chap', all.filter((w) => w.lang !== 'ko').map((w) => chapterOf(w)), '', 'None');
+  keep('wb-chap');
+  $('wb-rtype').innerHTML = typeOptions();
+  keep('wb-rtype');
+  $('wb-kind').value = KEEP;
+  $('wb-review').value = KEEP;
+  $('wb-form').hidden = false;
+  paintBulk();
+}
+// Many rows, one sync after: each save would otherwise schedule its own.
+async function putQuiet(ws) {
+  muted = true;
+  try { await store.putWords(ws); } finally { muted = false; }
+  scheduleSync();
+}
+async function afterBulk() {
+  await refreshSaved();
+  refreshBadge();
+  renderTextList();
+  await renderWords();
+}
+async function bulkApply() {
+  const book = pickerValue('wb-book'), chap = pickerValue('wb-chap');
+  const kind = $('wb-kind').value, rtype = $('wb-rtype').value, review = $('wb-review').value;
+  const before = [], after = [];
+  for (const w of await picked()) {
+    const u = structuredClone(w);
+    if (book !== KEEP) { u.book = book || null; delete u.group; }
+    if (chap !== KEEP && u.lang !== 'ko') { u.chapter = chap || null; delete u.group; }
+    if (kind === 'ref' && u.kind !== 'ref' && u.kind !== 'sent') Object.assign(u, { kind: 'ref', rtype: '', review: false });
+    if (kind === 'word' && u.kind === 'ref') for (const k of ['kind', 'rtype', 'ctx', 'url', 'review']) delete u[k];
+    if (u.kind === 'ref') { if (rtype !== KEEP) u.rtype = rtype; if (review !== KEEP) u.review = review === 'on'; }
+    if (JSON.stringify(u) !== JSON.stringify(w)) { before.push(w); after.push(u); }
+  }
+  if (!after.length) return toast('Nothing to change.');
+  await putQuiet(after);
+  $('wb-form').hidden = true;
+  await afterBulk();
+  toast(`Changed ${after.length} ${after.length === 1 ? 'item' : 'items'}.`, { label: 'Undo', run: async () => { await putQuiet(before); await afterBulk(); toast('Undone.'); } });
+}
+async function bulkDelete() {
+  const ids = [...wSel];
+  if (!ids.length || !confirm(`Delete ${ids.length} ${ids.length === 1 ? 'item' : 'items'}?`)) return;
+  muted = true;
+  let gone;
+  try { gone = await store.deleteWords(ids); } finally { muted = false; }
+  scheduleSync();
+  wSel.clear();
+  await afterBulk();
+  toast(`Deleted ${gone.length} ${gone.length === 1 ? 'item' : 'items'}.`, { label: 'Undo', run: async () => {
+    muted = true;
+    try { await store.restoreWords(gone); } finally { muted = false; }
+    scheduleSync();
+    await afterBulk();
+    toast('Undone.');
+  } });
+}
+$('wb-edit').innerHTML = `${ic('edit')}<span>Change</span>`;
+$('wb-del').innerHTML = `${ic('trash')}<span>Delete</span>`;
+$('wb-done').innerHTML = `${ic('check')}<span>Done</span>`;
+$('w-sel').onclick = () => { wSel = new Set(); renderWords(); };
+$('wb-done').onclick = () => { wSel = null; renderWords(); };
+$('wb-all').onclick = () => { wSel = wSel.size < wMatch.length ? new Set(wMatch) : new Set(); renderWords(); };
+$('wb-edit').onclick = () => { if ($('wb-form').hidden) openBulkForm(); else { $('wb-form').hidden = true; paintBulk(); } };
+$('wb-kind').onchange = paintBulk;
+$('wb-apply').onclick = bulkApply;
+$('wb-del').onclick = bulkDelete;
 
 /* ---------- names to look up later ---------- */
 let fetching = false;
@@ -2222,7 +2396,8 @@ async function paintWMan(mode = '') {
   if ($('wman-ok')) $('wman-ok').onclick = () => go(mode === 'rename' ? $('wman-name').value.trim() : '');
   if ($('wman-name')) $('wman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('wman-ok').click(); } if (e.key === 'Escape') paintWMan(); });
 }
-const refilter = () => { wShown = PAGE; renderWords(); };
+const refilter = () => { wShown = PAGE; if (wSel) wSel = new Set(); renderWords(); };
+$('w-rtype').addEventListener('change', refilter);
 $('w-search').addEventListener('input', refilter);
 $('w-lang').addEventListener('change', refilter);
 $('w-kind').addEventListener('change', refilter);
@@ -2237,6 +2412,16 @@ $('w-list').addEventListener('toggle', async (e) => {
 }, true);
 $('w-more').addEventListener('click', () => { wShown += PAGE; renderWords(); });
 $('w-list').addEventListener('click', async (e) => {
+  if (wSel) {
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    e.preventDefault();
+    const id = li.dataset.id;
+    if (wSel.has(id)) wSel.delete(id); else wSel.add(id);
+    li.classList.toggle('picked', wSel.has(id));
+    li.querySelector('.wpick').checked = wSel.has(id);
+    return paintBulk();
+  }
   const sim = e.target.closest('[data-sim],[data-simid]');
   if (sim) return sim.dataset.sim ? openSimilar(sim.dataset.sim) : gotoSaved(sim.dataset.simid);
   const btn = e.target.closest('button[data-act]');
@@ -2299,7 +2484,7 @@ $('w-list').addEventListener('click', async (e) => {
     const exs = picks.map((x) => x.ex).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5);
     if (exs.length) w.examples = [...new Set([...(w.examples || []), ...exs])].slice(0, 6);
     const withUrl = picks.find((x) => x.url);
-    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(text);
+    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(...picks.filter((x) => x.url).map((x) => x.text));
     else { if (f.pos && (rep || !w.pos)) w.pos = f.pos; if (f.phonetic && (rep || !w.phonetic)) w.phonetic = f.phonetic; }
     if (withUrl && (rep || !w.url)) w.url = withUrl.url;
     const img = (picks.find((x) => x.img) || {}).img || '';
@@ -2335,7 +2520,7 @@ $('w-list').addEventListener('click', async (e) => {
     if (!ticked.length) return toast('Tick a meaning first, or tap None fit.');
     w.meaning = joinMeanings(ticked.map((x) => x.text), '');
     delete w.noAuto;
-    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(w.found.text);
+    if (w.kind === 'ref') w.rtype = w.rtype || guessRefType(...ticked.filter((x) => x.url).map((x) => x.text));
     else { w.pos = w.found.pos || w.pos; w.phonetic = w.found.phonetic || w.phonetic; }
     w.url = w.found.url || w.url;
     const lem = w.found.lemma;
@@ -2415,6 +2600,7 @@ $('x-file').onchange = async () => {
   try {
     const r = await store.importJson(await f.text());
     toast(`${r.added} imported, ${r.skipped} skipped${r.texts ? `, ${r.texts} text${r.texts === 1 ? '' : 's'} restored` : ''}.`);
+    await renameTypes();
     await refreshSaved();
     renderWords();
     refreshBadge();
@@ -2881,6 +3067,7 @@ async function syncNow({ quiet = true } = {}) {
     if (r.pulled) {
       await moveLong();
       await foldCtx();
+      await renameTypes();
       await refreshSaved();
       refreshBadge();
       if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
@@ -3000,6 +3187,15 @@ async function foldCtx() {
     await store.updateWord(w);
   }
 }
+// Brand, Style and Other were folded into the eight types in 0.112.0.
+async function renameTypes() {
+  const todo = (await view('words')).filter((w) => w.rtype && Object.hasOwn(OLD_REF_TYPES, w.rtype));
+  for (const w0 of todo) {
+    const w = await store.withLong(w0);
+    w.rtype = OLD_REF_TYPES[w.rtype];
+    await store.updateWord(w);
+  }
+}
 
 (async function boot() {
   const saved = await store.getMeta('settings', null);
@@ -3018,6 +3214,7 @@ async function foldCtx() {
   await cleanDrills();
   await moveLong();
   await foldCtx();
+  await renameTypes();
   await refreshSaved();
   renderTextList();
   refreshBadge();

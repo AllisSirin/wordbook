@@ -7,11 +7,11 @@ import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
-import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
+import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
-import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
+import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, aiRef, refPrompt, LlmError, forgetModel } from '../src/llm.js';
 import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
@@ -230,6 +230,38 @@ describe('store', () => {
     expect(b.word.sentences.length).toBe(2);
     expect((await s.words()).length).toBe(1);
   });
+  test('종류를 고르지 않음으로 다시 저장하면 지워지고, 고른 적 없는 저장은 그대로 둔다', async () => {
+    const s = mk();
+    await s.saveWord({ lang: 'en', word: 'volvo', meaning: 'car maker', ref: { rtype: 'Organization' } });
+    expect((await s.saveWord({ lang: 'en', word: 'volvo', meaning: '', ref: { pending: true } })).word.rtype).toBe('Organization');
+    expect((await s.saveWord({ lang: 'en', word: 'volvo', meaning: 'car maker', ref: { rtype: '', typePicked: true } })).word.rtype).toBe('');
+  });
+  test('여러 개를 지우고 되돌리면 메모·그림까지 돌아오고 다음 동기화에서 다시 지워지지 않는다', async () => {
+    let t = 1000;
+    const s = createStore(memoryBackend(), () => t);
+    const a = await s.saveWord({ lang: 'en', word: 'fika', meaning: '커피 휴식', ref: { rtype: 'Food' } });
+    const b = await s.saveWord({ lang: 'en', word: 'lagom', meaning: '알맞음' });
+    const c = await s.saveWord({ lang: 'en', word: 'hygge', meaning: '아늑함' });
+    await s.updateWord({ ...a.word, memo: '스웨덴의 커피 시간' });
+    await s.setMeta('img:' + a.word.key, 'data:image/png;base64,AA');
+    t = 2000;
+    const gone = await s.deleteWords([a.word.id, b.word.id]);
+    expect(gone.length).toBe(2);
+    expect((await s.words()).map((w) => w.word)).toEqual(['hygge']);
+    expect(await s.getMeta('img:' + a.word.key, '')).toBe('');
+    expect(Object.keys(await s.getMeta('tomb', {})).sort()).toEqual(['w:en:fika', 'w:en:lagom']);
+    t = 3000;
+    await s.restoreWords(gone);
+    const ws = await s.words();
+    expect(ws.map((w) => w.word).sort()).toEqual(['fika', 'hygge', 'lagom']);
+    const f = await s.withLong(ws.find((w) => w.word === 'fika'));
+    expect(f.memo).toBe('스웨덴의 커피 시간');
+    expect(f.rtype).toBe('Food');
+    expect(f.updatedAt).toBe(3000);
+    expect(await s.getMeta('img:' + a.word.key, '')).toBe('data:image/png;base64,AA');
+    expect(await s.getMeta('tomb', {})).toEqual({});
+    expect(c.word.id).toBeTruthy();
+  });
   test('언어가 다르면 다른 단어', async () => {
     const s = mk();
     await s.saveWord({ lang: 'en', word: 'a', meaning: 'x' });
@@ -380,6 +412,12 @@ describe('llm (Gemini)', () => {
     const r = await aiWord(cfg, { word: 'running', sentence: 'She was running.' }, reply({ lemma: 'Run', pos: '동사', meaning: ' 달리다 ', other: '운영하다', note: '' }));
     expect(r).toEqual({ lemma: 'run', pos: '동사', meaning: '달리다', basic: '', other: '운영하다', note: '' });
     await expect(aiWord(cfg, { word: 'x' }, reply({ pos: 'a' }))).rejects.toThrow();
+  });
+  test('aiRef 의 kind 는 여덟 종류 이름일 때만 쓴다', async () => {
+    expect(refPrompt({ word: 'Volvo' })).toContain('Organization(회사, 브랜드, 단체)');
+    expect((await aiRef(cfg, { word: 'Volvo' }, reply({ kind: 'Organization', type: '스웨덴 자동차 회사', what: '자동차 회사' }))).kind).toBe('Organization');
+    expect((await aiRef(cfg, { word: 'Volvo2' }, reply({ kind: 'Brand', type: '브랜드', what: '자동차' }))).kind).toBe('');
+    expect((await aiRef(cfg, { word: 'Volvo3' }, reply({ type: '브랜드', what: '자동차' }))).kind).toBe('');
   });
   test('aiKoWord 는 사전 결과 꼴로 돌려준다', async () => {
     const r = await aiKoWord(cfg, '사과', reply({ pos: '명사', meaning: '사과나무의 열매.', other: '잘못을 비는 일.', example: '사과를 먹다.' }));
@@ -957,7 +995,7 @@ describe('references and to-look-up names', () => {
   });
   test('이름만 저장한 뒤 뜻을 채우면 대기 상태가 풀린다', async () => {
     const s = createStore(memoryBackend());
-    const a = await s.saveWord({ lang: 'ko', word: '산펠레그리노', meaning: '', ref: { pending: true, rtype: 'Brand' } });
+    const a = await s.saveWord({ lang: 'ko', word: '산펠레그리노', meaning: '', ref: { pending: true, rtype: 'Organization' } });
     expect(a.word.pending).toBe(true);
     expect(a.word.kind).toBe('ref');
     const b = await s.saveWord({ lang: 'ko', word: '산펠레그리노', meaning: '이탈리아 탄산수', ref: { ctx: '식당 장면', url: 'https://x' } });
@@ -965,7 +1003,7 @@ describe('references and to-look-up names', () => {
     expect(b.word.pending).toBe(false);
     expect(b.word.meaning).toBe('이탈리아 탄산수');
     expect(b.word.ctx).toBe('식당 장면');
-    expect(b.word.rtype).toBe('Brand');
+    expect(b.word.rtype).toBe('Organization');
     expect((await s.words()).length).toBe(1);
   });
   test('일반 단어에는 레퍼런스 칸이 생기지 않는다', async () => {
@@ -1017,15 +1055,49 @@ describe('name span', () => {
 
 describe('reference type guess', () => {
   test('위키 한 줄 설명으로 종류를 짐작한다', () => {
-    expect(guessRefType('S.Pellegrino: Italian natural mineral water brand')).toBe('Food');
-    expect(guessRefType('Bollinger: French Champagne house')).toBe('Brand');
-    expect(guessRefType('Nike, Inc.: American athletic equipment company')).toBe('Brand');
+    expect(guessRefType('S.Pellegrino: Italian natural mineral water brand')).toBe('Organization');
+    expect(guessRefType('Bollinger: French Champagne house')).toBe('Organization');
+    expect(guessRefType('Nike, Inc.: American athletic equipment company')).toBe('Organization');
     expect(guessRefType('Mark Pellegrino: American actor (born 1965)')).toBe('Person');
-    expect(guessRefType('Tudor Revival architecture: British domestic building style')).toBe('Style');
+    expect(guessRefType('Tudor Revival architecture: British domestic building style')).toBe('Term');
     expect(guessRefType('San Pellegrino Terme: Comune in Lombardy, Italy')).toBe('Place');
     expect(guessRefType('김치찌개: 한국의 찌개 요리')).toBe('Food');
     expect(guessRefType('')).toBe('');
     expect(guessRefType('something unclear')).toBe('');
+  });
+  // Real Wikipedia lines in English and Korean, eight types, plus kinds the AI gives. A wrong type is worse than none.
+  const cases = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, 'ref-types.json'), 'utf8'));
+  test('위키 설명 400여 개에서 틀린 짐작은 없고 대부분 맞힌다', () => {
+    const wrong = cases.map((c) => ({ ...c, got: guessRefType(c.text) })).filter((c) => c.got && c.got !== c.expect);
+    expect(wrong.map((c) => `${c.expect}->${c.got} ${c.text}`)).toEqual([]);
+    const typed = cases.filter((c) => c.expect);
+    for (const t of REF_TYPES) expect(typed.filter((c) => c.expect === t).length).toBeGreaterThan(30);
+    expect(typed.filter((c) => guessRefType(c.text) === c.expect).length / typed.length).toBeGreaterThan(0.9);
+    expect(new Set(cases.map((c) => c.lang))).toEqual(new Set(['en', 'ko']));
+  });
+  test('한 글자 종류는 다른 낱말 속에서 잡지 않는다', () => {
+    expect(guessRefType('16세기 제국의회의 탄압에 항의한 사람들의 교파')).toBe('Term');
+    expect(guessRefType('제국')).not.toBe('Food');
+    expect(guessRefType('가시가 있는 덩굴성')).toBe('');
+    expect(guessRefType('생산')).toBe('');
+    expect(guessRefType('강원도에 위치한 산')).toBe('Place');
+    expect(guessRefType('국가')).toBe('Place');
+  });
+  test('동음이의 안내나 종류 낱말로 끝나지 않는 설명은 종류를 정하지 않는다', () => {
+    expect(guessRefType('Topics referred to by the same term')).toBe('');
+    expect(guessRefType('위키미디어 동음이의어 문서')).toBe('');
+    expect(guessRefType('특정 기간 동안 한 국가에서 생산된 재화와 용역의 시장 가치를 합한 것')).toBe('');
+  });
+  test('앞 글을 꾸미는 말이 아니라 끝의 종류 낱말을 본다', () => {
+    expect(guessRefType('Village in Norway')).toBe('Place');
+    expect(guessRefType('Line of smartphones by Apple')).toBe('Thing');
+    expect(guessRefType('Swedish almond cake')).toBe('Food');
+    expect(guessRefType('Form of government ruled by a monarch')).toBe('Term');
+    expect(guessRefType('Major branch of Protestantism')).toBe('Term');
+    expect(guessRefType('조선시대 머리에 쓰던 복식의 하나')).toBe('Thing');
+    expect(guessRefType('한국의 독립운동가')).toBe('Person');
+    expect(guessRefType('21세기 대한민국의 영화, 애니메이션 감독')).toBe('Person');
+    expect(guessRefType('한국 최대의 명절, 음력 8월 보름 한가위')).toBe('Event');
   });
 });
 

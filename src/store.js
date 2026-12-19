@@ -18,6 +18,8 @@ export function memoryBackend() {
     async get(s, k) { return data[s].get(k); },
     async put(s, v) { data[s].set(s === 'meta' ? v.key : v.id, v); },
     async delete(s, k) { data[s].delete(k); },
+    async putMany(s, vs) { for (const v of vs) data[s].set(s === 'meta' ? v.key : v.id, v); },
+    async deleteMany(s, ks) { for (const k of ks) data[s].delete(k); },
     async clear() { for (const m of Object.values(data)) m.clear(); },
     async prefix(s, p) { return [...data[s].values()].filter((v) => String(s === 'meta' ? v.key : v.id).startsWith(p)); },
   };
@@ -50,6 +52,9 @@ export function idbBackend(name = 'wordbook') {
     get: (s, k) => run(s, 'readonly', (st) => st.get(k)),
     put: (s, v) => run(s, 'readwrite', (st) => st.put(v)),
     delete: (s, k) => run(s, 'readwrite', (st) => st.delete(k)),
+    // One transaction for many rows: thousands of single saves took seconds.
+    putMany: (s, vs) => run(s, 'readwrite', (st) => { for (const v of vs) st.put(v); }),
+    deleteMany: (s, ks) => run(s, 'readwrite', (st) => { for (const k of ks) st.delete(k); }),
     prefix: (s, p) => run(s, 'readonly', (st) => st.getAll(IDBKeyRange.bound(p, p + '\uffff'))),
     clear: async () => {
       for (const s of ['words', 'texts', 'meta']) await run(s, 'readwrite', (st) => st.clear());
@@ -87,9 +92,22 @@ function splitLong(raw) {
     else if (Object.keys(old).length) await raw.delete('meta', longKey(w.id));
     return raw.put('words', rec);
   };
+  // Rows read here carry `long` and are written as they are. A whole row with no long text has none kept; one with long text goes one by one.
+  const putWords = async (ws) => {
+    const plain = ws.filter((w) => !LONG_FIELDS.some((f) => typeof w[f] === 'string'));
+    const bare = plain.filter((w) => !w.long);
+    if (bare.length) await raw.deleteMany('meta', bare.map((w) => longKey(w.id)));
+    await raw.putMany('words', plain.map((w) => (w.long ? w : { ...w, long: {} })));
+    for (const w of ws) if (!plain.includes(w)) await putWord(w);
+  };
   return {
     ...raw,
     put: (s, v) => (s === 'words' ? putWord(v) : raw.put(s, v)),
+    putMany: (s, vs) => (s === 'words' ? putWords(vs) : raw.putMany(s, vs)),
+    deleteMany: async (s, ks) => {
+      await raw.deleteMany(s, ks);
+      if (s === 'words') await raw.deleteMany('meta', ks.map(longKey));
+    },
     delete: async (s, k) => {
       const r = await raw.delete(s, k);
       if (s === 'words') await raw.delete('meta', longKey(k)).catch(() => {});
@@ -149,7 +167,7 @@ export function createStore(backend0, now = () => Date.now()) {
         if (madeRef) { merged.kind = 'ref'; merged.rtype = ''; merged.ctx = ''; merged.url = ''; merged.review = false; }
         if (merged.kind === 'ref' && ref && !ref.sent && !ref.plain) {
           if (meaning) merged.pending = false;
-          if (ref.rtype) merged.rtype = ref.rtype;
+          if (ref.rtype || ref.typePicked) merged.rtype = ref.rtype || '';
           if (ref.ctx) merged.ctx = ref.ctx;
           if (ref.url) merged.url = ref.url;
           if (ref.review !== undefined) merged.review = !!ref.review;
@@ -230,6 +248,33 @@ export function createStore(backend0, now = () => Date.now()) {
       if (w) await this.tombstone('w:' + w.key);
       await backend.delete('words', id);
       if (w) await backend.delete('meta', 'img:' + w.key).catch(() => {});
+    },
+    // Many saves at once. The rows are written as given, with a new time.
+    async putWords(ws) {
+      for (const w of ws) w.updatedAt = now();
+      await backend.putMany('words', ws);
+    },
+    // Many at once, with one tombstone write. Returns what Undo needs: each whole word and its picture.
+    async deleteWords(ids) {
+      const want = new Set(ids);
+      const gone = (await backend.all('words')).filter((w) => want.has(w.id));
+      const imgs = new Map((await backend.prefix('meta', 'img:')).map((m) => [m.key, m.value]));
+      const out = [];
+      for (const w of gone) out.push({ word: await whole(w), img: imgs.get('img:' + w.key) || '' });
+      const tomb = await this.getMeta('tomb', {});
+      for (const w of gone) tomb['w:' + w.key] = now();
+      await this.setMeta('tomb', tomb);
+      await backend.deleteMany('words', gone.map((w) => w.id));
+      await backend.deleteMany('meta', gone.map((w) => 'img:' + w.key));
+      return out;
+    },
+    // Undo of deleteWords: newer than the tombstone, so the next sync keeps them.
+    async restoreWords(gone) {
+      const tomb = await this.getMeta('tomb', {});
+      for (const { word } of gone) delete tomb['w:' + word.key];
+      await backend.putMany('words', gone.map(({ word }) => ({ ...word, updatedAt: now() })));
+      await backend.putMany('meta', gone.filter((g) => g.img).map((g) => ({ key: 'img:' + g.word.key, value: g.img })));
+      await this.setMeta('tomb', tomb);
     },
     async tombstone(k) {
       const tomb = await this.getMeta('tomb', {});

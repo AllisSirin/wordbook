@@ -483,20 +483,110 @@ export async function lookupReference(raw, fetchFn = fetch, langs = ['ko', 'en']
   return out;
 }
 
-const TYPE_RULES = [
-  ['Person', /\b(actor|actress|singer|rapper|footballer|player|coach|politician|president|minister|author|writer|poet|painter|artist|director|businessman|businesswoman|chef|born \d{4}|died \d{4}|musician|composer|scientist|philosopher|king|queen|emperor|model)\b|배우|가수|래퍼|선수|감독|정치인|작가|시인|화가|배우|사업가|요리사|작곡가|과학자|철학자|왕|황제/i],
-  ['Food', /\b(dish|food|soup|stew|cuisine|beverage|drink|water brand|mineral water|cheese|wine|champagne(?! house)|beer|cocktail|pastry|dessert|sauce|bread|noodle|snack|candy|chocolate|cake|tea|coffee drink)\b|요리|음식|찌개|국|음료|술|과자|빵|디저트|치즈|와인/i],
-  ['Brand', /\b(company|brand|manufacturer|retailer|chain|champagne house|watchmaker|corporation|conglomerate|startup|label|fashion house|restaurant|airline|bank|automaker|car maker|marque)\b|기업|회사|브랜드|제조|체인|패션|식당|은행|항공사/i],
-  ['Work', /\b(film|movie|novel|album|song|single|television series|tv series|series|book|play|musical|opera|painting|video game|poem|magazine|newspaper)\b|영화|소설|앨범|노래|드라마|시리즈|책|연극|뮤지컬|게임|잡지/i],
-  ['Style', /\b(style|architecture|architectural|movement|genre|fashion|design|art form|school of)\b|양식|건축|사조|장르|스타일|디자인/i],
-  ['Event', /\b(war|battle|festival|election|treaty|revolution|ceremony|tournament|championship|conference|incident|massacre)\b|전쟁|전투|축제|선거|혁명|대회|사건/i],
-  ['Place', /\b(city|town|village|comune|commune|country|state|province|region|county|district|island|river|mountain|lake|sea|ocean|bay|street|square|park|palace|castle|museum|university|airport|station|capital|neighbourhood|neighborhood|borough|municipality|hotel|church|cathedral)\b|도시|마을|나라|국가|지역|섬|강|산|호수|바다|거리|광장|공원|궁전|성|박물관|대학|공항|역|수도|구|읍|면/i],
-];
-// Guess what kind of name this is from a short description (Wikipedia line or AI note). Empty when unsure.
+export const REF_TYPES = ['Person', 'Place', 'Organization', 'Event', 'Work', 'Thing', 'Food', 'Term'];
+// Names a topic type had before 0.112.0; a copy from a device not yet updated can still bring them.
+export const OLD_REF_TYPES = { Brand: 'Organization', Style: 'Term', Other: '' };
+const TYPE_WORDS = {
+  Person: {
+    en: 'person|people? person|actor|actress|singer|songwriter|rapper|footballer|player|coach|politician|statesman|president|prime minister|minister|author|novelist|writer|poet|playwright|painter|artist|sculptor|director|businessman|businesswoman|entrepreneur|chef|musician|composer|scientist|physicist|chemist|biologist|mathematician|philosopher|king|queen|emperor|empress|khan|sultan|pharaoh|tsar|prince|princess|saint|model|character|fictional character|figure|deity|god|goddess|given name|first name|surname|family name|name list|female name|male name|feminine name|masculine name|personal name|protagonist|antagonist|hero|heroine|explorer|adventurer|activist|revolutionary|designer|fashion designer|inventor|engineer|architect|journalist|lawyer|judge|economist|historian|psychologist|astronaut|athlete|skater|figure skater|swimmer|boxer|dancer|comedian|photographer|illustrator|cartoonist|producer|screenwriter|pianist|violinist|guitarist|monarch|ruler|leader|warlord|conqueror|nobleman|duke|duchess|missionary|monk|nun|priest|bishop|pope|prophet|soldier|admiral|warrior|knight|samurai|scholar|physician|doctor|nurse|teacher|educator|botanist|astronomer|chieftain|witch|wizard',
+    ko: '사람|인물|등장인물|배우|가수|래퍼|선수|감독|정치인|작가|소설가|시인|극작가|화가|조각가|사업가|기업인|요리사|음악가|작곡가|과학자|학자|철학자|왕|임금|여왕|황제|왕자|공주|대통령|총리|장군|무관|탐정|성인|신|여신|이름|성씨|운동가|독립운동가|활동가|혁명가|탐험가|정치가|사상가|예술가|건축가|기업가|발명가|디자이너|모험가|성직자|승려|군인|무사|장수|주인공|영웅|군주|국왕|대왕|장관|의원|외교관|기자|변호사|판사|의사|한의사|교육자|아동문학가|문학가|문인|학자|실학자|유학자|과학자|기술자|운동선수|축구 선수|피겨 스케이팅 선수|여성|남성',
+  },
+  Place: {
+    en: 'place|city|town|village|hamlet|comune|commune|capital|country|nation|state|province|region|area|county|district|ward|borough|municipality|neighbourhood|neighborhood|suburb|island|archipelago|peninsula|river|mountain|mountain range|hill|lake|sea|ocean|bay|fjord|valley|desert|forest|waterfall|street|road|square|intersection|park|garden|palace|castle|fortress|tower|bridge|building|house|museum|gallery|library|airport|station|port|church|cathedral|abbey|temple|mosque|monastery|world|realm|land|continent|inlet|sound|lagoon|glacier|volcano|plateau|canal|strait|cape|beach|coast|quarter|prefecture|oblast|canton|parish|settlement|citadel|fort|fortification|stronghold|ruins|archaeological site|stadium|arena|theatre|theater|hospital|zoo|market|monument|landmark|shrine|pagoda|mausoleum|tomb|wall|gate|dam|lighthouse|harbour|harbor|resort|national park|nature reserve|territory|dependency|kingdom|empire|duchy|republic|landscape|fictional country|fictional world|fictional location',
+    ko: '장소|도시|광역시|특별시|마을|수도|나라|국가|지역|섬|반도|강|산|산맥|호수|바다|만|계곡|사막|숲|폭포|거리|광장|공원|정원|궁|왕궁|궁전|성곽|산성|탑|다리|건물|건축물|박물관|미술관|도서관|공항|역|항구|교회|성당|절|사찰|세계|대륙|지명|해변|해수욕장|항|포구|궁궐|왕릉|유적|유적지|동네|구역|군도|화산|봉우리|고개|저수지|해협|성|성벽|요새|사원|암자|서원|향교|기념관|경기장|극장|전망대|타워|시장|한옥마을|특별자치도|자치도|도|군|구|읍|면|광역시|왕국|제국|공화국',
+  },
+  Organization: {
+    en: 'organization|organisation|company|brand|manufacturer|maker|retailer|chain|corporation|conglomerate|firm|startup|label|record label|fashion house|champagne house|publishing house|publisher|publishing arm|watchmaker|automaker|restaurant|cafe|airline|bank|broadcaster|newspaper company|club|team|band|group|alliance|union|party|agency|institution|charity|foundation|society|order|council|army|navy|humanitarian movement|website|portal|search engine|social network|service|streaming service|platform|university|college|school|academy|hospital chain|federation|league|association|confederation|commission|committee|ministry|military alliance|intergovernmental organization|non-governmental organization|ngo|nonprofit|non-profit|brewery|distillery|winery|studio|boy band|girl group|duo|orchestra|choir',
+    ko: '단체|기관|기구|조직|회사|기업|브랜드|제조사|제조업체|업체|체인|식당|은행|항공사|방송사|출판사|구단|클럽|팀|밴드|그룹|정당|동맹|연합|협회|재단|군대|포털|포털 사이트|웹사이트|사이트|서비스|플랫폼|대학교|대학|학교|연맹|협의회|위원회|정부|기구|보이그룹|걸그룹|아이돌 그룹|합창단|관현악단|신문사|축구단|프로축구단|구단|공사|공단|양조장',
+  },
+  Event: {
+    en: 'event|war|battle|conflict|siege|invasion|revolution|rebellion|uprising|riot|festival|holiday|celebration|ceremony|election|treaty|tournament|championship|games|competition|conference|incident|accident|disaster|massacre|crisis|pandemic|epidemic|plague|scandal|expedition|commemoration|observance|feast|feast day|anniversary|parade|marathon|olympics|olympic games|world cup|cup|contest|song contest|economic depression|depression|recession|famine|earthquake|eruption|flood|hurricane|typhoon|storm|tsunami|explosion|fire|nuclear disaster|landing|moon landing|assassination|coup|independence movement|reform|reformation|protest|demonstration|strike|genocide|persecution|purge|migration|colonization',
+    ko: '사건|전쟁|전투|혁명|반란|봉기|운동|축제|명절|기념일|의식|선거|조약|대회|경기|회의|사고|재난|참사|학살|위기|전염병|침략|침공|전란|난|왜란|호란|사변|항쟁|의거|날|행사|올림픽|지진|홍수|태풍|기근|공황|불황|침몰|폭발|화재|개혁|민주화 운동|항일 운동|독립운동|농민 운동|시위|파업|학살',
+  },
+  Work: {
+    en: 'work|novel|novella|book|film|movie|documentary|album|song|single|television series|tv series|series|sitcom|drama|play|tragedy|comedy|musical|opera|ballet|symphony|painting|sculpture|portrait|video game|game|poem|epic poem|magazine|newspaper|comic|manga|anime|short story|fairy tale|folk song|fairy tale|folk tale|folktale|tale|legend|saga|myth|epic|ballad|hymn|anthem|national anthem|aria|lied|opera|piece|composition|sonata|concerto|suite|work of art|artwork|fresco|mural|tapestry|photograph|statue|television program|tv program|television show|show|reality show|web series|animated film|feature film|short film|picture book|children\'s book|comic book|graphic novel|series of novels|book series|trilogy|essay|treatise|scripture|text',
+    ko: '작품|소설|책|영화|드라마|앨범|노래|민요|곡|시리즈|연극|희곡|뮤지컬|오페라|발레|교향곡|그림|회화|초상화|조각|게임|시|잡지|신문|만화|애니메이션|동화|고전소설|한글소설|판소리계 소설|설화|전설|신화|민담|가요|대중가요|가곡|국가|찬송가|애국가|뮤직비디오|산수화|풍속화|벽화|탱화|불화|사진|조각상|동상|프로그램|예능|텔레비전 드라마|웹드라마|웹툰|그림책|동시|시집|수필|경전|문집',
+  },
+  Thing: {
+    en: 'thing|object|item|tool|device|instrument|machine|weapon|sword|gun|vehicle|car|boat|ship|aircraft|footwear|shoe|garment|clothing|dress|hat|jewellery|jewelry|watch|smartphone|computer|container|lens|furniture|toy|animal|mammal|bird|fish|insect|reptile|dog breed|breed|species|deer|whale|horse|plant|tree|flower|shrub|herb|creature|being|monster|spirit|warship|longship|submarine|tank|train|bicycle|motorcycle|truck|bus|rocket|spacecraft|satellite|robot|camera|telephone|phone|lamp|lantern|umbrella|parasol|canopy|bag|handbag|backpack|coat|jacket|shirt|trousers|skirt|scarf|glove|sock|boot|sandal|clog|ring|necklace|bracelet|crown|mineral|gemstone|rock|metal|fungus|mushroom|fox|wolf|bear|lion|tiger|elephant|rabbit|hare|squirrel|owl|eagle|crow|swan|goose|duck|seal|otter|elk|moose|salmon|cod|herring|insect|amphibian|crustacean|marine mammal|ungulate|carnivoran|rodent|primate|cat breed|horse breed|seabird|songbird|bird of prey|conifer|grass|vine|moss|fern|cactus|legendary creature|mythical creature|supernatural being|folklore creature|dragon|troll|fairy|ghost|demon|giant|toolkit|utensil|appliance|gadget|navigational instrument|measuring instrument|musical instrument|string instrument|percussion instrument|wind instrument|drum|keyboard instrument|board game|game piece|vessel|pottery|ceramic|vase|textile|fabric|rug|carpet|blanket',
+    ko: '물건|도구|기구|장치|기계|악기|무기|칼|총|탈것|자동차|배|선박|군함|보트|신발|의상|옷|모자|장신구|시계|가구|장난감|동물|새|물고기|곤충|품종|개|식물|나무|꽃|풀|생물|존재|괴물|요정|정령|복식|관모|의복|전통 의상|갑옷|투구|도자기|자기|그릇|항아리|토기|기기|측정기|우량계|물시계|해시계|시계|기구|발명품|가마|수레|군함|전함|철갑선|우산|보석|광물|금속|타악기|현악기|관악기|건반 악기|국악기|견종|개의 품종|맹견|조류|포유류|어류|파충류|양서류|곤충류|버섯|균류|활엽수|침엽수|나무|관목|덩굴식물|국화|요괴|귀신|신수|상상의 동물|전설의 동물',
+  },
+  Food: {
+    en: 'food|dish|cuisine|meal|soup|stew|salad|sauce|bread|sweet roll|cinnamon roll|pastry|viennoiserie|cake|cookie|biscuit|pie|pudding|dessert|sweet|candy|confectionery|chocolate|cheese|sausage|dumpling|noodle|beverage|drink|wine|sparkling wine|beer|spirit drink|liquor|cocktail|tea|coffee|juice|berry|fruit|vegetable|spice|cabbage|dairy product|condiment|snack|porridge|rice dish|pasta|pizza|sandwich|burger|curry|tart|torte|bun|pancake|waffle|jam|marmalade|syrup|honey|seasoning|dip|spread|pickle|preserve|fermented food|fish dish|meat dish|street food|appetizer|side dish|staple food|flatbread|liqueur|brandy|whisky|whiskey|vodka|gin|rum|sake|mead|cider|soft drink|soda|lemonade|mulled wine|punch|smoothie|milkshake|yogurt|butter|ham|bacon|jerky|seafood|fish|shellfish|grain|cereal|nut|bean|legume|edible fruit',
+    ko: '음식|요리|찌개|국|탕|반찬|빵|과자|케이크|페이스트리|디저트|떡|술|전통주|막걸리|와인|맥주|음료|차|커피|치즈|열매|과일|채소|양념|김치|젓갈|국수|면|밥|죽|전|구이|볶음|무침|조림|찜|나물|장|간장|된장|고추장|소스|양주|소주|증류주|약주|청주|탁주|곡주|과실주|음료수|전통 음료|간식|주전부리|한과|떡류|분식|국밥|면 요리|냉면|비빔밥|불고기|삼계탕|식혜|수정과|화채|발효 식품|발효식품|장류',
+  },
+  Term: {
+    en: 'term|concept|idea|notion|theory|principle|doctrine|ideology|philosophy|religion|christianity|islam|judaism|buddhism|hinduism|denomination|movement|art movement|style|architectural style|genre|form|poetry form|technique|method|process|practice|procedure|evaluation|system|structure|institution of|law|legal term|court action|writ|tax|degree|academic degree|abbreviation|acronym|title|language|dialect|script|writing system|people|ethnic group|tribe|unit|disease|condition|emotion|feeling|field|discipline|science|branch of science|art form|sport|martial art|game type|word|phrase|expression|idiom|saying|proverb|loanword|neologism|slang|honorific|economic system|political system|economy|social class|class|caste|value|virtue|custom|tradition|etiquette|ritual|rite|sacrament|belief|faith|worldview|mythology|folklore|aesthetic|art style|music genre|literary genre|poetic form|verse form|meter|rhyme|grammar|alphabet|writing system|syllabary|script|letter|number|measure|currency|tax|policy|right|freedom|crime|punishment|sin|status|rank|office|position|qualification|diploma|certificate|exam|examination',
+    ko: '용어|개념|사상|이념|이론|원리|학파|철학|종교|교파|분파|양식|사조|장르|형식|기법|방법|과정|제도|체계|법|세금|학위|약어|줄임말|칭호|언어|방언|문자|민족|단위|질병|감정|학풍|학문|분야|체제|관점|주의|사조|무술|무예|스포츠|투기|말|낱말|단어|표현|속담|관용구|외래어|신조어|은어|높임말|계급|신분|계층|덕목|가치|풍습|풍속|관습|전통|예절|의례|의식|신앙|믿음|세계관|신화학|민속|멸칭|비칭|속칭|별칭|애칭|미학|장르|음악|국악|전통 음악|문학 형식|시가|문법|자모|글자|문자 체계|화폐|정책|권리|범죄|형벌|직위|관직|자격|시험|과거',
+  },
+};
+const words = (s) => s.split('|').sort((x, y) => y.length - x.length);
+const EN_RE = Object.entries(TYPE_WORDS).map(([type, w]) => [type, new RegExp(`\\b(?:${words(w.en).map((x) => x.replace(/ /g, '\\s+')).join('|')})(?:s|es)?\\b`, 'gi')]);
+// Capitalism, Lutheranism, Stoicism: an -ism is an idea.
+EN_RE.push(['Term', /\b(?!(?:organ|pr|mechan)isms?\b)[a-z]{3,}isms?\b/gi]);
+const KO_WORDS = Object.entries(TYPE_WORDS).flatMap(([type, w]) => words(w.ko).map((k) => [k, type])).sort((x, y) => y[0].length - x[0].length);
+// "Series of events", "Line of smartphones": the kind is the part after "of".
+const CONTAINER = /^(?:.*\s)?(series|line|type|kind|sort|genus|species|branch|form|variety|family|range|class)$/i;
+const CUT = /\s(?:in|of|from|by|for|with|between|on|at|near|that|which|who|whose|where|created|founded|located|based|used|made|held|known|consisting|containing|flavou?red|served|to)\s|[,;:]|\s[-–—]\s/i;
+
+// The kind is the last kind word of the first phrase ("Village in Norway", "American athletic equipment company").
+function enType(text) {
+  let t = text.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  for (let n = 0; n < 4; n++) {
+    const m = t.match(CUT);
+    const head = m ? t.slice(0, m.index) : t;
+    if (/^(?:form|system) of government\b/i.test(t)) return 'Term';
+    if (m && /^\s?of\s$/i.test(m[0]) && CONTAINER.test(head.trim())) { t = t.slice(m.index + m[0].length); continue; }
+    let best = null;
+    for (const [type, re] of EN_RE) for (const x of head.matchAll(re)) {
+      const end = x.index + x[0].length;
+      if (!best || end > best.end || (end === best.end && x[0].length > best.len)) best = { type, end, len: x[0].length };
+    }
+    if (best) return best.type;
+    // "1789–1799 sociopolitical change in France": a thing dated with no kind word is something that happened.
+    return /^\d{3,4}(?:s|\s?[–-]\s?\d{2,4})?\s/.test(head) ? 'Event' : '';
+  }
+  return '';
+}
+// Korean puts the kind last ("강원도에 위치한 산", "대한민국의 여자 가수이자 배우"), so only the end is read: words before it describe it,
+// and 시장 in "시장 가치를 합한 것" is not a market. A one-letter kind (산, 섬, 국) counts only as a word by itself, so 생산 is not a mountain.
+const KO_PART = /^(?:하나|일종|종류|총칭|부류|갈래)$/;
+function koType(text) {
+  const t = text.replace(/\([^)]*\)/g, ' ').split(/(?<=[.。])\s|다\.\s?/)[0];
+  // "영화, 애니메이션 감독" is one list, but in "한국 최대의 명절, 음력 8월 보름 한가위" the kind is in the first part.
+  for (const part of [t, ...t.split(/[,，;]/)]) {
+    const g = koEnd(part);
+    if (g) return g;
+  }
+  return '';
+}
+const KO_TAIL = /(?:이다|입니다|이자|이며|이고|다|은|는|이|가)$/;
+function koEnd(t) {
+  const toks = t.split(/[\s·ㆍ/]+/).map((x) => x.replace(/[.。]$/, '')).filter(Boolean);
+  // "복식의 하나", "분파 중 하나", "식물의 총칭": the kind is the word before.
+  if (toks.length > 1 && KO_PART.test(toks.at(-1).replace(KO_TAIL, ''))) {
+    toks.pop();
+    if (toks.length > 1 && /^(?:중|가운데)$/.test(toks.at(-1))) toks.pop();
+    toks[toks.length - 1] = toks.at(-1).replace(/의$/, '');
+  }
+  const last = toks.at(-1);
+  if (!last) return '';
+  const prev = toks.length > 1 ? `${toks.at(-2)} ` : '';
+  for (const w of [prev + last, prev + last.replace(KO_TAIL, '')]) {
+    const hit = KO_WORDS.find(([k]) => (k.length === 1 ? w === k || w.endsWith(` ${k}`) : w.endsWith(k)));
+    if (hit) return hit[1];
+  }
+  return '';
+}
+// The type of a topic from a short description: a Wikipedia line, or the kind the AI gave. Empty when there is no kind word,
+// since a wrong type is worse than none. A long meaning is not a description, so it is not read.
 export function guessRefType(...texts) {
-  const t = texts.filter(Boolean).join(' ').slice(0, 400);
-  if (!t) return '';
-  for (const [name, re] of TYPE_RULES) if (re.test(t)) return name;
+  for (const raw of texts) {
+    const s = String(raw || '').replace(/^[^:\n]{1,60}:\s+/, '').trim().slice(0, 300);
+    if (!s) continue;
+    const g = /[\uac00-\ud7a3]/.test(s) ? koType(s) : enType(s);
+    if (g) return g;
+  }
   return '';
 }
 
