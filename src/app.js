@@ -59,12 +59,33 @@ function view(st) {
   }
   return kept.get(st);
 }
-const written = async (st, job) => { forget(st, false); try { return await job(); } finally { forget(st, true); } };
+// A save changes one row in the kept list; dropping the list made the next read fetch and freeze every word again.
+const keyOf = (st, v) => (st === 'meta' ? v.key : v.id);
+// A read begun before the save does not have it yet, one begun after already has it: applying the change to either gives the same rows.
+async function written(st, job, change) {
+  try {
+    const r = await job();
+    const cur = KEPT.has(st) && kept.get(st);
+    if (cur) {
+      const next = cur.then((rows) => Object.freeze(change(rows)));
+      kept.set(st, next);
+      next.catch(() => { if (kept.get(st) === next) kept.delete(st); });
+    } else forget(st, false);
+    if (keptBus) keptBus.postMessage(st);
+    return r;
+  } catch (e) { forget(st, true); throw e; }
+}
+const putRow = (st, v) => (rows) => {
+  const row = deepFreeze(structuredClone(v));
+  const i = rows.findIndex((x) => keyOf(st, x) === keyOf(st, v));
+  return i < 0 ? [...rows, row] : rows.map((x, j) => (j === i ? row : x));
+};
+const dropRow = (st, k) => (rows) => rows.filter((x) => keyOf(st, x) !== k);
 const backend = {
   ...rawBackend,
   all: (st) => (KEPT.has(st) ? view(st).then((rows) => structuredClone(rows)) : rawBackend.all(st)),
-  put: async (st, v) => { const r = await (st === 'meta' && !String(v.key).startsWith('long:') ? rawBackend.put(st, v) : written(st, () => rawBackend.put(st, v))); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
-  delete: async (st, k) => { const r = await (st === 'meta' && !String(k).startsWith('long:') ? rawBackend.delete(st, k) : written(st, () => rawBackend.delete(st, k))); if (!muted) scheduleSync(); return r; },
+  put: async (st, v) => { const r = await (st === 'meta' && !String(v.key).startsWith('long:') ? rawBackend.put(st, v) : written(st, () => rawBackend.put(st, v), putRow(st, v))); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
+  delete: async (st, k) => { const r = await (st === 'meta' && !String(k).startsWith('long:') ? rawBackend.delete(st, k) : written(st, () => rawBackend.delete(st, k), dropRow(st, k))); if (!muted) scheduleSync(); return r; },
   clear: async () => { try { return await rawBackend.clear(); } finally { for (const st of [...KEPT, 'meta']) forget(st, true); } },
 };
 const store = createStore(backend);
@@ -2682,9 +2703,9 @@ async function nextCard() {
     for (const id of s.queue.slice(1, 4)) prefetchExamples(id);
   }
   if (state.session !== s) return;
-  const words = await store.words();
+  const words = await view('words');
   s.all = words;
-  const card = words.find((w) => w.id === s.queue[0]);
+  const card = structuredClone(words.find((w) => w.id === s.queue[0]));
   if (!card) { s.queue.shift(); return nextCard(); }
   if (s.mode === 'sent') return sentCard(card);
   const q = buildQuestion(card, words, pickType(card, words));

@@ -1,4 +1,4 @@
-const CACHE = 'wordbook-0.107.0';
+const CACHE = 'wordbook-0.108.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'src/app.js', 'src/srs.js', 'src/lemma.js', 'src/text.js', 'src/dict.js', 'src/quiz.js', 'src/store.js', 'src/llm.js', 'src/md.js', 'src/cands.js', 'src/speech.js', 'src/icons.js', 'src/sync.js', 'src/img.js', 'src/relay.js', 'src/offline.js', 'src/kdict.js', 'src/prc.js', 'src/pos.js', 'src/dupes.js', 'src/fullview.js', 'src/sentrev.js', 'src/ipa.js', 'src/sounds.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
