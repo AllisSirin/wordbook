@@ -39,3 +39,33 @@ export function cleanRelayUrl(v) {
   const s = String(v || '').trim();
   return /^(https:\/\/|http:\/\/localhost)[^\s]*$/.test(s) ? s : '';
 }
+
+// The standard pronunciation of a Korean word from Urimalsaem, which carries the Standard Dictionary's:
+// search finds the entry, its full view has the pronunciation. '' when the word is not there, null when it failed.
+export function parseKoPron(text) {
+  let j;
+  try { j = typeof text === 'string' ? JSON.parse(text) : text; } catch { return null; }
+  const it = arr(j && j.channel && j.channel.item)[0];
+  const wi = it && (it.wordInfo || it.word_info);
+  if (!wi) return '';
+  const ps = [...new Set(arr(wi.pronunciation_info).map((x) => clean(typeof x === 'string' ? x : x && x.pronunciation)).filter(Boolean))];
+  return ps.length ? `[${ps.join('/')}]` : '';
+}
+
+export async function koPronRelay(base, word, fetchFn = fetch) {
+  if (!base) return null;
+  const b = base.replace(/\/+$/, '');
+  try {
+    const r = await fetchFn(`${b}/?src=open&q=${encodeURIComponent(word)}`);
+    if (!r.ok) return null;
+    const items = arr(JSON.parse(await r.text())?.channel?.item);
+    const w = String(word).trim();
+    const hit = items.find((x) => clean(x.word).replace(/[\^-]/g, '') === w);
+    const code = hit && (hit.target_code || arr(hit.sense)[0]?.target_code);
+    if (!code) return '';
+    const v = await fetchFn(`${b}/?src=open&view=${encodeURIComponent(code)}`);
+    return v.ok ? parseKoPron(await v.text()) : null;
+  } catch {
+    return null;
+  }
+}

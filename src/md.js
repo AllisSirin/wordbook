@@ -15,9 +15,10 @@ export const forPaste = (prompt) => `${prompt}\n\n${PASTE_NOTE}`;
 
 // A pasted answer that still has its code block around it, maybe with a line of chatter before or after,
 // or with the block's "text" label that some chat windows copy along.
+const FENCE = /^```[\w-]*[^\S\n]*\n([\s\S]*?)\n?^```[^\S\n]*$/gm;
 export function unfence(text) {
   const t = String(text || '').replace(/\r/g, '').trim();
-  const blocks = [...t.matchAll(/^```[\w-]*[^\S\n]*\n([\s\S]*?)\n?^```[^\S\n]*$/gm)];
+  const blocks = [...t.matchAll(FENCE)];
   if (blocks.length === 1) return blocks[0][1].trim();
   if (blocks.length > 1) return t.replace(/^```[\w-]*[^\S\n]*$/gm, '').trim();
   const m = t.match(/^(text|markdown|md|plaintext)\n([\s\S]*)$/);
@@ -51,4 +52,16 @@ export function renderMd(text) {
   }
   close();
   return out.join('');
+}
+
+// For an answer already saved: the chatter around its one code block goes only when it is a line or two,
+// so an answer that merely shows a code block keeps everything around it.
+export function cleanSaved(text) {
+  const t = String(text || '').replace(/\r/g, '').trim();
+  const blocks = [...t.matchAll(FENCE)];
+  if (blocks.length === 1) {
+    const rest = (t.slice(0, blocks[0].index) + '\n' + t.slice(blocks[0].index + blocks[0][0].length)).split('\n').filter((l) => l.trim());
+    if (rest.length > 2 || rest.some((l) => l.length > 120)) return t;
+  }
+  return unfence(t);
 }

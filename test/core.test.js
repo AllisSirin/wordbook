@@ -1382,3 +1382,59 @@ describe('commons pictures', () => {
     expect(parseCommons(null)).toEqual([]);
   });
 });
+
+import { parsePron, pickIpa, etymSources, partIndex } from '../src/ipa.js';
+import { cleanSaved } from '../src/md.js';
+describe('pronunciation from Wiktionary', () => {
+  const li = (label, ipa) => `<li>${label ? `(<span>${label}</span>) ` : ''}<a>IPA</a><sup>(<a>key</a>)</sup>:&#32;<span class="IPA nowrap">${ipa}</span></li>`;
+  test('the accent set in Settings picks its line, a rhyme is not a pronunciation', () => {
+    const html = `<ul>${li('Received Pronunciation, US without the merger', '/ˈpæɹɪs/')}${li('General American', '/ˈpɛɹɪs/')}<li>Rhymes: <span class="IPA">-æɹɪs</span></li></ul>`;
+    const p = parsePron(html);
+    expect(p.ipas.map((x) => x.ipa)).toEqual(['/ˈpæɹɪs/', '/ˈpɛɹɪs/']);
+    expect(pickIpa(p.ipas, 'US')).toBe('/ˈpɛɹɪs/');
+    expect(pickIpa(p.ipas, 'UK')).toBe('/ˈpæɹɪs/');
+    expect(pickIpa([{ ipa: '/x/', label: '' }], 'UK')).toBe('/x/');
+  });
+  test('a Korean word gives its hangul reading', () => {
+    expect(parsePron('<li>IPA: <span class="IPA">[kuŋmuɭ]</span></li><tr><td>Phonetic hangul:</td><td>[<span>궁</span><span>물</span>]</td></tr>').hangul).toBe('[궁물]');
+  });
+  test('the etymology names the source language and word', () => {
+    expect(etymSources('{{bor+|en|ko|떡볶이}}')).toEqual({ loan: true, links: [{ page: '떡볶이', lang: 'Korean' }] });
+    expect(etymSources('{{etymon|en|:bor|ja:寿司}}\n{{bor+|en|ja|-}}').links[0]).toEqual({ page: '寿司', lang: 'Japanese' });
+    expect(etymSources('{{ety|en|id=surname|text=*|:bor|de:Goethe<id:surname>}}').links[0]).toEqual({ page: 'Goethe', lang: 'German' });
+    expect(etymSources('From {{bor|en|fr|Séoul}}, from {{der|en|ko|^서울}}').links.map((x) => x.page)).toEqual(['Séoul', '서울']);
+  });
+  test('a word from Latin or older English is not a loanword', () => {
+    expect(etymSources('From {{der|en|la|tenāx}}').loan).toBe(false);
+    expect(etymSources('From {{inh|en|enm|Parys}}, from {{der|en|fro|Paris}}').loan).toBe(false);
+    expect(etymSources('From {{der|en|ja|寿司}}').loan).toBe(true);
+  });
+  test('a part is found inside its own language only', () => {
+    const secs = [{ index: '1', level: '2', line: 'Translingual' }, { index: '2', level: '3', line: 'Etymology' }, { index: '7', level: '2', line: 'English' }, { index: '8', level: '3', line: 'Pronunciation' }, { index: '9', level: '3', line: 'Etymology 1' }];
+    expect(partIndex(secs, 'English', 'Etymology')).toBe('9');
+    expect(partIndex(secs, 'French', 'Pronunciation')).toBe(null);
+  });
+});
+
+describe('cleaning saved explanations', () => {
+  test('a line of chatter around the one code block goes', () => {
+    expect(cleanSaved('네, 정리했어요.\n\n```text\n**뜻**: 끈질긴\n- 예\n```\n도움이 되길.')).toBe('**뜻**: 끈질긴\n- 예');
+  });
+  test('an answer that only shows a code block keeps its text', () => {
+    const t = '이 문장은 이렇게 읽습니다.\n둘째 줄 설명.\n셋째 줄 설명.\n```\nHe ran.\n```\n끝.';
+    expect(cleanSaved(t)).toBe(t);
+  });
+  test('a clean answer is left as it is', () => {
+    expect(cleanSaved('**뜻**: x\n- y')).toBe('**뜻**: x\n- y');
+  });
+});
+
+import { parseKoPron } from '../src/relay.js';
+describe('Korean standard pronunciation', () => {
+  test('the entry view gives the pronunciation in brackets, several joined', () => {
+    expect(parseKoPron({ channel: { item: { wordInfo: { word: '국-물', pronunciation_info: '궁물', conju_info: [{ conjugation_info: { pronunciation_info: ['궁무리'] } }] } } } })).toBe('[궁물]');
+    expect(parseKoPron({ channel: { item: { wordInfo: { pronunciation_info: [{ pronunciation: '맏따' }, { pronunciation: '맛따' }] } } } })).toBe('[맏따/맛따]');
+    expect(parseKoPron({ channel: { item: { wordInfo: { word: 'x' } } } })).toBe('');
+    expect(parseKoPron('not json')).toBe(null);
+  });
+});

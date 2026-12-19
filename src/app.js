@@ -8,7 +8,8 @@ import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offlin
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice } from './speech.js';
-import { renderMd, forPaste, unfence } from './md.js';
+import { wiktPron } from './ipa.js';
+import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
@@ -819,7 +820,9 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
   dictP
     .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); paintLookup(ctx, data); } })
-    .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } });
+    .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } })
+    .then(() => (alive() && !data.phonetic ? wiktPron(phrase, { accent: state.settings.accent }) : null))
+    .then((p) => { if (p && !p.error && alive() && (p.phonetic || p.native)) { data.phonetic = data.phonetic || p.phonetic; data.phNative = p.native; paintLookup(ctx, data); } });
   const runAi = () => {
     data.aiDone = false;
     data.aiSkipped = false;
@@ -1092,7 +1095,7 @@ function buildLookupSheet(ctx, data) {
     let img = '';
     let imgFail = false;
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
-    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
+    const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: data.phonetic || '', phNative: data.phNative || null, sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
     if (img && r.word.kind === 'ref') await store.setMeta('img:' + r.word.key, img);
     let replaced = false;
     if (!r.created && data.saved && r.word.kind !== 'sent' && (data.preDone || !data.saved.meaning || data.saved.pending) && r.word.meaning !== meaning) {
@@ -1108,6 +1111,7 @@ function buildLookupSheet(ctx, data) {
     refreshKnown();
     refreshBadge();
     closeAfterSave(anchor);
+    addPron(r.word.id);
     if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350);
   };
   const sw = root.querySelector('[data-say]');
@@ -1190,7 +1194,7 @@ function paintLookup(ctx, data) {
   }
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
-  $('lk-ph').textContent = data.phonetic || '';
+  $('lk-ph').textContent = [data.phonetic, data.phNative && `${data.phNative.lang} ${data.phNative.ipa}`].filter(Boolean).join('  ·  ');
   if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched && !ctx.free) lkSetRef(true);
   $('lk-cands').innerHTML = data.cands
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
@@ -1288,6 +1292,11 @@ function editWord(w, li) {
     $('ed-word-l').firstChild.textContent = isSentW ? 'Sentence' : 'Word';
     $('ed-word').value = isSentW ? w.surface || w.word : w.word;
     $('ed-mean-l').hidden = isSentW;
+    $('ed-ph-row').hidden = isSentW;
+    $('ed-ph').value = w.phonetic || '';
+    $('ed-ph2-l').hidden = !w.phNative;
+    $('ed-ph2').value = w.phNative ? w.phNative.ipa : '';
+    $('ed-ph2-n').textContent = w.phNative ? `In ${w.phNative.lang} (${w.phNative.word})` : '';
     $('ed-sent').hidden = !isSentW;
     $('ed-focus').value = (w.focus || []).join('\n');
     $('ed-note').value = w.note || '';
@@ -1354,7 +1363,13 @@ function editWord(w, li) {
         if (d) u.drill = d; else delete u.drill;
         if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
       } else if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
-      if (!isSentW) u.meaning = nm;
+      if (!isSentW) {
+        u.meaning = nm;
+        u.phonetic = $('ed-ph').value.trim();
+        if (w.phNative) { const p2 = $('ed-ph2').value.trim(); if (p2) u.phNative = { ...w.phNative, ipa: p2 }; else delete u.phNative; }
+        // Cleared on purpose, so Fill pronunciations does not put it straight back.
+        if (!u.phonetic && w.phonetic) u.phNone = Date.now();
+      }
       if (u.meaning && u.pending) { u.pending = false; delete u.found; }
       u.book = pickerValue('ed-book') || null;
       if (u.lang !== 'ko') u.chapter = $('ed-chap').value.trim() || null;
@@ -1496,6 +1511,13 @@ async function koLookup(w) {
   box.hidden = false;
   box.innerHTML = `<div class="word">${esc(w)}</div><p class="muted">Looking up…</p>`;
   let touched = false;
+  let pron = '';
+  if (!isRef) wiktPron(w, { lang: 'ko', relay: state.settings.relay }).then((r) => {
+    if (!r || !r.phonetic || seq !== state.koSeq) return;
+    pron = r.phonetic;
+    const ph = box.querySelector('.word .ph');
+    if (ph) ph.textContent = pron;
+  });
   const paint = (got, pending) => {
   if (seq !== state.koSeq || $('ko-word').value.trim() !== w) return;
   const keep = $('ko-meaning') ? $('ko-meaning').value : '';
@@ -1507,7 +1529,7 @@ async function koLookup(w) {
   const pre = touched ? -1 : list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
-  box.innerHTML = `<div class="word">${esc(w)}${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
+  box.innerHTML = `<div class="word">${esc(w)}<span class="ph">${esc(pron)}</span>${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
@@ -1576,12 +1598,14 @@ async function koSave() {
     if (img) await store.setMeta('img:' + target.key, img);
     koFor = '';
     toast(`Saved “${target.word}”.` + (imgFail ? ' The picture could not be saved.' : ''));
+    addPron(target.id);
     return koDone();
   }
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
   const stayed = isRef && res.word.kind !== 'ref';
   toast((res.created ? `Saved “${w}”.` : res.addedMeaning ? `“${w}” was already saved. Added the new meaning.` : `“${w}” already exists.`) + (stayed ? ` It stays a word${img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
+  addPron(res.word.id);
   koDone();
 }
 
@@ -1729,7 +1753,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
+  return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
@@ -1789,8 +1813,33 @@ function paintTools(words) {
   if (!ph.hidden && !phBusy) ph.innerHTML = `<span class="muted">${noPh} word${noPh === 1 ? ' has' : 's have'} no pronunciation</span><button id="ph-fill"${navigator.onLine ? '' : ' disabled'}>Fill pronunciations</button>`;
 }
 const PH_RETRY = 30 * 864e5;
+// English words and topics want their phonetic symbols (a topic also its own language's); a Korean word
+// its hangul reading when that differs from the spelling. A try that found nothing waits a month.
 function needsPhonetic(w) {
-  return w.lang === 'en' && !w.phonetic && !w.pending && w.kind !== 'sent' && w.kind !== 'ref' && !(w.phNone && Date.now() - w.phNone < PH_RETRY);
+  if (w.pending || w.kind === 'sent' || (w.phNone && Date.now() - w.phNone < PH_RETRY)) return false;
+  if (w.lang === 'ko') return w.kind !== 'ref' && (!w.phonetic || (!!state.settings.relay && !w.phDict));
+  return !w.phonetic || (w.kind === 'ref' && !w.phNative);
+}
+
+// The pronunciation is filled in after saving, so saving never waits on Wiktionary.
+async function addPron(id) {
+  if (!navigator.onLine) return;
+  const w = (await store.words()).find((x) => x.id === id);
+  if (!w || !needsPhonetic(w)) return;
+  const r = await wiktPron(w.surface || w.word, { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
+  if (!r || r.error) return;
+  const cur = (await store.words()).find((x) => x.id === id);
+  if (cur && takePron(cur, r)) { await store.updateWord(cur); if (!$('tab-words').hidden) renderWords(); }
+}
+
+function takePron(w, r) {
+  let got = false;
+  // The dictionary's standard pronunciation replaces one taken from Wiktionary before.
+  if (r.src === 'dict' && r.phonetic) { got = r.phonetic !== w.phonetic || !w.phDict; w.phonetic = r.phonetic; w.phDict = true; }
+  else if (r.phonetic && !w.phonetic) { w.phonetic = r.phonetic; got = true; }
+  if (r.native && !w.phNative) { w.phNative = r.native; got = true; }
+  if (got) delete w.phNone; else w.phNone = Date.now();
+  return got;
 }
 $('w-tidy').addEventListener('click', async (e) => {
   if (!e.target.closest('#tidy-run')) return;
@@ -1810,17 +1859,19 @@ $('w-ph').addEventListener('click', async (e) => {
     $('w-ph').innerHTML = `<span class="muted">Looking up pronunciations… ${i} / ${todo.length}</span>`;
     i++;
     if (!navigator.onLine) break;
-    let r = await lookupEnglish(w.word, fetch, { google: false }).catch(() => null);
-    if (!(r && r.ok && r.phonetic) && !/\s/.test(w.word)) r = await lookupEnglish(w.word, fetch, { google: false, dict: false }).catch(() => r);
+    let r = null;
+    if (w.lang === 'en' && w.kind !== 'ref' && !w.phonetic) {
+      r = await lookupEnglish(w.word, fetch, { google: false }).catch(() => null);
+      if (!(r && r.ok && r.phonetic) && !/\s/.test(w.word)) r = await lookupEnglish(w.word, fetch, { google: false, dict: false }).catch(() => r);
+      if (r && r.error === 'network') { if (++fails >= 3) break; continue; }
+    }
+    const k = r && r.ok && r.phonetic ? null : await wiktPron(w.surface || w.word, { lang: w.lang, accent: state.settings.accent, topic: w.kind === 'ref', relay: state.settings.relay });
+    if (k && k.error) { if (++fails >= 3) break; await new Promise((ok) => setTimeout(ok, 3000)); continue; }
     const cur = (await store.words()).find((x) => x.id === w.id);
     if (!cur) continue;
-    if (r && r.ok && r.phonetic) {
-      cur.phonetic = r.phonetic;
-      if (!cur.pos) cur.pos = normPos(r.senses && r.senses[0] && r.senses[0].pos);
-      delete cur.phNone;
-      got++;
-      fails = 0;
-    } else if (r && r.error === 'network') { if (++fails >= 3) break; continue; } else cur.phNone = Date.now();
+    if (r && r.ok && r.phonetic && !cur.pos) cur.pos = normPos(r.senses && r.senses[0] && r.senses[0].pos);
+    if (takePron(cur, { phonetic: (r && r.ok && r.phonetic) || (k && k.phonetic) || '', native: k && k.native, src: k && k.src })) got++;
+    fails = 0;
     await store.updateWord(cur);
     await new Promise((ok) => setTimeout(ok, 500));
   }
@@ -2012,6 +2063,7 @@ $('w-list').addEventListener('click', async (e) => {
   if (btn.dataset.act === 'renew') {
     if (!navigator.onLine) return toast('You are offline. Try again when you are connected.');
     btn.disabled = true;
+    if (w.lang === 'ko' && w.kind !== 'ref' && state.settings.relay) { delete w.phNone; await store.updateWord({ ...w, phDict: false }); await addPron(w.id); Object.assign(w, (await store.words()).find((x) => x.id === w.id)); }
     const had = w.found;
     const ok = await fillFound(w);
     if (!ok) { if (had) w.found = had; toast('Nothing new found. Try the Naver button.'); return renderWords(); }
@@ -2548,6 +2600,17 @@ window.addEventListener('offline', paintOnline);
 paintOnline();
 
 /* ---------- boot ---------- */
+// Answers pasted before the paste box cleaned them still carry their code block or a line of chatter.
+// The text before cleaning is kept on this device in case something was taken that should not have been.
+async function cleanDrills() {
+  const todo = (await store.words()).filter((w) => w.drill && cleanSaved(w.drill) && cleanSaved(w.drill) !== w.drill.trim());
+  if (!todo.length) return;
+  const was = await store.getMeta('drill-before-clean', {});
+  for (const w of todo) was[w.id] = w.drill;
+  await store.setMeta('drill-before-clean', was);
+  for (const w of todo) { w.drill = cleanSaved(w.drill); await store.updateWord(w); }
+}
+
 (async function boot() {
   const saved = await store.getMeta('settings', null);
   if (saved) Object.assign(state.settings, saved);
@@ -2561,6 +2624,7 @@ paintOnline();
   $('set-bkey').value = state.settings.backupKey || '';
   $('set-model').value = state.settings.model || '';
   $('set-model').placeholder = DEFAULT_MODEL;
+  await cleanDrills();
   await refreshSaved();
   renderTextList();
   refreshBadge();

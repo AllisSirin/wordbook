@@ -2,8 +2,8 @@
 // Secrets (Settings > Variables and Secrets): STDICT_KEY, OPENDICT_KEY. Either one may be left out.
 const ALLOW = ['https://allissirin.github.io', 'http://localhost:5290', 'http://localhost:5183'];
 const UP = {
-  std: { url: 'https://kdict.korean.go.kr/standard/api/search.do', key: 'STDICT_KEY' },
-  open: { url: 'https://opendict.korean.go.kr/api/search', key: 'OPENDICT_KEY' },
+  std: { url: 'https://kdict.korean.go.kr/standard/api/search.do', view: 'https://kdict.korean.go.kr/standard/api/view.do', method: 'TARGET_CODE', key: 'STDICT_KEY' },
+  open: { url: 'https://opendict.korean.go.kr/api/search', view: 'https://opendict.korean.go.kr/api/view', method: 'target_code', key: 'OPENDICT_KEY' },
 };
 
 export default {
@@ -21,17 +21,22 @@ export default {
     const u = new URL(req.url);
     const q = (u.searchParams.get('q') || '').trim();
     const src = UP[u.searchParams.get('src')];
-    if (!q || q.length > 40 || !src) return new Response('bad request', { status: 400, headers: cors });
+    // view=<target_code> asks for one entry in full, which is where the standard pronunciation is.
+    const view = u.searchParams.get('view') || '';
+    if (view && !/^\d{1,10}$/.test(view)) return new Response('bad request', { status: 400, headers: cors });
+    if ((!q && !view) || q.length > 40 || !src) return new Response('bad request', { status: 400, headers: cors });
     const key = env[src.key];
     if (!key) return new Response('{"error":"not configured"}', { status: 501, headers: { ...cors, 'Content-Type': 'application/json' } });
 
     const cache = caches.default;
-    const ck = new Request(`https://relay.invalid/${u.searchParams.get('src')}/${encodeURIComponent(q)}`);
+    const ck = new Request(`https://relay.invalid/${u.searchParams.get('src')}/${view ? 'v' + view : encodeURIComponent(q)}`);
     const fresh = u.searchParams.has('fresh');
     const hit = fresh ? null : await cache.match(ck);
     if (hit) return new Response(hit.body, { status: hit.status, headers: { ...Object.fromEntries(hit.headers), ...cors } });
 
-    const url = `${src.url}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&req_type=json&num=10`;
+    const url = view
+      ? `${src.view}?key=${encodeURIComponent(key)}&method=${src.method}&q=${view}&target_code=${view}&req_type=json`
+      : `${src.url}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&req_type=json&num=10`;
     let r, body;
     try { r = await fetch(url, { redirect: 'follow' }); body = await r.text(); }
     catch { return new Response(JSON.stringify({ error: 'dictionary unreachable' }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } }); }
