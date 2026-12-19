@@ -1104,6 +1104,15 @@ describe('speech on phones', () => {
     expect(failed).toBe('not-allowed');
     delete globalThis.speechSynthesis; delete globalThis.SpeechSynthesisUtterance;
   });
+  test('the word list does not ask the browser for its voices once per word', async () => {
+    const { hasVoice } = await import('../src/speech.js');
+    let asked = 0;
+    globalThis.SpeechSynthesisUtterance = class {};
+    globalThis.speechSynthesis = { getVoices: () => { asked++; return [{ name: 'K', lang: 'ko-KR', localService: true }]; } };
+    for (let i = 0; i < 300; i++) { expect(hasVoice('ko')).toBe(true); expect(hasVoice('en')).toBe(false); }
+    expect(asked).toBeLessThanOrEqual(1);
+    delete globalThis.speechSynthesis; delete globalThis.SpeechSynthesisUtterance;
+  });
 });
 
 describe('saved sentences', () => {

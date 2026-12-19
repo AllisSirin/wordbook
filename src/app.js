@@ -156,7 +156,7 @@ function showTab(name) {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   closeSheet();
   const jobs = [];
-  if (name === 'words' || name === 'settings') jobs.push(renderWords());
+  if (name === 'words') jobs.push(renderWords());
   if (name === 'review') jobs.push(renderReviewHome());
   if (name === 'ko') jobs.push(renderKoRecent());
   if (name === 'read') jobs.push(renderTextList());

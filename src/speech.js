@@ -50,14 +50,18 @@ export function speechLang(lang, accent = 'US') {
 }
 
 // Without a voice for the language the browser reads it with another one, so the button is better left out.
+// Asked once per word in the list: each getVoices() call makes Edge build its hundreds of voices again, so the list kept here is used.
 const voiceFor = new Map();
+let lastLook = 0;
 export function hasVoice(lang) {
   if (!canSpeak()) return false;
-  const vs = speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached;
-  if (!vs.length) return true;
-  const k = lang + ':' + vs.length;
-  if (!voiceFor.has(k)) voiceFor.set(k, !!pickVoice(vs, lang));
-  return voiceFor.get(k);
+  if (!cached.length && Date.now() - lastLook > 2000) {
+    lastLook = Date.now();
+    try { cached = speechSynthesis.getVoices() || []; } catch {}
+  }
+  if (!cached.length) return true;
+  if (!voiceFor.has(lang)) voiceFor.set(lang, !!pickVoice(cached, lang));
+  return voiceFor.get(lang);
 }
 
 export function canSpeak() {
