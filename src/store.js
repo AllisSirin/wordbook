@@ -70,6 +70,7 @@ export function wordKey(lang, word) {
 
 // `word` is kept in lower case so a word is found however it was written; this gives back the capitals that belong to it.
 const NAMED = new Set(['Person', 'Place', 'Organization', 'Event', 'Work']);
+const onlyWord = (text, s) => !/\s/.test(s) && String(text).replace(/[^\p{L}\p{N}]/gu, '') === s.replace(/[^\p{L}\p{N}]/gu, '');
 const startsSentence = (before) => /(^|[.!?…])[\s"“”‘’'(\[—–-]*$/u.test(before);
 const capsMidSentence = (text, s) => {
   const re = new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu');
@@ -82,7 +83,7 @@ export function shownWord(w) {
   if (!s || s === w.word || s.toLowerCase() !== w.word) return w.word;
   if (w.cased || /\p{Lu}/u.test(s.slice(1)) || (w.kind === 'ref' && NAMED.has(w.rtype))) return s;
   const texts = [w.sentence, ...(w.sentences || []).map((x) => x.text)].filter(Boolean);
-  return !texts.length || texts.some((t) => capsMidSentence(t, s)) ? s : w.word;
+  return !texts.length || texts.some((t) => onlyWord(t, s) || capsMidSentence(t, s)) ? s : w.word;
 }
 
 const ts = (r) => (r && (r.updatedAt || r.createdAt)) || 0;

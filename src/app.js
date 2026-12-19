@@ -1185,13 +1185,15 @@ function buildLookupSheet(ctx, data) {
     // Topic picked by hand turns a saved word into a topic; picked by itself from the meanings it does not.
     return { rtype: $('lk-rtype').value, typePicked: true, ctx: '', url: u ? u.url : '', review: $('lk-review').checked, pending: false, ...(data.kindTouched ? {} : { keepKind: true }) };
   };
+  // A topic written with a capital is a name or an abbreviation, and its dictionary base form is another word (Hons is not hon).
+  const nameAsTyped = (p) => lkRef() && /\p{Lu}/u.test(p);
   const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
-    const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
+    const base = same ? same.word : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
     const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.');
   };
@@ -1199,7 +1201,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
     const anchor = firstVisible();
@@ -2600,7 +2602,7 @@ $('x-file').onchange = async () => {
   try {
     const r = await store.importJson(await f.text());
     toast(`${r.added} imported, ${r.skipped} skipped${r.texts ? `, ${r.texts} text${r.texts === 1 ? '' : 's'} restored` : ''}.`);
-    await renameTypes();
+    await upgradeOld();
     await refreshSaved();
     renderWords();
     refreshBadge();
@@ -2910,7 +2912,8 @@ async function nextCard() {
   } else {
     const submit = () => { const v = $('r-input').value; if (v.trim()) reveal(isCorrect(q, v), v); };
     $('r-ok').onclick = submit;
-    $('r-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
+    // Without preventDefault the same Enter press also clicks the grade button that reveal() focuses, skipping the answer.
+    $('r-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
     $('r-input').focus();
   }
 }
@@ -3067,7 +3070,7 @@ async function syncNow({ quiet = true } = {}) {
     if (r.pulled) {
       await moveLong();
       await foldCtx();
-      await renameTypes();
+      await upgradeOld();
       await refreshSaved();
       refreshBadge();
       if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
@@ -3187,13 +3190,28 @@ async function foldCtx() {
     await store.updateWord(w);
   }
 }
-// Brand, Style and Other were folded into the eight types in 0.112.0.
-async function renameTypes() {
-  const todo = (await view('words')).filter((w) => w.rtype && Object.hasOwn(OLD_REF_TYPES, w.rtype));
-  for (const w0 of todo) {
+// 0.112.0 folded Brand, Style and Other into the eight types.
+// 0.114.0 stopped cutting a capitalised topic to a dictionary base form, so Hons saved as "hon" goes back to "hons".
+async function upgradeOld() {
+  for (const w0 of (await view('words')).filter((w) => w.rtype && Object.hasOwn(OLD_REF_TYPES, w.rtype))) {
     const w = await store.withLong(w0);
     w.rtype = OLD_REF_TYPES[w.rtype];
     await store.updateWord(w);
+  }
+  const all = await view('words');
+  const keys = new Set(all.map((w) => w.key));
+  const cut = all.filter((w) => w.lang === 'en' && w.kind === 'ref' && /\p{Lu}/u.test(w.surface || '') && w.surface.toLowerCase().trim() !== w.word && !keys.has(wordKey('en', w.surface)));
+  for (const w0 of cut) {
+    const w = await store.withLong(w0);
+    const oldKey = w.key;
+    const img = await store.getMeta('img:' + oldKey, '');
+    w.word = w.surface.toLowerCase().trim();
+    w.key = wordKey('en', w.word);
+    if (w.phFor === w0.word) { w.phonetic = ''; for (const f of ['phFor', 'phDict', 'phNone']) delete w[f]; }
+    await store.updateWord(w);
+    if (img) { await store.setMeta('img:' + w.key, img); await store.backend.delete('meta', 'img:' + oldKey); }
+    await store.tombstone('w:' + oldKey);
+    addPron(w.id);
   }
 }
 
@@ -3214,7 +3232,7 @@ async function renameTypes() {
   await cleanDrills();
   await moveLong();
   await foldCtx();
-  await renameTypes();
+  await upgradeOld();
   await refreshSaved();
   renderTextList();
   refreshBadge();

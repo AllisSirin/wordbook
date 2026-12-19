@@ -1873,6 +1873,11 @@ describe('saved words keep their own capitals', () => {
     expect(shownWord({ lang: 'ko', word: '사과', surface: '사과', meaning: 'apple' })).toBe('사과');
     expect(shownWord(en('apple', '', {}))).toBe('apple');
   });
+  test('a word standing alone on its line keeps its capital, a longer line starting with it does not', () => {
+    expect(shownWord(en('hons', 'Hons', { kind: 'ref', sentence: 'Hons.' }))).toBe('Hons');
+    expect(shownWord(en('peer review', 'Peer review', { kind: 'ref', sentence: 'Peer review?”' }))).toBe('peer review');
+    expect(shownWord(en('hearth', 'Hearth', { sentence: 'Hearth fires burned.' }))).toBe('hearth');
+  });
   test('a saved sentence is shown as written', () => {
     expect(shownWord(en('i suppose so.', 'I suppose so.', { kind: 'sent' }))).toBe('I suppose so.');
   });
