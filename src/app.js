@@ -1078,6 +1078,8 @@ function buildLookupSheet(ctx, data) {
     data.kindTouched = true;
     lkSetRef(b.dataset.k === 'ref');
     paintLookup(ctx, data);
+    // As in the Look up tab, a topic brings its Wikipedia pages, with their pictures.
+    if (lkRef() && !data.refsDone && navigator.onLine) runRef({ ai: false }).then(() => { if (live() && $('btn-ref')) $('btn-ref').disabled = false; });
   });
   $('lk-cands').addEventListener('change', (e) => {
     const c = e.target.closest('input[type=checkbox]');
@@ -1202,6 +1204,7 @@ function lkSetRef(on) {
 function paintLookup(ctx, data) {
   if (!$('lk-cands')) return;
   data.cands = buildCandidates(data);
+  if (lkRef()) data.cands.sort((a, b) => (b.pos === 'reference' && !!b.url) - (a.pos === 'reference' && !!a.url));
   if (data.saved && !data.saved.pending && data.saved.meaning && !data.preDone && data.dictDone && data.aiDone) {
     let rest = data.saved.meaning;
     data.picked = [];
@@ -1216,7 +1219,7 @@ function paintLookup(ctx, data) {
   $('lk-ph').textContent = [data.phonetic, data.phNative && `${data.phNative.lang} ${data.phNative.ipa}`].filter(Boolean).join('  ·  ');
   if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched && !ctx.free) lkSetRef(true);
   $('lk-cands').innerHTML = data.cands
-    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
+    .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${lkRef() && c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
