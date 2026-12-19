@@ -1074,7 +1074,8 @@ function buildLookupSheet(ctx, data) {
   });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
-    return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false };
+    // Topic picked by hand turns a saved word into a topic; picked by itself from the meanings it does not.
+    return { rtype: guessRefType(data.refAi?.type, ...chosen, data.refAi?.what), ctx: '', url: u ? u.url : '', review: false, pending: false, ...(data.kindTouched ? {} : { keepKind: true }) };
   };
   const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };

@@ -1579,6 +1579,13 @@ describe('saving a saved word again as a topic', () => {
     expect(r.word.sentences).toHaveLength(1);
     expect((await s.saveWord({ lang: 'en', word: 'hogsmeade', meaning: '마을', ref: { rtype: 'Place' } })).madeRef).toBe(false);
   });
+  test('a topic picked by itself from the meanings leaves a saved word a word', async () => {
+    const s = createStore(memoryBackend());
+    await s.saveWord({ lang: 'en', word: 'offhand', meaning: 'careless' });
+    const r = await s.saveWord({ lang: 'en', word: 'offhand', meaning: 'careless', ref: { rtype: 'Place', keepKind: true } });
+    expect(r.madeRef).toBe(false);
+    expect(r.word.kind).toBeUndefined();
+  });
   test('a sentence or a look-up-later save does not make a topic', async () => {
     const s = createStore(memoryBackend());
     await s.saveWord({ lang: 'ko', word: '사과', meaning: 'apple' });

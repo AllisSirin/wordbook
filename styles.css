@@ -271,6 +271,7 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 #edit-form .ed-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 #edit-form .ed-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 16px; color: var(--fg); overflow-wrap: anywhere; }
 #edit-form .ed-btns { flex: none; display: flex; gap: 8px; }
+#edit-form > #ed-kind { flex: none; margin: 10px 12px 0; }
 #edit-form .ed-body { display: grid; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
 #edit-form label:not(.chk) { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
 #edit-form input:not([type=checkbox]), #edit-form textarea, #edit-form select { width: 100%; margin: 0; font-weight: 400; }

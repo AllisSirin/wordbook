@@ -84,7 +84,7 @@ export function createStore(backend, now = () => Date.now()) {
         };
         if (existing.pending && meaning) { merged.pending = false; delete merged.found; }
         // Saved again as a topic, a saved word becomes one: the choice made now is the newer one.
-        const madeRef = !!ref && existing.kind !== 'ref' && existing.kind !== 'sent' && !ref.sent && !ref.plain;
+        const madeRef = !!ref && existing.kind !== 'ref' && existing.kind !== 'sent' && !ref.sent && !ref.plain && !ref.keepKind;
         if (madeRef) { merged.kind = 'ref'; merged.rtype = ''; merged.ctx = ''; merged.url = ''; merged.review = false; }
         if (merged.kind === 'ref' && ref && !ref.sent && !ref.plain) {
           if (meaning) merged.pending = false;
