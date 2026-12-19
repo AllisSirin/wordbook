@@ -2,8 +2,8 @@ import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
 import { candidates } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
-import { parseCommons } from '../src/dict.js';
-import { findDupes, sameWordIn } from '../src/dupes.js';
+import { parseCommons, parseDatamuse } from '../src/dict.js';
+import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
@@ -611,6 +611,26 @@ describe('book and chapter', () => {
     const r = await s.saveWord({ lang: 'en', word: 'sand', meaning: 'x', sentence: 'Sand.', textId: t.id, textTitle: 'Ch 1', book: 'Dune' });
     expect(r.word.book).toBe('Dune');
     expect(r.word.chapter).toBe('Ch 1');
+  });
+});
+
+describe('similar words', () => {
+  test('the dictionary synonyms come once, without the word itself', () => {
+    const r = parseEnglish([{ word: 'happy', meanings: [{ partOfSpeech: 'adjective', synonyms: ['glad', 'Content'], definitions: [{ definition: 'feeling joy', synonyms: ['glad', 'happy', 'merry'] }] }] }]);
+    expect(r.syns).toEqual(['glad', 'content', 'merry']);
+    expect(parseEnglish([{ word: 'x', meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'd' }] }] }]).syns).toBeUndefined();
+  });
+  test('Datamuse answers drop the word asked', () => {
+    expect(parseDatamuse([{ word: 'glad' }, { word: 'Happy' }, { word: 'merry' }], 'happy')).toEqual(['glad', 'merry']);
+    const big = [{ word: 'adult', tags: ['syn', 'f:20'] }, { word: 'large', tags: ['syn', 'f:300'] }, { word: 'blown up', tags: ['syn', 'f:900'] }, { word: 'huge', tags: ['f:90'] }];
+    expect(parseDatamuse(big, 'big')).toEqual(['huge', 'large', 'adult']);
+    expect(parseDatamuse(null, 'happy')).toEqual([]);
+  });
+  test('saved words in the synonyms come first, then the ones sharing a meaning', () => {
+    const W = (id, word, meaning, o = {}) => ({ id, word, lang: 'en', meaning, ...o });
+    const all = [W(2, 'glad', 'adj. 기쁜, 반가운'), W(3, 'cheerful', '쾌활한'), W(4, 'sad', '슬픈'), W(5, 'joy', '기쁨', { kind: 'sent' }), W(6, 'merry', '', { pending: true }), W(7, '기쁘다', '기쁜 마음이 들다', { lang: 'ko' })];
+    const r = similarSaved(W(1, 'happy', 'adj. 행복한, 기쁜'), all, ['cheerful', 'merry']);
+    expect(r.map((x) => [x.word.word, x.syn, x.shared])).toEqual([['cheerful', true, []], ['glad', false, ['기쁜']]]);
   });
 });
 

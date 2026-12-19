@@ -1,11 +1,11 @@
 import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
-import { sameWordIn, findDupes, hasOwnMeaning, pairKey } from './dupes.js';
+import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
-import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, listVoices } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
@@ -835,6 +835,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
     if (alive()) paintLookup(ctx, data);
   })();
   const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
+  if (!multi) dictP.catch(() => null).then((r) => synonymsOf((r && r.word) || phrase, (r && r.syns) || [])).then((list) => { if (alive()) { data.sim = list; paintSim(data); } });
   dictP
     .then((r) => { if (alive()) { Object.assign(data, r, { dictDone: true }); if (data.phonetic) data.phFor = String(data.word || phrase).toLowerCase(); paintLookup(ctx, data); } })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } })
@@ -1055,6 +1056,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
+    <div id="lk-sim" class="sim" hidden></div>
     ${ctx.free ? '' : picField('lk')}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <p id="lk-status" class="muted"></p>
@@ -1090,6 +1092,7 @@ function buildLookupSheet(ctx, data) {
     if (onlyRef && !data.kindTouched && !ctx.free) lkSetRef(true);
     lkPaintPic(data);
   });
+  $('lk-sim').addEventListener('click', (e) => { const b = e.target.closest('[data-sim]'); if (b) openSimilar(b.dataset.sim); });
   // Until one is picked here, the topic keeps the picture of the page ticked above.
   if ($('lk-pic')) data.paintPic = wirePicField('lk', { query: () => phrase, set: (d) => { data.pic = d; } });
   const refOf = (chosen) => {
@@ -1200,6 +1203,50 @@ function paintFull(full) {
   };
 }
 
+// Words of like meaning from Datamuse. The dictionary's own list is odd senses first ("nicked, pinched" for walk), so it only tops up.
+async function synonymsOf(word, given = []) {
+  const got = await lookupSimilar(word);
+  if (got.length < 4) got.push(...given);
+  const own = String(word).toLowerCase();
+  return [...new Set(got)].filter((s) => s !== own);
+}
+const simChips = (list, saved) => list.map((s) => `<button type="button" class="chip" data-sim="${esc(s)}"${saved.has(s) ? ' title="Saved"' : ''}>${saved.has(s) ? ic('check', 14) : ''}${esc(s)}</button>`).join('');
+const openSimilar = (s) => resolveRef({ lang: 'en', word: s, surface: s });
+function paintSim(data) {
+  const box = $('lk-sim');
+  if (!box) return;
+  box.hidden = lkRef() || !(data.sim && data.sim.length);
+  if (!box.hidden) box.innerHTML = '<span class="muted">Similar</span>' + simChips(data.sim.slice(0, 12), state.savedEn);
+}
+async function showSimilar(li, w) {
+  const box = document.createElement('div');
+  box.className = 'simbox';
+  box.innerHTML = '<div class="s">Looking for similar words…</div>';
+  li.querySelector('.wf').before(box);
+  const all = await store.words();
+  let syns = [];
+  if (w.lang === 'en' && w.kind !== 'ref') { const r = await lookup(w.word, 'en').catch(() => null); syns = await synonymsOf(w.word, (r && r.syns) || []); }
+  const near = similarSaved(w, all, syns);
+  const savedEn = new Set(all.filter((x) => x.lang === 'en').map((x) => x.word));
+  const fresh = syns.filter((s) => !savedEn.has(s)).slice(0, 12);
+  box.innerHTML = (near.length ? `<div class="s">Saved</div><div class="sim">${near.map((n) => `<button type="button" class="chip" data-simid="${esc(n.word.id)}" title="${esc(n.word.meaning || '')}">${esc(n.word.word)}${n.shared.length ? ` <span class="muted">${esc(n.shared.slice(0, 2).join(', '))}</span>` : ''}</button>`).join('')}</div>` : '<div class="s">No similar saved words.</div>')
+    + (fresh.length ? `<div class="s">Not saved yet</div><div class="sim">${simChips(fresh, savedEn)}</div>` : '');
+}
+async function gotoSaved(id) {
+  let li = $('w-list').querySelector(`li[data-id="${CSS.escape(id)}"]`);
+  if (!li) {
+    const x = (await store.words()).find((y) => y.id === id);
+    if (!x) return;
+    $('w-search').value = x.word;
+    await renderWords();
+    li = $('w-list').querySelector(`li[data-id="${CSS.escape(id)}"]`);
+  }
+  if (!li) return;
+  li.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  li.classList.add('hl');
+  setTimeout(() => li.classList.remove('hl'), 1600);
+}
+
 // The picture box of the edit window, offered wherever a topic is saved.
 function picField(id) {
   return `<div class="fl picf" id="${id}-pic">Picture
@@ -1264,6 +1311,7 @@ function paintLookup(ctx, data) {
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${lkRef() && c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
   lkPaintPic(data);
+  paintSim(data);
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
   if (!data.aiDone) wait.push('Writing the meaning in context');
@@ -1809,6 +1857,7 @@ const wordLi = (w) => {
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
+    sent || w.pending ? '' : iconBtn('similar', 'Similar words', 'data-act="sim"', 'sm'),
     sent ? iconBtn('sparkle', w.drill ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
@@ -2109,11 +2158,14 @@ $('w-kind').addEventListener('change', renderWords);
 $('w-book').addEventListener('change', () => { $('w-chap').value = '*'; renderWords(); });
 $('w-chap').addEventListener('change', renderWords);
 $('w-list').addEventListener('click', async (e) => {
+  const sim = e.target.closest('[data-sim],[data-simid]');
+  if (sim) return sim.dataset.sim ? openSimilar(sim.dataset.sim) : gotoSaved(sim.dataset.simid);
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
+  if (btn.dataset.act === 'sim') { const li = btn.closest('li'); const open = li.querySelector('.simbox'); btn.setAttribute('aria-expanded', String(!open)); return open ? open.remove() : showSimilar(li, w); }
   if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill' || btn.dataset.act === 'dq') {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');

@@ -79,3 +79,20 @@ export function findDupes(words, ok = new Set()) {
       return { ...p, differ: same === null ? mayOwnMeaning(p.drop.word) : !same };
     });
 }
+
+// The keys a meaning is compared by, each with the piece it came from: Korean pieces by their stem, so "기쁜" and "기쁜 마음" do not meet but "기쁘다" and "기쁘고" do.
+const meaningKeys = (m) => pieces(m).map((p) => [/[\uac00-\ud7a3]/.test(p) ? stem(p) : p, p]).filter(([k]) => k.length >= 2);
+
+// Saved words close in meaning to `w`: the ones in its list of synonyms first, then the ones sharing a meaning ("glad" and "happy" both 기쁜).
+export function similarSaved(w, words, syns = []) {
+  const own = new Set(meaningKeys(w.meaning).map(([k]) => k));
+  const syn = new Set(syns.map((s) => String(s).toLowerCase()));
+  const out = [];
+  for (const x of words) {
+    if (x.id === w.id || x.kind === 'sent' || x.pending || (x.lang === w.lang && x.word === w.word)) continue;
+    const bySyn = x.lang === 'en' && x.kind !== 'ref' && syn.has(x.word);
+    const shared = [...new Set(meaningKeys(x.meaning).filter(([k]) => own.has(k)).map(([, p]) => p))];
+    if (bySyn || shared.length) out.push({ word: x, syn: bySyn, shared });
+  }
+  return out.sort((a, b) => b.syn - a.syn || b.shared.length - a.shared.length).slice(0, 8);
+}

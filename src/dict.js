@@ -60,10 +60,13 @@ export function parseEnglish(json) {
     '';
   const audio = (entry.phonetics || []).map((p) => p.audio).find(Boolean) || '';
   const senses = [];
+  const syns = [];
   for (const e of json) {
     for (const m of e.meanings || []) {
+      syns.push(...(m.synonyms || []));
       for (const d of m.definitions || []) {
         if (d.definition) senses.push({ pos: m.partOfSpeech || '', def: d.definition, example: d.example || '' });
+        syns.push(...(d.synonyms || []));
       }
     }
   }
@@ -74,7 +77,9 @@ export function parseEnglish(json) {
     for (const m of e.meanings || []) { const k = normPos(m.partOfSpeech); if (k) pos[k] = (pos[k] || 0) + (m.definitions || []).length; }
     return { ipa: e.phonetic || (e.phonetics || []).map((p) => p.text).find(Boolean) || '', pos };
   }).filter((p) => p.ipa);
-  return { word: entry.word, phonetic: phon, audio, senses, ...(new Set(prons.map((p) => p.ipa)).size > 1 ? { prons } : {}) };
+  const own = String(entry.word || '').toLowerCase();
+  const synList = [...new Set(syns.map((s) => String(s).toLowerCase().trim()))].filter((s) => s && s !== own).slice(0, 12);
+  return { word: entry.word, phonetic: phon, audio, senses, ...(synList.length ? { syns: synList } : {}), ...(new Set(prons.map((p) => p.ipa)).size > 1 ? { prons } : {}) };
 }
 
 // The entry with the most senses in the saved word's part of speech: lead as a verb is mostly "go first".
@@ -413,6 +418,35 @@ export async function searchCommons(q, fetchFn = fetch) {
 }
 export function imgSearchUrl(q) { return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`; }
 export function refSearchUrl(q) { return `https://www.google.com/search?q=${encodeURIComponent(q)}`; }
+
+// Datamuse lists its thesaurus synonyms in alphabetical order ("adult, ample" for big) ahead of the ones ranked by closeness.
+// The ranked ones come first; the thesaurus ones follow, the most common first.
+export function parseDatamuse(j, word) {
+  const own = String(word || '').toLowerCase();
+  const list = (Array.isArray(j) ? j : []).filter((x) => x && x.word);
+  const isSyn = (x) => (x.tags || []).includes('syn');
+  const freq = (x) => Number(((x.tags || []).find((t) => t.startsWith('f:')) || 'f:0').slice(2)) || 0;
+  const ranked = list.filter((x) => !isSyn(x)).slice(0, 10);
+  const syn = list.filter((x) => isSyn(x) && !/\s/.test(x.word)).sort((a, b) => freq(b) - freq(a));
+  return [...new Set([...ranked, ...syn].map((x) => String(x.word).toLowerCase()))].filter((s) => s !== own).slice(0, 40);
+}
+// Words of like meaning from Datamuse. Remembered on this device for 30 days.
+export async function lookupSimilar(raw, fetchFn = fetch, opts = {}) {
+  const q = String(raw || '').toLowerCase().trim();
+  if (!/^[a-z][a-z'-]*( [a-z'-]+){0,2}$/.test(q)) return [];
+  const real = useCache(fetchFn, opts);
+  const ck = 'sim:ml:' + q;
+  const hit = real ? await cget(ck) : null;
+  if (hit && Date.now() - hit.t < REF_TTL) return hit.v;
+  if (real && isOffline()) return hit ? hit.v : [];
+  try {
+    const res = await fetchFn(`https://api.datamuse.com/words?ml=${encodeURIComponent(q)}&max=100&md=f`, withTimeout(8000));
+    if (!res.ok) return hit ? hit.v : [];
+    const out = parseDatamuse(await res.json(), q);
+    if (real) await cset(ck, out);
+    return out;
+  } catch { return hit ? hit.v : []; }
+}
 
 // One request per language, tried in order; the next language is only asked when the first finds nothing.
 // Answers are remembered on this device for 30 days, and a rate-limit answer pauses all requests for a minute.
