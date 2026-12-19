@@ -2646,10 +2646,21 @@ async function ensureExamples(card) {
       try { const t = await aiExample(state.settings, { word: card.word, meaning: card.meaning, pos: card.pos }); if (t) card.examples = [...(card.examples || []), t].slice(0, 6); } catch {}
     }
   })();
-  await Promise.race([job, new Promise((r) => setTimeout(r, 4500))]);
-  card.exTried = Date.now();
-  // Not an edit: keeping updatedAt as is lets a real edit on another device win the sync.
-  await store.backend.put('words', card).catch(() => {});
+  await Promise.race([job, new Promise((r) => setTimeout(r, 8000))]);
+  // Read again: the card may have been answered while this was fetched. Not an edit, so updatedAt stays and a real edit on another device wins the sync.
+  const cur = (await view('words')).find((x) => x.id === card.id);
+  if (cur) await store.backend.put('words', { ...cur, examples: [...new Set([...(cur.examples || []), ...(card.examples || [])])].slice(0, 6), exTried: Date.now() }).catch(() => {});
+}
+// Fetched for the next cards while you answer this one: waiting for the dictionary before each card is what made a card slow to show.
+const exJobs = new Map();
+function prefetchExamples(id) {
+  if (!exJobs.has(id)) {
+    exJobs.set(id, (async () => {
+      const w = (await view('words')).find((x) => x.id === id);
+      if (w) await ensureExamples(structuredClone(w));
+    })().catch(() => {}).finally(() => exJobs.delete(id)));
+  }
+  return exJobs.get(id);
 }
 
 async function nextCard() {
@@ -2666,12 +2677,16 @@ async function nextCard() {
     $('r-home').onclick = () => { state.session = null; renderReviewHome(); };
     return;
   }
+  if (s.mode !== 'sent') {
+    await Promise.race([prefetchExamples(s.queue[0]), new Promise((r) => setTimeout(r, 300))]);
+    for (const id of s.queue.slice(1, 4)) prefetchExamples(id);
+  }
+  if (state.session !== s) return;
   const words = await store.words();
   s.all = words;
   const card = words.find((w) => w.id === s.queue[0]);
   if (!card) { s.queue.shift(); return nextCard(); }
   if (s.mode === 'sent') return sentCard(card);
-  await ensureExamples(card);
   const q = buildQuestion(card, words, pickType(card, words));
   if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.backend.put('words', card).catch(() => {}); }
   s.cur = { card, q };
@@ -2789,6 +2804,9 @@ async function grade(g, ok) {
   card.srs = review(card.srs, g, now);
   const st = card.stats || { right: 0, wrong: 0 };
   card.stats = { right: (st.right || 0) + (ok ? 1 : 0), wrong: (st.wrong || 0) + (ok ? 0 : 1) };
+  // Examples fetched while the card was shown are kept.
+  const cur = (await view('words')).find((x) => x.id === card.id);
+  if (cur) { card.examples = [...new Set([...(cur.examples || []), ...(card.examples || [])])].slice(0, 6); if (cur.exTried) card.exTried = cur.exTried; }
   await store.updateWord(card);
   await store.logReview(now);
   s.queue.shift();
