@@ -515,6 +515,14 @@ describe('발음', () => {
     expect(voiceName(vs[8])).toBe('K');
     expect(speechLang('en', 'UK')).toBe('en-GB');
   });
+  test('음성이 수백 개여도 음성마다 한 번씩만 본다', () => {
+    let reads = 0;
+    const counted = (name, lang) => ({ get name() { reads++; return name; }, lang, localService: false });
+    const many = [];
+    for (let i = 0; i < 400; i++) many.push(counted(`Microsoft V${i}${i % 2 ? 'Multilingual' : ''} Online (Natural) - English (United States)`, 'en-US'));
+    expect(voiceChoices(many, 'en', 'US').length).toBe(400);
+    expect(reads).toBeLessThan(400 * 40);
+  });
 });
 
 describe('multiple rounds a day', () => {

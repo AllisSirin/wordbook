@@ -6,7 +6,11 @@ const fits = (v, code) => (code.length === 2 ? norm(v).toLowerCase().startsWith(
 // Edge lists a child voice among its online ones (Ana, Maisie), and a Multilingual twin of several; neither is offered or picked.
 const CHILD = /\b(Ana|Maisie)\b/;
 const baseName = (v) => shortName(v).replace(/Multilingual$/, '');
-const plain = (vs) => vs.filter((v) => !CHILD.test(v.name) && !(/Multilingual/.test(v.name) && vs.some((x) => x !== v && baseName(x) === baseName(v) && !/Multilingual/.test(x.name))));
+// Edge lists hundreds of voices; comparing each twin with every other voice froze the Words tab, which asks once per word.
+const plain = (vs) => {
+  const single = new Set(vs.filter((v) => !/Multilingual/.test(v.name)).map(baseName));
+  return vs.filter((v) => !CHILD.test(v.name) && !(/Multilingual/.test(v.name) && single.has(baseName(v))));
+};
 
 export function pickVoice(voices, lang = 'en', accent = 'US', chosen = '') {
   if (!voices || !voices.length) return null;
@@ -46,10 +50,14 @@ export function speechLang(lang, accent = 'US') {
 }
 
 // Without a voice for the language the browser reads it with another one, so the button is better left out.
+const voiceFor = new Map();
 export function hasVoice(lang) {
   if (!canSpeak()) return false;
   const vs = speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached;
-  return !vs.length || !!pickVoice(vs, lang);
+  if (!vs.length) return true;
+  const k = lang + ':' + vs.length;
+  if (!voiceFor.has(k)) voiceFor.set(k, !!pickVoice(vs, lang));
+  return voiceFor.get(k);
 }
 
 export function canSpeak() {
@@ -58,7 +66,7 @@ export function canSpeak() {
 
 let cached = [];
 if (typeof speechSynthesis !== 'undefined' && speechSynthesis.addEventListener) {
-  const load = () => { try { cached = speechSynthesis.getVoices() || []; } catch {} };
+  const load = () => { voiceFor.clear(); try { cached = speechSynthesis.getVoices() || []; } catch {} };
   load();
   speechSynthesis.addEventListener('voiceschanged', load);
 }
