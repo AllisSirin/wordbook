@@ -1745,3 +1745,16 @@ describe('long text kept apart', () => {
     expect((await s.withLong((await s.words()).find((x) => x.id === a.id))).memo).toBe('one\n\ntwo');
   });
 });
+
+describe('notes search', () => {
+  test('notes come back by word id, and only notes', async () => {
+    const s = createStore(memoryBackend(), () => 1000);
+    const a = (await s.saveWord({ lang: 'en', word: 'tide', meaning: '조수' })).word;
+    const b = (await s.saveWord({ lang: 'en', word: 'ebb', meaning: '썰물' })).word;
+    await s.updateWord({ ...a, memo: 'Moon pulls it' });
+    await s.setMeta('img:en:tide', 'data:x');
+    const n = await s.notes();
+    expect([...n]).toEqual([[a.id, 'Moon pulls it']]);
+    expect(n.has(b.id)).toBe(false);
+  });
+});

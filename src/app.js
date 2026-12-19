@@ -46,8 +46,9 @@ const NOISY = new Set(['settings', 'reading']);
 // The rows are kept in memory, frozen so nothing changes them without saving; store.words() still hands out copies.
 const KEPT = new Set(['words', 'texts']);
 const kept = new Map();
+let notesKept = null;
 const keptBus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wb-store') : null;
-const forget = (st, tell) => { if (!KEPT.has(st)) return; kept.delete(st); if (tell && keptBus) keptBus.postMessage(st); };
+const forget = (st, tell) => { if (st === 'meta') { notesKept = null; if (tell && keptBus) keptBus.postMessage(st); return; } if (!KEPT.has(st)) return; kept.delete(st); if (tell && keptBus) keptBus.postMessage(st); };
 if (keptBus) keptBus.onmessage = (e) => forget(e.data, false);
 const deepFreeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 function view(st) {
@@ -62,9 +63,9 @@ const written = async (st, job) => { forget(st, false); try { return await job()
 const backend = {
   ...rawBackend,
   all: (st) => (KEPT.has(st) ? view(st).then((rows) => structuredClone(rows)) : rawBackend.all(st)),
-  put: async (st, v) => { const r = await written(st, () => rawBackend.put(st, v)); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
-  delete: async (st, k) => { const r = await written(st, () => rawBackend.delete(st, k)); if (!muted) scheduleSync(); return r; },
-  clear: async () => { try { return await rawBackend.clear(); } finally { for (const st of KEPT) forget(st, true); } },
+  put: async (st, v) => { const r = await (st === 'meta' && !String(v.key).startsWith('long:') ? rawBackend.put(st, v) : written(st, () => rawBackend.put(st, v))); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
+  delete: async (st, k) => { const r = await (st === 'meta' && !String(k).startsWith('long:') ? rawBackend.delete(st, k) : written(st, () => rawBackend.delete(st, k))); if (!muted) scheduleSync(); return r; },
+  clear: async () => { try { return await rawBackend.clear(); } finally { for (const st of [...KEPT, 'meta']) forget(st, true); } },
 };
 const store = createStore(backend);
 const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, koSeq: 0, bookByText: {} };
@@ -1470,7 +1471,6 @@ function editWord(w0, li) {
     if (!isSentW) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
-      $('ed-ctx').value = w.ctx || '';
       $('ed-review').checked = !!w.review;
       wirePicField('ed', { query: () => $('ed-word').value.trim() || w.surface || w.word, shown: await store.getMeta('img:' + w.key, ''), set: (d) => { photo = d; }, pasteOn: $('edit-form'), when: () => isRef });
     } else {
@@ -1519,7 +1519,6 @@ function editWord(w0, li) {
       if (isRef) {
         u.kind = 'ref';
         u.rtype = $('ed-rtype').value || guessRefType(u.meaning);
-        u.ctx = $('ed-ctx').value.trim();
         u.review = $('ed-review').checked;
         if (u.meaning) { u.pending = false; delete u.found; }
       } else if (w.kind === 'ref') {
@@ -1908,16 +1907,16 @@ const wordLi = (w) => {
   ].join('');
   return `<li data-id="${w.id}"><div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
-    ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
     ${sent && hasLong(w, 'drill') ? `<details class="pvw drill" data-long="drill"><summary>Explanation</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${sent && !hasLong(w, 'drill') ? '<div class="s">No explanation yet.</div>' : ''}
-    ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Memo</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
 
+const noteIndex = () => (notesKept = notesKept || store.notes().catch(() => { notesKept = null; return new Map(); }));
 const PAGE = 300;
 let wShown = PAGE;
 async function renderWords() {
@@ -1928,8 +1927,9 @@ async function renderWords() {
   fillScope($('w-book'), $('w-chap'), words);
   const bv = $('w-book').value, cv = $('w-chap').value;
   const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
+  const notes = q ? await noteIndex() : null;
   const list = words
-    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (w.ctx || '').toLowerCase().includes(q)))
+    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
   const shown = Math.min(wShown, list.length);
   $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (shown < list.length ? ` · newest ${shown} shown` : '');
@@ -2840,6 +2840,8 @@ async function syncNow({ quiet = true } = {}) {
     state.settings.lastSync = Date.now();
     await rawBackend.put('meta', { key: 'settings', value: state.settings });
     if (r.pulled) {
+      await moveLong();
+      await foldCtx();
       await refreshSaved();
       refreshBadge();
       if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
@@ -2948,6 +2950,17 @@ async function moveLong() {
   muted = true;
   try { for (const w of todo) await store.backend.put('words', w); } finally { muted = false; }
 }
+// A topic's one-line note became the start of its Note. A copy from a device not yet updated can bring one back.
+async function foldCtx() {
+  const todo = (await view('words')).filter((w) => w.ctx && String(w.ctx).trim());
+  for (const w0 of todo) {
+    const w = await store.withLong(w0);
+    const c = String(w.ctx).trim();
+    w.memo = (w.memo || '').includes(c) ? w.memo : [c, w.memo].filter(Boolean).join('\n\n');
+    delete w.ctx;
+    await store.updateWord(w);
+  }
+}
 
 (async function boot() {
   const saved = await store.getMeta('settings', null);
@@ -2965,6 +2978,7 @@ async function moveLong() {
   $('set-model').placeholder = DEFAULT_MODEL;
   await cleanDrills();
   await moveLong();
+  await foldCtx();
   await refreshSaved();
   renderTextList();
   refreshBadge();

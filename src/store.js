@@ -19,6 +19,7 @@ export function memoryBackend() {
     async put(s, v) { data[s].set(s === 'meta' ? v.key : v.id, v); },
     async delete(s, k) { data[s].delete(k); },
     async clear() { for (const m of Object.values(data)) m.clear(); },
+    async prefix(s, p) { return [...data[s].values()].filter((v) => String(s === 'meta' ? v.key : v.id).startsWith(p)); },
   };
 }
 
@@ -49,6 +50,7 @@ export function idbBackend(name = 'wordbook') {
     get: (s, k) => run(s, 'readonly', (st) => st.get(k)),
     put: (s, v) => run(s, 'readwrite', (st) => st.put(v)),
     delete: (s, k) => run(s, 'readwrite', (st) => st.delete(k)),
+    prefix: (s, p) => run(s, 'readonly', (st) => st.getAll(IDBKeyRange.bound(p, p + '\uffff'))),
     clear: async () => {
       for (const s of ['words', 'texts', 'meta']) await run(s, 'readwrite', (st) => st.clear());
     },
@@ -112,6 +114,10 @@ export function createStore(backend0, now = () => Date.now()) {
     backend,
     withLong,
     wholeWords,
+    // Every note by word id, read only when the list is searched.
+    async notes() {
+      return new Map((await backend.prefix('meta', 'long:')).filter((m) => m.value && m.value.memo).map((m) => [m.key.slice(5), m.value.memo]));
+    },
 
     async words() {
       return backend.all('words');
