@@ -108,7 +108,7 @@ export function normKey(s) {
 // An English word or phrase typed in the look-up box: Latin letters and no Korean.
 export function isEnglishEntry(s) {
   const t = String(s || '').trim();
-  return /[A-Za-z]/.test(t) && !/[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]/.test(t) && /^[A-Za-z][A-Za-z\s'’.\-]*$/.test(t);
+  return /[A-Za-z]/.test(t) && !/[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]/.test(t) && /^[A-Za-z][A-Za-z0-9\s'’.\-]*$/.test(t);
 }
 
 export function canBePhrase(text) {

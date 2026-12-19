@@ -793,7 +793,8 @@ $('reader').addEventListener('click', (e) => {
   openLookup({ phrase: span.textContent, index: st });
 });
 
-// free: a word typed in the Look up tab, with no text around it ({ book, done }).
+// free: a word typed in the Look up tab, with no text around it ({ book(), done, typing }).
+// While typing, the AI is not asked for every half-typed word; Enter or the button asks it.
 async function openLookup({ phrase, index, todo = false, free = null }) {
   state.copyText = phrase;
   let sentence = '', context = '';
@@ -806,7 +807,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   }
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', free, textId: free ? '' : state.text.id, textTitle: free ? '' : state.text.title, book: free ? free.book : state.text.book || '' };
+  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', free, textId: free ? '' : state.text.id, textTitle: free ? '' : state.text.title, get book() { return free ? free.book() : state.text.book || ''; } };
   const data = { ok: false, ko: null, senses: [], ai: null, aiError: '', phonetic: '', lemma: '', dictDone: false, aiDone: !hasKey(state.settings), picked: null, saved: null };
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
@@ -829,6 +830,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   };
   $('btn-aiw').onclick = runAi;
   if (!hasKey(state.settings)) return;
+  if (free && free.typing) { data.aiSkipped = true; data.aiDone = true; paintLookup(ctx, data); return; }
   // With a dictionary file that knows the word, the AI is asked only when you tap the button.
   const own = (await dictMeta()) ? await dictLookup(phrase).catch(() => null) : null;
   if (!alive()) return;
@@ -1029,12 +1031,12 @@ function buildLookupSheet(ctx, data) {
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
-    <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
+    <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
-    <div id="lk-aiw" class="row" hidden><button id="btn-aiw">${ic('sparkle')}<span>Write the meaning in context</span></button></div>
+    <div id="lk-aiw" class="row" hidden><button id="btn-aiw">${ic('sparkle')}<span>${ctx.free ? 'Ask AI for the meaning' : 'Write the meaning in context'}</span></button></div>
     <div id="lk-retry" class="row" hidden><button id="btn-retry-ko">${ic('refresh')}<span>Retry Korean meaning</span></button></div>
     <details class="pvw" id="lk-full" hidden><summary>Full entry</summary><div id="lk-full-body"></div></details>
     ${hl ? `<div class="sent sx"><span>${hl}</span>${canSpeak() ? iconBtn('speaker', 'Listen to sentence', 'data-say-sent', 'sm') : ''}</div>` : ''}
@@ -1304,8 +1306,7 @@ function editWord(w, li) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
       $('ed-ctx').value = w.ctx || '';
-      // A word turned into a topic stays in review, as it was.
-      $('ed-review').checked = w.kind === 'ref' ? !!w.review : true;
+      $('ed-review').checked = !!w.review;
       paintPhoto(await store.getMeta('img:' + w.key, ''));
       $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
       $('ed-imgres').hidden = true;
@@ -1322,7 +1323,7 @@ function editWord(w, li) {
       $('ed-imgurl').value = '';
       const setPic = async (get) => { try { photo = await get(); paintPhoto(photo); $('ed-imgurl').value = ''; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); } };
       $('ed-imgurl').onchange = () => { const u = $('ed-imgurl').value.trim(); if (u) setPic(() => fetchShrunk(u)); };
-      $('edit-form').onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f) { ev.preventDefault(); setPic(() => shrinkImage(f.getAsFile())); } };
+      $('edit-form').onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f && isRef) { ev.preventDefault(); setPic(() => shrinkImage(f.getAsFile())); } };
     } else {
       $('edit-form').onpaste = null;
       $('ed-imgurl').onchange = null;
@@ -1389,17 +1390,17 @@ let koTimer;
 let koCur = null;
 // In Word mode an English entry opens the same word panel as in reading; Topic mode keeps one search for both.
 const isEnEntry = (w) => koKind === 'word' && isEnglishEntry(w);
-const lookupEntry = (w) => (isEnEntry(w) ? enLookup(w) : koLookup(w));
-function enLookup(w) {
+const lookupEntry = (w, typing = false) => (isEnEntry(w) ? enLookup(w, typing) : koLookup(w));
+function enLookup(w, typing = false) {
   koCur = null;
-  return openLookup({ phrase: w, index: 0, free: { book: koRememberCat(), done: koDone } });
+  return openLookup({ phrase: w, index: 0, free: { book: koRememberCat, done: koDone, typing } });
 }
 const tabWord = (w) => w.lang === 'ko' || (w.lang === 'en' && !w.textId && w.kind !== 'sent');
 $('ko-word').addEventListener('input', () => {
   clearTimeout(koTimer);
   const w = $('ko-word').value.trim();
   if (!w) { koCur = null; $('ko-result').hidden = true; return; }
-  koTimer = setTimeout(() => lookupEntry(w), 700);
+  koTimer = setTimeout(() => lookupEntry(w, true), 700);
 });
 $('ko-word').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing) return;
