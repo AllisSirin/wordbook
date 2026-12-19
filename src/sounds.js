@@ -156,6 +156,12 @@ export function blankFor(word, sym) {
   return '';
 }
 
+// When the letters cannot be told apart, the pronunciation shows where the sound is (/ˈɡælə_i/).
+export function blankIpa(ipa, sym) {
+  const ps = ipaPieces(ipa);
+  return ps.some((p) => p.s === sym) ? ps.map((p) => (p.s === sym ? '_' : p.t)).join('') : '';
+}
+
 function shuffle(arr, rng) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -182,7 +188,7 @@ function pairQuestion(w, pair, rng) {
   const sym = syms.includes(pair.a) ? pair.a : pair.b;
   const other = sym === pair.a ? pair.b : pair.a;
   const options = shuffle([sym, other], rng);
-  return { type: 'pair', id: w.id, word: shownWord(w), ipa: w.phonetic, sym, other, options, answer: options.indexOf(sym), blank: blankFor(w.word, sym) };
+  return { type: 'pair', id: w.id, word: shownWord(w), ipa: w.phonetic, sym, other, options, answer: options.indexOf(sym), blank: blankFor(w.word, sym) || blankIpa(w.phonetic, sym), blankIsIpa: !blankFor(w.word, sym) };
 }
 
 const pairsIn = (w) => { const s = symbolsOf(w.phonetic); return PAIRS.filter((p) => s.includes(p.a) !== s.includes(p.b)); };

@@ -2811,7 +2811,7 @@ function soundCard() {
   $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
   const opts = (labels, cls = '') => `<div class="opts${cls}">${labels.map((o, i) => `<button data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
   $('r-card').innerHTML = q.type === 'pair'
-    ? `<div class="muted">Listen. Which sound is in it?</div><div class="s-play"><button class="primary" id="s-play">${ic('speaker')}<span>Play again</span></button></div>${q.blank ? `<p class="muted s-blank">${esc(q.blank)}</p>` : ''}${opts(q.options, ' two')}`
+    ? `<div class="muted">Listen. Which sound is in it?</div><div class="s-play"><button class="primary" id="s-play">${ic('speaker')}<span>Play again</span></button></div>${q.blank ? `<p class="muted s-blank${q.blankIsIpa ? ' ipa' : ''}">${esc(q.blank)}</p>` : ''}${opts(q.options, ' two')}`
     : `<div class="muted">Which word is this?</div><p class="big-ipa">${esc(q.ipa)}</p>${opts(q.options.map((o) => o.word))}`;
   $('r-card').insertAdjacentHTML('beforeend', `<div style="margin-top:12px"><button id="r-skip">I don't know</button></div>`);
   if ($('s-play')) { $('s-play').onclick = () => say(q.word, 'en'); say(q.word, 'en'); }

@@ -1598,7 +1598,7 @@ describe('Korean standard pronunciation', () => {
   });
 });
 
-import { ipaPieces, symbolsOf, markIpa, soundIndex, blankFor, pairWords, buildRound, scoreAnswer, isWeak, topConfusion, PAIRS } from '../src/sounds.js';
+import { ipaPieces, symbolsOf, markIpa, soundIndex, blankFor, blankIpa, pairWords, buildRound, scoreAnswer, isWeak, topConfusion, PAIRS } from '../src/sounds.js';
 describe('sounds', () => {
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const W = (id, word, phonetic, extra = {}) => ({ id, lang: 'en', word, phonetic, ...extra });
@@ -1629,6 +1629,11 @@ describe('sounds', () => {
     expect(blankFor('beautiful', 'uː')).toBe('');
     expect(blankFor('ice cream', 'aɪ')).toBe('');
   });
+  test('a word whose letters cannot be told apart shows the place of the sound in its pronunciation', () => {
+    expect(blankIpa('/ˈɡæləɹi/', 'ɹ')).toBe('/ˈɡælə_i/');
+    expect(blankIpa('/ˈbjuːtɪfəl/', 'uː')).toBe('/ˈbj_tɪfəl/');
+    expect(blankIpa('/bæd/', 'ɛ')).toBe('');
+  });
   test('a pair that differs only in the sound comes first', () => {
     const ws = [W(1, 'bat', '/bæt/'), W(2, 'bend', '/bɛnd/'), W(3, 'bad', '/bæd/'), W(4, 'bed', '/bɛd/')];
     const [p] = pairWords(ws, 'æ', 'ɛ', 1);
@@ -1656,6 +1661,7 @@ describe('sounds', () => {
     expect(r.map((q) => q.word).sort()).toEqual(['bad', 'bed', 'tenement', 'tenuous']);
     expect(r.every((q) => q.type === 'pair' && q.options.slice().sort().join() === 'æ,ɛ')).toBe(true);
     expect(r.find((q) => q.word === 'bad').blank).toBe('b_d');
+    expect(r.every((q) => q.blank)).toBe(true);
   });
   test('a wrong answer marks the missed sound and what it was taken for', () => {
     const pq = { type: 'pair', sym: 'æ', other: 'ɛ', options: ['ɛ', 'æ'], answer: 1 };
