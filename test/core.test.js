@@ -8,7 +8,7 @@ import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
-import { pickVoice, speechLang, hasVoice } from '../src/speech.js';
+import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
@@ -494,6 +494,19 @@ describe('발음', () => {
     expect(pickVoice([v('K', 'ko-KR')], 'en', 'US')).toBeNull();
     expect(pickVoice([], 'en')).toBeNull();
     expect(speechLang('ko')).toBe('ko-KR');
+  });
+  test('고른 음성이 있으면 그것을, 이 기기에 없으면 저절로 고른 음성을', () => {
+    expect(pickVoice(voices, 'en', 'US', 'B').name).toBe('B');
+    expect(pickVoice(voices, 'en', 'US', 'Gone').name).toBe('Google US English');
+    expect(pickVoice(voices, 'en', 'US', 'K').name).toBe('Google US English');
+  });
+  test('설정의 음성 목록은 그 억양 음성 먼저, 온라인인지 함께', () => {
+    const vs = [v('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false), v('Microsoft Mark - English (United States)', 'en-US'), v('A', 'en-GB'), v('K', 'ko-KR')];
+    expect(voiceChoices(vs, 'en', 'US').map((x) => x.name)).toEqual([vs[0].name, vs[1].name, 'A']);
+    expect(voiceChoices(vs, 'en', 'UK')[0].name).toBe('A');
+    expect(voiceChoices(vs, 'ko').map((x) => x.name)).toEqual(['K']);
+    expect(voiceLabel(vs[0])).toBe('Microsoft Aria Online (Natural) · online');
+    expect(voiceLabel(vs[1])).toBe('Microsoft Mark · on this device');
     expect(speechLang('en', 'UK')).toBe('en-GB');
   });
 });

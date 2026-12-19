@@ -7,7 +7,7 @@ import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './k
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
-import { speak, canSpeak, unlockSpeech, hasVoice } from './speech.js';
+import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, listVoices } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
@@ -24,7 +24,20 @@ import { VOWELS, CONSONANTS, PAIRS, TIPS, soundIndex, markIpa, isWeak, topConfus
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
 unlockSpeech();
-function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
+// Voices differ from device to device, so the one picked is kept on this device only, per accent.
+const voiceKey = (lang) => 'wb-voice:' + speechLang(lang, state.settings.accent);
+const myVoice = (lang) => { try { return localStorage.getItem(voiceKey(lang)) || ''; } catch { return ''; } };
+function fillVoices() {
+  for (const lang of ['en', 'ko']) {
+    const vs = voiceChoices(listVoices(), lang, state.settings.accent);
+    $(`set-voice-${lang}-l`).hidden = !vs.length;
+    const cur = myVoice(lang);
+    $(`set-voice-${lang}`).innerHTML = `<option value="">Automatic${vs.length ? ` (${esc(voiceLabel(pickVoice(vs, lang, state.settings.accent)))})` : ''}</option>` + vs.map((v) => `<option value="${esc(v.name)}">${esc(voiceLabel(v))}</option>`).join('');
+    $(`set-voice-${lang}`).value = vs.some((v) => v.name === cur) ? cur : '';
+  }
+}
+if (canSpeak() && speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', fillVoices);
+function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, voice: myVoice(lang), onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
 const rawBackend = idbBackend();
 let muted = false;
 const NOISY = new Set(['settings', 'reading']);
@@ -722,6 +735,7 @@ function switchAccent() {
   state.settings.accent = state.settings.accent === 'UK' ? 'US' : 'UK';
   store.setMeta('settings', state.settings);
   $('set-accent').value = state.settings.accent;
+  fillVoices();
   document.querySelectorAll('[data-accent]').forEach((b) => (b.textContent = state.settings.accent));
   const w = $('lk-word') ? $('lk-word').textContent : '';
   if (w) say(w, 'en');
@@ -2187,7 +2201,12 @@ $('set-limit').addEventListener('change', async () => {
   await store.setMeta('settings', state.settings);
   refreshBadge();
 });
-$('set-accent').addEventListener('change', async () => { state.settings.accent = $('set-accent').value; await store.setMeta('settings', state.settings); say('hello', 'en'); });
+$('set-accent').addEventListener('change', async () => { state.settings.accent = $('set-accent').value; await store.setMeta('settings', state.settings); fillVoices(); say('hello', 'en'); });
+for (const lang of ['en', 'ko']) $(`set-voice-${lang}`).addEventListener('change', (e) => {
+  try { if (e.target.value) localStorage.setItem(voiceKey(lang), e.target.value); else localStorage.removeItem(voiceKey(lang)); } catch {}
+  toast('Saved.');
+  say(lang === 'ko' ? '안녕하세요' : 'hello', lang);
+});
 $('set-auto').addEventListener('change', async () => { state.settings.autoSay = $('set-auto').checked; await store.setMeta('settings', state.settings); });
 $('set-ai').addEventListener('change', async () => {
   state.settings.ai = $('set-ai').value;
@@ -2763,6 +2782,7 @@ async function cleanDrills() {
   $('set-relay').value = state.settings.relay || '';
   $('set-ai').value = state.settings.ai;
   $('set-accent').value = state.settings.accent || 'US';
+  if (canSpeak()) fillVoices();
   $('set-auto').checked = !!state.settings.autoSay;
   $('set-key').value = state.settings.key || '';
   $('set-bkey').value = state.settings.backupKey || '';
