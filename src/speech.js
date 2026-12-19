@@ -32,8 +32,12 @@ export function voiceChoices(voices, lang = 'en', accent = 'US') {
 }
 
 export const shortName = (v) => v.name.replace(/\s+-\s+.*$/, '').replace(/^Microsoft\s+/, '').replace(/\s+Online\s*\(Natural\)$/, '').trim();
+const REGION = { US: 'US', GB: 'UK', AU: 'Australia', CA: 'Canada', IN: 'India', IE: 'Ireland', NZ: 'New Zealand', ZA: 'South Africa', SG: 'Singapore', PH: 'Philippines', NG: 'Nigeria', KE: 'Kenya', TZ: 'Tanzania', HK: 'Hong Kong' };
+// The accent of an English voice, from its language code: en-GB is UK.
+export const accentOf = (v) => { const m = norm(v).match(/^en-([A-Za-z]{2})/i); return m ? REGION[m[1].toUpperCase()] || m[1].toUpperCase() : ''; };
+export const voiceName = (v) => (accentOf(v) ? `${shortName(v)} (${accentOf(v)})` : shortName(v));
 // An online voice is fetched from the internet each time it speaks, so it starts later than one on this device.
-export const voiceLabel = (v) => `${shortName(v)} · ${v.localService ? 'on this device' : 'online'}`;
+export const voiceLabel = (v) => `${voiceName(v)} · ${v.localService ? 'on this device' : 'online'}`;
 
 export const listVoices = () => (canSpeak() && speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached);
 

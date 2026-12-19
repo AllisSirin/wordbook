@@ -7,7 +7,7 @@ import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './k
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
-import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, shortName, listVoices } from './speech.js';
+import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
@@ -32,7 +32,7 @@ function fillVoices() {
     const vs = voiceChoices(listVoices(), lang, state.settings.accent);
     $(`set-voice-${lang}-l`).hidden = !vs.length;
     const cur = myVoice(lang);
-    const group = (label, list) => (list.length ? `<optgroup label="${label}">${list.map((v) => `<option value="${esc(v.name)}">${esc(shortName(v))}</option>`).join('')}</optgroup>` : '');
+    const group = (label, list) => (list.length ? `<optgroup label="${label}">${list.map((v) => `<option value="${esc(v.name)}">${esc(voiceName(v))}</option>`).join('')}</optgroup>` : '');
     $(`set-voice-${lang}`).innerHTML = `<option value="">Automatic${vs.length ? `: ${esc(voiceLabel(pickVoice(vs, lang, state.settings.accent)))}` : ''}</option>` + group('On this device', vs.filter((v) => v.localService)) + group('Online, starts a little later', vs.filter((v) => !v.localService));
     $(`set-voice-${lang}`).value = vs.some((v) => v.name === cur) ? cur : '';
   }
