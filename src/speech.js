@@ -3,8 +3,14 @@ const wantOf = (lang, accent) => (lang === 'ko' ? ['ko-KR', 'ko'] : accent === '
 const fits = (v, code) => (code.length === 2 ? norm(v).toLowerCase().startsWith(code) : norm(v).toLowerCase() === code.toLowerCase());
 
 // `chosen` is a voice name picked in Settings; voices differ by device, so one missing here falls back to the automatic pick.
+// Edge lists a child voice among its online ones (Ana, Maisie), and a Multilingual twin of several; neither is offered or picked.
+const CHILD = /\b(Ana|Maisie)\b/;
+const baseName = (v) => shortName(v).replace(/Multilingual$/, '');
+const plain = (vs) => vs.filter((v) => !CHILD.test(v.name) && !(/Multilingual/.test(v.name) && vs.some((x) => x !== v && baseName(x) === baseName(v) && !/Multilingual/.test(x.name))));
+
 export function pickVoice(voices, lang = 'en', accent = 'US', chosen = '') {
   if (!voices || !voices.length) return null;
+  voices = plain(voices);
   const want = wantOf(lang, accent);
   const mine = chosen && voices.find((v) => v.name === chosen && fits(v, want[want.length - 1]));
   if (mine) return mine;
@@ -15,14 +21,19 @@ export function pickVoice(voices, lang = 'en', accent = 'US', chosen = '') {
   return null;
 }
 
+// Only the voices of the accent picked; other English accents only when there is none of it.
 export function voiceChoices(voices, lang = 'en', accent = 'US') {
-  const want = wantOf(lang, accent);
-  const rank = (v) => want.findIndex((c) => fits(v, c));
-  return (voices || []).filter((v) => rank(v) >= 0).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const vs = plain(voices || []);
+  for (const code of wantOf(lang, accent)) {
+    const hit = vs.filter((v) => fits(v, code));
+    if (hit.length) return hit.sort((a, b) => b.localService - a.localService || shortName(a).localeCompare(shortName(b)));
+  }
+  return [];
 }
 
+export const shortName = (v) => v.name.replace(/\s+-\s+.*$/, '').replace(/^Microsoft\s+/, '').replace(/\s+Online\s*\(Natural\)$/, '').trim();
 // An online voice is fetched from the internet each time it speaks, so it starts later than one on this device.
-export const voiceLabel = (v) => `${v.name.replace(/\s+-\s+[^-]*$/, '')} · ${v.localService ? 'on this device' : 'online'}`;
+export const voiceLabel = (v) => `${shortName(v)} · ${v.localService ? 'on this device' : 'online'}`;
 
 export const listVoices = () => (canSpeak() && speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached);
 
