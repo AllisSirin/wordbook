@@ -1,5 +1,6 @@
 // Sound practice: phonetic symbols drilled through the user's own saved words.
 // Device voices cannot say a lone symbol, so every sound is heard through a word that has it.
+import { shownWord } from './store.js';
 
 export const VOWELS = ['iː', 'ɪ', 'æ', 'ɛ', 'ə', 'ʌ', 'ɑ', 'ɔ', 'ʊ', 'uː', 'eɪ', 'aɪ', 'oʊ', 'aʊ', 'ɔɪ'];
 // p b t d k g and the like read as written, so they are left out of the table.
@@ -160,7 +161,7 @@ function ipaQuestion(w, pool, rng) {
     .slice(0, 3)
     .map(({ x }) => x);
   const opts = shuffle([w, ...near], rng);
-  return { type: 'ipa', id: w.id, word: w.word, ipa: w.phonetic, options: opts.map((x) => ({ id: x.id, word: x.word, ipa: x.phonetic })), answer: opts.indexOf(w) };
+  return { type: 'ipa', id: w.id, word: shownWord(w), ipa: w.phonetic, options: opts.map((x) => ({ id: x.id, word: shownWord(x), ipa: x.phonetic })), answer: opts.indexOf(w) };
 }
 
 function pairQuestion(w, pair, rng) {
@@ -168,7 +169,7 @@ function pairQuestion(w, pair, rng) {
   const sym = syms.includes(pair.a) ? pair.a : pair.b;
   const other = sym === pair.a ? pair.b : pair.a;
   const options = shuffle([sym, other], rng);
-  return { type: 'pair', id: w.id, word: w.word, ipa: w.phonetic, sym, other, options, answer: options.indexOf(sym), blank: blankFor(w.word, sym) };
+  return { type: 'pair', id: w.id, word: shownWord(w), ipa: w.phonetic, sym, other, options, answer: options.indexOf(sym), blank: blankFor(w.word, sym) };
 }
 
 const pairsIn = (w) => { const s = symbolsOf(w.phonetic); return PAIRS.filter((p) => s.includes(p.a) !== s.includes(p.b)); };

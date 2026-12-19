@@ -1,4 +1,5 @@
 import { inReview } from './srs.js';
+import { shownWord } from './store.js';
 
 export function normalize(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
@@ -74,17 +75,17 @@ export function buildQuestion(card, all, type, rng = Math.random) {
     const pick = (fresh.length ? fresh : pool)[Math.floor(rng() * (fresh.length || pool.length))];
     const c = makeCloze(pick.text, formsOf(card));
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: c.text, hint: card.meaning, answer: card.word, accept: [card.word, c.answer], options: opts.map((o) => o.word), sentence: pick.text, src: pick.src };
+    return { type: t, prompt: c.text, hint: card.meaning, answer: shownWord(card), accept: [card.word, c.answer], options: opts.map(shownWord), sentence: pick.text, src: pick.src };
   }
   if (t === 'def2word') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: card.meaning, answer: card.word, accept: [card.word], options: opts.map((o) => o.word) };
+    return { type: t, prompt: card.meaning, answer: shownWord(card), accept: [card.word], options: opts.map(shownWord) };
   }
   if (t === 'word2def') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'meaning', 3, rng)], rng);
-    return { type: t, prompt: card.word, answer: card.meaning, accept: [card.meaning], options: opts.map((o) => o.meaning) };
+    return { type: t, prompt: shownWord(card), answer: card.meaning, accept: [card.meaning], options: opts.map((o) => o.meaning) };
   }
-  return { type: 'typing', prompt: card.meaning, answer: card.word, accept: [card.word, card.surface].filter(Boolean), options: null };
+  return { type: 'typing', prompt: card.meaning, answer: shownWord(card), accept: [card.word, card.surface].filter(Boolean), options: null };
 }
 
 export function isCorrect(q, given) {

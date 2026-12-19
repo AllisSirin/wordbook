@@ -12,7 +12,7 @@ import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, v
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, aiRef, refPrompt, LlmError, forgetModel } from '../src/llm.js';
-import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv } from '../src/store.js';
+import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv, shownWord } from '../src/store.js';
 
 const DAY = 86400000;
 
@@ -1845,5 +1845,44 @@ describe('notes search', () => {
     const n = await s.notes();
     expect([...n]).toEqual([[a.id, 'Moon pulls it']]);
     expect(n.has(b.id)).toBe(false);
+  });
+});
+
+describe('saved words keep their own capitals', () => {
+  const en = (word, surface, more = {}) => ({ lang: 'en', word, surface, meaning: 'm', ...more });
+  test('a name met in the middle of a sentence keeps its capital', () => {
+    expect(shownWord(en('aud', 'Aud', { sentence: 'Glasses were brought out, and Aud filled them all.' }))).toBe('Aud');
+    expect(shownWord(en('hrafnsvik', 'Hrafnsvik', { sentence: 'We reached the village of Hrafnsvik at dusk.' }))).toBe('Hrafnsvik');
+  });
+  test('a capital that only starts the sentence is dropped', () => {
+    expect(shownWord(en('peer review', 'Peer review', { kind: 'ref', sentence: 'Peer review?” she said.' }))).toBe('peer review');
+    expect(shownWord(en('hearth', 'Hearth', { sentence: '“Hearth and home,” he said. Hearth fires burned.' }))).toBe('hearth');
+  });
+  test('another sentence of the same word can show it is a name', () => {
+    expect(shownWord(en('finn', 'Finn', { sentence: 'Finn ran.', sentences: [{ text: 'Finn ran.' }, { text: 'Aud, Aslaug, and Finn fell into step.' }] }))).toBe('Finn');
+  });
+  test('capitals inside the word, a name type, or a word typed in by hand are kept', () => {
+    expect(shownWord(en('mphil', 'MPhil', { kind: 'ref', sentence: 'MPhil students wrote.' }))).toBe('MPhil');
+    expect(shownWord(en('krystjan', 'Krystjan', { kind: 'ref', rtype: 'Person', sentence: 'Krystjan nodded.' }))).toBe('Krystjan');
+    expect(shownWord(en('toscakaka', 'Toscakaka', { kind: 'ref' }))).toBe('Toscakaka');
+    expect(shownWord(en('lord', 'Lord', { sentence: 'Lord, help us.', cased: true }))).toBe('Lord');
+  });
+  test('a word saved under its base form or written in lower case is shown as saved', () => {
+    expect(shownWord(en('lord', 'lords', { sentence: 'The lords came.' }))).toBe('lord');
+    expect(shownWord(en('hon', 'Hons', { kind: 'ref', rtype: 'Person', sentence: 'a BSc Hons degree' }))).toBe('hon');
+    expect(shownWord({ lang: 'ko', word: '사과', surface: '사과', meaning: 'apple' })).toBe('사과');
+    expect(shownWord(en('apple', '', {}))).toBe('apple');
+  });
+  test('a saved sentence is shown as written', () => {
+    expect(shownWord(en('i suppose so.', 'I suppose so.', { kind: 'sent' }))).toBe('I suppose so.');
+  });
+  test('exports and quiz answers use the capitals', () => {
+    const w = en('aslaug', 'Aslaug', { kind: 'ref', rtype: 'Person', sentence: 'Mord and Aslaug came.' });
+    expect(toCsv([w]).split('\r\n')[1].startsWith('Aslaug,')).toBe(true);
+    expect(toAnkiTsv([w]).startsWith('Aslaug\t')).toBe(true);
+    const q = buildQuestion(w, [w, en('bread', 'bread'), en('cake', 'cake'), en('tea', 'tea')], 'def2word', () => 0.5);
+    expect(q.answer).toBe('Aslaug');
+    expect(q.options).toContain('Aslaug');
+    expect(isCorrect(q, 'aslaug')).toBe(true);
   });
 });

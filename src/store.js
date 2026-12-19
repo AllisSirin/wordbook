@@ -68,6 +68,23 @@ export function wordKey(lang, word) {
   return lang + ':' + String(word).toLowerCase().trim();
 }
 
+// `word` is kept in lower case so a word is found however it was written; this gives back the capitals that belong to it.
+const NAMED = new Set(['Person', 'Place', 'Organization', 'Event', 'Work']);
+const startsSentence = (before) => /(^|[.!?…])[\s"“”‘’'(\[—–-]*$/u.test(before);
+const capsMidSentence = (text, s) => {
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu');
+  for (const m of String(text).matchAll(re)) if (!startsSentence(text.slice(0, m.index))) return true;
+  return false;
+};
+export function shownWord(w) {
+  const s = String(w.surface || '').trim();
+  if (w.kind === 'sent') return s || w.word;
+  if (!s || s === w.word || s.toLowerCase() !== w.word) return w.word;
+  if (w.cased || /\p{Lu}/u.test(s.slice(1)) || (w.kind === 'ref' && NAMED.has(w.rtype))) return s;
+  const texts = [w.sentence, ...(w.sentences || []).map((x) => x.text)].filter(Boolean);
+  return !texts.length || texts.some((t) => capsMidSentence(t, s)) ? s : w.word;
+}
+
 const ts = (r) => (r && (r.updatedAt || r.createdAt)) || 0;
 export const bookOf = (w, bookByText = {}) => w.book === null ? '' : w.book || bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
 export const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
@@ -421,11 +438,11 @@ function csvCell(v) {
 
 export function toCsv(words, bookByText = {}) {
   const head = ['word', 'meaning', 'pos', 'phonetic', 'sentence', 'lang', 'created', 'book', 'chapter'];
-  const rows = words.map((w) => [w.word, w.meaning, w.pos, w.phonetic, w.sentence, w.lang, (Number.isFinite(+w.createdAt) && w.createdAt ? new Date(w.createdAt).toISOString().slice(0, 10) : ''), bookOf(w, bookByText), chapterOf(w)]);
+  const rows = words.map((w) => [shownWord(w), w.meaning, w.pos, w.phonetic, w.sentence, w.lang, (Number.isFinite(+w.createdAt) && w.createdAt ? new Date(w.createdAt).toISOString().slice(0, 10) : ''), bookOf(w, bookByText), chapterOf(w)]);
   return '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 
 export function toAnkiTsv(words) {
   const clean = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ');
-  return words.map((w) => [w.word, `${w.meaning}${w.sentence ? '<br><i>' + w.sentence + '</i>' : ''}`].map(clean).join('\t')).join('\n');
+  return words.map((w) => [shownWord(w), `${w.meaning}${w.sentence ? '<br><i>' + w.sentence + '</i>' : ''}`].map(clean).join('\t')).join('\n');
 }

@@ -1,4 +1,4 @@
-import { createStore, idbBackend, hasLong, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
+import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
@@ -1314,7 +1314,7 @@ async function showSimilar(li, w) {
   const near = similarSaved(w, all, syns);
   const savedEn = new Set(all.filter((x) => x.lang === 'en').map((x) => x.word));
   const fresh = syns.filter((s) => !savedEn.has(s)).slice(0, 12);
-  box.innerHTML = (near.length ? `<div class="s">Saved</div><div class="sim">${near.map((n) => `<button type="button" class="chip" data-simid="${esc(n.word.id)}" title="${esc(n.word.meaning || '')}">${esc(n.word.word)}${n.shared.length ? ` <span class="muted">${esc(n.shared.slice(0, 2).join(', '))}</span>` : ''}</button>`).join('')}</div>` : '<div class="s">No similar saved words.</div>')
+  box.innerHTML = (near.length ? `<div class="s">Saved</div><div class="sim">${near.map((n) => `<button type="button" class="chip" data-simid="${esc(n.word.id)}" title="${esc(n.word.meaning || '')}">${esc(shownWord(n.word))}${n.shared.length ? ` <span class="muted">${esc(n.shared.slice(0, 2).join(', '))}</span>` : ''}</button>`).join('')}</div>` : '<div class="s">No similar saved words.</div>')
     + (fresh.length ? `<div class="s">Not saved yet</div><div class="sim">${simChips(fresh, savedEn)}</div>` : '');
 }
 async function gotoSaved(id) {
@@ -1458,7 +1458,7 @@ function paintLookup(ctx, data) {
         return paintLookup(ctx, data);
       }
       if (b.hasAttribute('data-lk-del')) {
-        if (!confirm(`Delete “${w.word}”?`)) return;
+        if (!confirm(`Delete “${shownWord(w)}”?`)) return;
         await store.deleteWord(w.id);
         return after();
       }
@@ -1504,7 +1504,7 @@ function editWord(w0, li) {
     const isSentW = w.kind === 'sent';
 
     $('ed-word-l').firstChild.textContent = isSentW ? 'Sentence' : 'Word';
-    $('ed-word').value = isSentW ? w.surface || w.word : w.word;
+    $('ed-word').value = isSentW ? w.surface || w.word : shownWord(w);
     $('ed-mean-l').hidden = isSentW;
     $('ed-ph-row').hidden = isSentW;
     $('ed-ph').value = w.phonetic || '';
@@ -1541,10 +1541,10 @@ function editWord(w0, li) {
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
       const nw = $('ed-word').value.trim();
-      if (!isSentW && nw && nw !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
+      if (!isSentW && nw && nw.toLowerCase() !== w.word && all.some((x) => x.lang === w.lang && x.id !== w.id && x.word === nw.toLowerCase())) { toast('That word already exists.'); return; }
       const nm = $('ed-meaning').value.trim();
       if (!nm && w.meaning && w.kind !== 'sent') {
-        if (!confirm(`The meaning is empty. Delete “${w.word}”?\nCancel keeps editing.`)) return;
+        if (!confirm(`The meaning is empty. Delete “${shownWord(w)}”?\nCancel keeps editing.`)) return;
         await store.deleteWord(w.id);
         return done(true);
       }
@@ -1560,7 +1560,7 @@ function editWord(w0, li) {
         const d = unfence($('ed-drill').value);
         u.drill = d;
         if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
-      } else if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
+      } else if (nw && nw !== shownWord(w)) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; if (nw !== u.word) u.cased = true; else delete u.cased; }
       if (!isSentW) {
         u.meaning = nm;
         u.phonetic = $('ed-ph').value.trim();
@@ -1819,7 +1819,7 @@ async function koSave() {
     await store.updateWord(target);
     if (img) await store.setMeta('img:' + target.key, img);
     koFor = '';
-    toast(`Saved “${target.word}”.` + (imgFail ? ' The picture could not be saved.' : ''));
+    toast(`Saved “${shownWord(target)}”.` + (imgFail ? ' The picture could not be saved.' : ''));
     addPron(target.id);
     return koDone();
   }
@@ -1874,7 +1874,7 @@ async function renderKoRecent() {
   paintCatMan();
   const list = all.sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
   $('ko-recent').innerHTML = list.length
-    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(w.word)}${w.kind === 'ref' ? ` <span class="s">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="s">· ${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
+    ? list.map((w) => `<li data-id="${w.id}"><div class="grow"><div class="t">${esc(shownWord(w))}${w.kind === 'ref' ? ` <span class="s">${w.pending ? 'To look up' : esc(w.rtype || 'Topic')}</span>` : ''}${w.book ? ` <span class="s">· ${esc(w.book)}</span>` : ''}</div><div class="s">${esc(w.meaning.slice(0, 80))}</div></div><div class="acts">${w.pending ? iconBtn('search', 'Look up now', 'data-resolve', 'sm') : ''}${iconBtn('edit', 'Edit', 'data-edit', 'sm')}${iconBtn('trash', 'Delete', 'data-del', 'danger')}</div></li>`).join('')
     : '<li class="muted">No words yet.</li>';
 }
 
@@ -1920,7 +1920,7 @@ $('ko-recent').addEventListener('click', async (e) => {
   if (!w) return;
   if (e.target.closest('[data-resolve]')) return resolveRef(w);
   if (e.target.closest('[data-edit]')) { if (await editWord(w, e.target.closest('li'))) renderKoRecent(); return; }
-  if (!e.target.closest('[data-del]') || !confirm(`Delete “${w.word}”?`)) return;
+  if (!e.target.closest('[data-del]') || !confirm(`Delete “${shownWord(w)}”?`)) return;
   await store.deleteWord(id);
   renderKoRecent();
   refreshBadge();
@@ -1976,7 +1976,7 @@ const wordLi = (w) => {
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
   ].join('');
-  return `<li data-id="${w.id}"${wSel && wSel.has(w.id) ? ' class="picked"' : ''}>${wSel ? `<input type="checkbox" class="wpick" tabindex="-1" aria-hidden="true"${wSel.has(w.id) ? ' checked' : ''}>` : ''}<div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(w.word)}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
+  return `<li data-id="${w.id}"${wSel && wSel.has(w.id) ? ' class="picked"' : ''}>${wSel ? `<input type="checkbox" class="wpick" tabindex="-1" aria-hidden="true"${wSel.has(w.id) ? ' checked' : ''}>` : ''}<div class="wh"><span class="wm"><span class="t">${sent ? sentHtml : esc(shownWord(w))}</span>${w.phonetic ? `<span class="s">${esc(w.phonetic)}</span>` : ''}${w.phNative ? `<span class="s" title="${esc(w.phNative.word)}">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}${normPos(w.pos) && !sent && !ref ? `<span class="s">${esc(normPos(w.pos))}</span>` : ''}${tags}</span></div>
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
@@ -2241,7 +2241,7 @@ $('w-dup').addEventListener('click', async (e) => {
   const row = e.target.closest('[data-merge]');
   const both = e.target.closest('[data-both]');
   const paintList = () => {
-    const one = (p) => `<div class="dup"><span><b>${esc(p.drop.word)}</b> → <b>${esc(p.keep.word)}</b><span class="s"> ${esc((p.drop.meaning || 'not looked up yet').slice(0, 60))} | ${esc((p.keep.meaning || 'not looked up yet').slice(0, 60))}</span></span><span class="row"><button data-merge="${p.drop.id}">Join</button>${p.differ ? `<button data-both="${p.drop.id}">Keep both</button>` : ''}</span></div>`;
+    const one = (p) => `<div class="dup"><span><b>${esc(shownWord(p.drop))}</b> → <b>${esc(shownWord(p.keep))}</b><span class="s"> ${esc((p.drop.meaning || 'not looked up yet').slice(0, 60))} | ${esc((p.keep.meaning || 'not looked up yet').slice(0, 60))}</span></span><span class="row"><button data-merge="${p.drop.id}">Join</button>${p.differ ? `<button data-both="${p.drop.id}">Keep both</button>` : ''}</span></div>`;
     const sure = pairs.filter((p) => !p.differ), odd = pairs.filter((p) => p.differ);
     $('w-dup').innerHTML = `<div class="dups">${sure.map(one).join('')}${odd.length ? `<p class="muted">The meanings differ, so these may be different words, like glass and glasses.</p>${odd.map(one).join('')}` : ''}</div><div class="row">${sure.length ? `<button id="dup-all" class="primary">Join all ${sure.length}</button>` : ''}<button id="dup-close">Close</button></div>`;
   };
@@ -2253,7 +2253,7 @@ $('w-dup').addEventListener('click', async (e) => {
     const ok = await dupOk();
     ok.add(pairKey(p));
     await store.setMeta('dupok', [...ok]);
-    toast(`Kept ${p.drop.word} and ${p.keep.word} as two words.`);
+    toast(`Kept ${shownWord(p.drop)} and ${shownWord(p.keep)} as two words.`);
     pairs.splice(pairs.indexOf(p), 1);
     if (!pairs.length) { $('w-dup').innerHTML = ''; return renderWords(); }
     return paintList();
@@ -2540,7 +2540,7 @@ $('w-list').addEventListener('click', async (e) => {
     toast(imgFail ? 'Saved. The picture could not be saved.' : 'Saved.');
     return renderWords();
   }
-  if (btn.dataset.act === 'del' && confirm(`Delete “${w.word}”?`)) {
+  if (btn.dataset.act === 'del' && confirm(`Delete “${shownWord(w)}”?`)) {
     await store.deleteWord(id);
     await refreshSaved();
     renderWords();
@@ -2765,14 +2765,14 @@ async function openSoundSheet(sym) {
   const focus = pair || { a: sym };
   const can = buildRound(all, { limit: 1, focus, listen: canSpeak() }).length > 0;
   const listen = (text, label = 'Listen') => (canSpeak() ? iconBtn('speaker', label, `data-sayw="${esc(text)}"`, 'sm') : '');
-  const row = (w) => `<li><span><b>${esc(w.word)}</b> <span class="ipa">${markIpa(w.phonetic, sym, esc)}</span>${w.phNative ? ` <span class="muted">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}</span>${listen(w.word)}</li>`;
+  const row = (w) => `<li><span><b>${esc(shownWord(w))}</b> <span class="ipa">${markIpa(w.phonetic, sym, esc)}</span>${w.phNative ? ` <span class="muted">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}</span>${listen(w.word)}</li>`;
   const pw = pair ? pairWords(all, sym, other) : [];
   const conf = topConfusion(st);
   openSheet(`<div class="row between"><span class="word" style="font-size:28px">${esc(sym)}</span><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <p class="muted" style="margin:4px 0 0">${esc(TIPS[sym] || '')}</p>
     <p class="muted" style="margin:2px 0 0">${st && st.n ? `Practice wrong ${st.bad} of ${st.n}${conf ? ` · often heard as ${esc(conf)}` : ''}` : 'Not practiced yet.'}</p>
     ${list.length ? `<ul class="wl">${list.map(row).join('')}</ul>` : '<p class="muted">None of your words has this sound yet.</p>'}
-    ${pw.length ? `<div class="grp">With ${esc(other)} next to it</div><ul class="wl">${pw.map(({ x, y }) => `<li><span><b>${esc(x.word)}</b> <span class="ipa">${markIpa(x.phonetic, sym, esc)}</span> · <b>${esc(y.word)}</b> <span class="ipa">${markIpa(y.phonetic, other, esc)}</span></span>${listen(`${x.word}, ${y.word}`, 'Listen to both')}</li>`).join('')}</ul>` : ''}
+    ${pw.length ? `<div class="grp">With ${esc(other)} next to it</div><ul class="wl">${pw.map(({ x, y }) => `<li><span><b>${esc(shownWord(x))}</b> <span class="ipa">${markIpa(x.phonetic, sym, esc)}</span> · <b>${esc(shownWord(y))}</b> <span class="ipa">${markIpa(y.phonetic, other, esc)}</span></span>${listen(`${x.word}, ${y.word}`, 'Listen to both')}</li>`).join('')}</ul>` : ''}
     ${can ? `<div class="row" style="margin-top:12px"><button class="primary grow" id="s-pgo">${ic('play')}<span>Practice ${pair ? `${esc(pair.a)} and ${esc(pair.b)}` : esc(sym)}</span></button></div>` : ''}`);
   if ($('s-pgo')) $('s-pgo').onclick = () => startSounds(focus);
 }
@@ -2980,7 +2980,7 @@ function reveal(ok, given) {
   });
   $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input').forEach((n) => (n.disabled = true));
   const fullSentence = card.sentence ? `<div class="sent muted">“${esc(card.sentence)}”</div>` : '';
-  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(card.word)}</span></p>
+  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(shownWord(card))}</span></p>
     <div>${esc(card.meaning)}</div>${fullSentence}${hasVoice(card.lang) ? '<div style="margin-top:8px">' + iconBtn('speaker', 'Listen', 'data-rsay', 'sm') + '</div>' : ''}`;
   const wrap = document.createElement('div');
   if (ok) {
