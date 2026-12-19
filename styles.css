@@ -277,12 +277,12 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 #edit-form input:not([type=checkbox]), #edit-form textarea, #edit-form select { width: 100%; margin: 0; font-weight: 400; }
 #ed-sent, #ed-ph-row { display: contents; }
 #ed-ref { display: grid; gap: 8px; margin: 8px 0; }
-#edit-form .photo-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
-#edit-form #ed-img { width: 44px; height: 44px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; }
-#edit-form .imgres { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
-#edit-form .imgres button { height: 72px; min-height: 0; padding: 0; overflow: hidden; border-radius: 10px; }
-#edit-form .imgres img { display: block; width: 100%; height: 100%; object-fit: cover; }
-#edit-form .imgres .more { grid-column: 1 / -1; }
+#edit-form .photo-row, .picf .photo-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.picf .photo-row img { width: 44px; height: 44px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; }
+.picf .imgres { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
+.picf .imgres button { height: 72px; min-height: 0; padding: 0; overflow: hidden; border-radius: 10px; }
+.picf .imgres img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.picf .imgres .more { grid-column: 1 / -1; }
 
 /* ---------- words tab ---------- */
 /* search on its own line, then the filters share the next line at their natural width */

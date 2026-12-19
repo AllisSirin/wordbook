@@ -43,7 +43,7 @@ let muted = false;
 const NOISY = new Set(['settings', 'reading']);
 const backend = {
   ...rawBackend,
-  put: async (st, v) => { const r = await rawBackend.put(st, v); if (st === 'words' && v.kind === 'ref') soonTopicPics(); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
+  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
 };
 const store = createStore(backend);
@@ -1055,6 +1055,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-saved" class="saved" hidden></div>
     <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
+    ${ctx.free ? '' : picField('lk')}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
@@ -1087,7 +1088,10 @@ function buildLookupSheet(ctx, data) {
     data.picked = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
     const onlyRef = data.picked.length && data.picked.every((t) => (data.cands || []).some((x) => x.text === t && x.pos === 'reference'));
     if (onlyRef && !data.kindTouched && !ctx.free) lkSetRef(true);
+    lkPaintPic(data);
   });
+  // Until one is picked here, the topic keeps the picture of the page ticked above.
+  if ($('lk-pic')) data.paintPic = wirePicField('lk', { query: () => phrase, set: (d) => { data.pic = d; } });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
     // Topic picked by hand turns a saved word into a topic; picked by itself from the meanings it does not.
@@ -1112,8 +1116,8 @@ function buildLookupSheet(ctx, data) {
     const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
     const anchor = firstVisible();
     const asRef = lkRef();
-    const picU = asRef ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
-    let img = '';
+    const picU = asRef && data.pic === undefined ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
+    let img = asRef && data.pic ? data.pic : '';
     let imgFail = false;
     if (picU) { try { img = await fetchShrunk(picU.img); } catch { imgFail = true; } }
     const r = await store.saveWord({ lang, word: lemma, surface: phrase, meaning, pos, phonetic: phonetic || '', phFor: data.phFor || '', phNative: data.phNative || null, sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? refOf(chosen) : null, examples: (data.senses || []).map((x) => x.example).filter((x) => x && x.length < 160 && x.split(/\s+/).length >= 5).slice(0, 3) });
@@ -1127,7 +1131,7 @@ function buildLookupSheet(ctx, data) {
       replaced = true;
     }
     const stayed = asRef && r.word.kind !== 'ref';
-    toast((r.madeRef ? 'Changed to a topic.' : r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
+    toast((r.madeRef ? 'Changed to a topic.' : r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU || img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     refreshKnown();
     refreshBadge();
@@ -1196,7 +1200,45 @@ function paintFull(full) {
   };
 }
 
+// The picture box of the edit window, offered wherever a topic is saved.
+function picField(id) {
+  return `<div class="fl picf" id="${id}-pic">Picture
+      <div class="photo-row tools"><img id="${id}-img" alt="" hidden>${toolBtn('image', 'Search', `type="button" id="${id}-imgfind"`)}${toolBtn('trash', 'Remove', `type="button" id="${id}-imgdel" hidden`, 'danger')}</div>
+      <input id="${id}-imgurl" type="url" placeholder="Or paste a picture link, or the picture itself" autocomplete="off">
+      <div id="${id}-imgres" class="imgres" hidden></div>
+    </div>`;
+}
+// set gets the picture picked, or '' when it is removed. The returned paint shows a picture without picking it.
+function wirePicField(id, { query, shown = '', set, pasteOn = null, when = () => true }) {
+  const paint = (d) => { $(id + '-img').hidden = !d; if (d) $(id + '-img').src = d; $(id + '-imgdel').hidden = !d; };
+  const pick = async (get) => { try { const d = await get(); set(d); paint(d); $(id + '-imgurl').value = ''; return true; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); return false; } };
+  paint(shown);
+  $(id + '-imgdel').onclick = () => { set(''); paint(''); };
+  $(id + '-imgres').hidden = true;
+  $(id + '-imgfind').onclick = async () => {
+    const box = $(id + '-imgres');
+    box.hidden = false;
+    box.innerHTML = '<span class="muted">Searching…</span>';
+    const q = query();
+    let list = [];
+    try { list = await searchCommons(q); } catch { box.innerHTML = '<span class="muted">Could not search. Check your connection.</span>'; return; }
+    box.innerHTML = (list.length ? list.map((x, i) => `<button type="button" data-i="${i}" title="${esc(x.title)}"><img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy"></button>`).join('') : '<span class="muted">No pictures found here.</span>') + `<div class="more">${toolLink('link', 'Google', imgSearchUrl(q))}</div>`;
+    box.onclick = (ev) => { const b = ev.target.closest('button[data-i]'); if (b) pick(() => fetchShrunk(list[Number(b.dataset.i)].thumb)).then((ok) => { if (ok) box.hidden = true; }); };
+  };
+  $(id + '-imgurl').value = '';
+  $(id + '-imgurl').onchange = () => { const u = $(id + '-imgurl').value.trim(); if (u) pick(() => fetchShrunk(u)); };
+  (pasteOn || $(id + '-imgurl')).onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f && when()) { ev.preventDefault(); pick(() => shrinkImage(f.getAsFile())); } };
+  return paint;
+}
+
 const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
+function lkPaintPic(data) {
+  if (!$('lk-pic')) return;
+  $('lk-pic').hidden = !lkRef();
+  if (data.pic !== undefined || !data.paintPic) return;
+  const on = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
+  data.paintPic(((data.cands || []).find((x) => x.img && on.includes(x.text)) || {}).img || '');
+}
 function lkSetRef(on) {
   document.querySelectorAll('#lk-kind button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'ref') === on));
 }
@@ -1221,6 +1263,7 @@ function paintLookup(ctx, data) {
   $('lk-cands').innerHTML = data.cands
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${lkRef() && c.img ? `<img class="thumb" src="${esc(c.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
+  lkPaintPic(data);
   const wait = [];
   if (!data.dictDone) wait.push('Looking up');
   if (!data.aiDone) wait.push('Writing the meaning in context');
@@ -1333,30 +1376,13 @@ function editWord(w, li) {
     $('ed-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { isRef = b.dataset.k === 'ref'; paintKind(); } };
     paintKind();
     let photo;
-    const paintPhoto = (d) => { $('ed-img').hidden = !d; if (d) $('ed-img').src = d; $('ed-imgdel').hidden = !d; };
-    if (!$('ed-imgfind')) $('ed-imgbtns').outerHTML = toolBtn('image', 'Search', 'type="button" id="ed-imgfind"') + toolBtn('trash', 'Remove', 'type="button" id="ed-imgdel" hidden', 'danger');
+    if (!$('ed-imgfind')) $('ed-pic').outerHTML = picField('ed');
     if (!isSentW) {
       $('ed-rtype').innerHTML = ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');
       $('ed-rtype').value = w.rtype || '';
       $('ed-ctx').value = w.ctx || '';
       $('ed-review').checked = !!w.review;
-      paintPhoto(await store.getMeta('img:' + w.key, ''));
-      $('ed-imgdel').onclick = () => { photo = ''; paintPhoto(''); };
-      $('ed-imgres').hidden = true;
-      $('ed-imgfind').onclick = async () => {
-        const box = $('ed-imgres');
-        box.hidden = false;
-        box.innerHTML = '<span class="muted">Searching…</span>';
-        const q = $('ed-word').value.trim() || w.surface || w.word;
-        let list = [];
-        try { list = await searchCommons(q); } catch { box.innerHTML = '<span class="muted">Could not search. Check your connection.</span>'; return; }
-        box.innerHTML = (list.length ? list.map((x, i) => `<button type="button" data-i="${i}" title="${esc(x.title)}"><img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy"></button>`).join('') : '<span class="muted">No pictures found here.</span>') + `<div class="more">${toolLink('link', 'Google', imgSearchUrl(q))}</div>`;
-        box.onclick = (ev) => { const b = ev.target.closest('button[data-i]'); if (b) setPic(() => fetchShrunk(list[Number(b.dataset.i)].thumb)).then(() => { box.hidden = true; }); };
-      };
-      $('ed-imgurl').value = '';
-      const setPic = async (get) => { try { photo = await get(); paintPhoto(photo); $('ed-imgurl').value = ''; } catch { toast('That picture could not be loaded. Some sites block it. Copy the picture and paste it here instead.'); } };
-      $('ed-imgurl').onchange = () => { const u = $('ed-imgurl').value.trim(); if (u) setPic(() => fetchShrunk(u)); };
-      $('edit-form').onpaste = (ev) => { const f = [...(ev.clipboardData ? ev.clipboardData.items : [])].find((i) => i.type.startsWith('image/')); if (f && isRef) { ev.preventDefault(); setPic(() => shrinkImage(f.getAsFile())); } };
+      wirePicField('ed', { query: () => $('ed-word').value.trim() || w.surface || w.word, shown: await store.getMeta('img:' + w.key, ''), set: (d) => { photo = d; }, pasteOn: $('edit-form'), when: () => isRef });
     } else {
       $('edit-form').onpaste = null;
       $('ed-imgurl').onchange = null;
@@ -1414,9 +1440,6 @@ function editWord(w, li) {
         if (u.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
         if (img) await store.setMeta('img:' + u.key, img);
         else if (photo === '') await store.backend.delete('meta', 'img:' + u.key);
-        // A picture removed by hand stays removed; the automatic search skips it.
-        if (photo === '') u.noPic = true;
-        else if (img) delete u.noPic;
       }
       if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
       await store.updateWord(u);
@@ -1554,7 +1577,7 @@ async function koLookup(w) {
   const ticked = new Set(touched ? [...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => koCur && koCur.cands[Number(x.value)] && koCur.cands[Number(x.value)].text) : []);
   const list = got.list;
   const error = !list.length && !navigator.onLine ? 'offline' : got.error;
-  koCur = { word: w, cands: list, photo: '' };
+  koCur = { word: w, cands: list, pic: koCur && koCur.word === w ? koCur.pic : undefined };
   const pre = touched ? -1 : list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
@@ -1564,6 +1587,7 @@ async function koLookup(w) {
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${got.aiError && !pending.length ? `<p class="muted">AI: ${esc(got.aiError)}</p>` : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
+    ${isRef ? picField('ko') : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
@@ -1576,6 +1600,13 @@ async function koLookup(w) {
   $('ko-meaning').addEventListener('input', sync);
   box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', () => { touched = true; sync(); }));
   $('ko-meaning').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); koSave(); } });
+  if (isRef) {
+    const cur = koCur;
+    const paintPic = wirePicField('ko', { query: () => w, shown: cur.pic || '', set: (d) => { cur.pic = d; } });
+    const auto = () => { if (cur.pic === undefined) paintPic(([...box.querySelectorAll('input[name=ko-pick]:checked')].map((x) => list[Number(x.value)]).find((x) => x && x.img) || {}).img || ''); };
+    box.querySelectorAll('input[name=ko-pick]').forEach((r) => r.addEventListener('change', auto));
+    auto();
+  }
   sync();
   };
   paint({ list: [], error: '' }, ['all']);
@@ -1612,7 +1643,8 @@ async function koSave() {
   const ref = isRef ? { rtype: guessRefType(...picks.map((x) => x.text), meaning), ctx: '', url: (picks.find((x) => x.url) || {}).url || '', review: false, pending: false } : null;
   let img = '';
   let imgFail = false;
-  if (isRef && !img) {
+  if (isRef && koCur.pic) img = koCur.pic;
+  else if (isRef && koCur.pic === undefined) {
     const u = (picks.find((x) => x.img) || {}).img;
     if (u) { try { img = await fetchShrunk(u); } catch { imgFail = true; } }
   }
@@ -2025,33 +2057,6 @@ window.addEventListener('online', async () => {
   if (n) { toast(`Back online. Found ${n} item${n === 1 ? '' : 's'}.`); if (!$('tab-words').hidden) renderWords(); }
 });
 setTimeout(async () => { if (await fetchPending() && !$('tab-words').hidden) renderWords(); }, 5000);
-
-// A topic without a picture takes the first match of the picture search the edit window offers.
-const picTried = new Set();
-let picRun = null;
-let picTimer = 0;
-function soonTopicPics() { clearTimeout(picTimer); picTimer = setTimeout(fillTopicPics, 3000); }
-function fillTopicPics() {
-  if (picRun || !navigator.onLine) return picRun;
-  picRun = (async () => {
-    for (const w of await store.topicsWithoutPicture()) {
-      if (!navigator.onLine) break;
-      if (picTried.has(w.key)) continue;
-      picTried.add(w.key);
-      try {
-        const hit = (await searchCommons(w.surface || w.word))[0];
-        if (!hit) continue;
-        const d = await fetchShrunk(hit.thumb);
-        if (!(await store.topicsWithoutPicture()).some((x) => x.key === w.key)) continue;
-        await store.setMeta('img:' + w.key, d);
-        document.querySelectorAll(`img.thumb[data-key="${CSS.escape(w.key)}"]`).forEach((im) => { im.src = d; im.hidden = false; });
-      } catch {}
-    }
-  })().finally(() => { picRun = null; });
-  return picRun;
-}
-window.addEventListener('online', soonTopicPics);
-setTimeout(fillTopicPics, 6000);
 
 /* ---------- rename / remove a book or chapter ---------- */
 async function paintWMan(mode = '') {
