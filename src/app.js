@@ -967,6 +967,8 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
   let cur = mode;
   let sel = text;
+  // The paste box is for an answer from another AI app; an answer given here is saved by itself.
+  let wantPaste = !hasKey(state.settings);
   const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
   const build = () => cur === 'drill'
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : '' })
@@ -983,7 +985,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   };
   const refresh = () => {
     $('ask-pre').textContent = toCopy();
-    $('ask-paste').hidden = cur !== 'drill';
+    $('ask-paste').hidden = cur !== 'drill' || !wantPaste;
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
@@ -994,10 +996,12 @@ function openAsk({ text, index, mode = 'grammar' }) {
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
   $('ask-copy').onclick = async () => {
+    wantPaste = true;
+    refresh();
     try { await navigator.clipboard.writeText(toCopy()); toast('Copied.'); }
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
-  $('ask-go').onclick = () => sendToAi(toCopy());
+  $('ask-go').onclick = () => { wantPaste = true; refresh(); sendToAi(toCopy()); };
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
@@ -1012,7 +1016,10 @@ function openAsk({ text, index, mode = 'grammar' }) {
     out.hidden = false;
     if (!navigator.onLine) { out.textContent = 'You are offline. The AI answer needs a connection. Copy the prompt and ask later.'; return; }
     const t = await streamInto(out, build());
-    if (cur === 'drill' && t.trim()) await keepAnswer(t);
+    if (cur !== 'drill') return;
+    wantPaste = !t.trim();
+    refresh();
+    if (t.trim()) await keepAnswer(t);
   };
   $('ask-keep').onclick = async () => {
     const t = unfence($('ask-pt').value);
