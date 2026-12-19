@@ -184,6 +184,10 @@ export function createStore(backend, now = () => Date.now()) {
       await backend.delete('texts', id);
     },
 
+    async topicsWithoutPicture() {
+      const has = new Set((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:') && m.value).map((m) => m.key.slice(4)));
+      return (await backend.all('words')).filter((w) => w.kind === 'ref' && !w.noPic && !has.has(w.key));
+    },
     async getMeta(key, fallback) {
       const m = await backend.get('meta', key);
       return m ? m.value : fallback;

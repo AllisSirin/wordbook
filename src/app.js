@@ -43,7 +43,7 @@ let muted = false;
 const NOISY = new Set(['settings', 'reading']);
 const backend = {
   ...rawBackend,
-  put: async (st, v) => { const r = await rawBackend.put(st, v); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
+  put: async (st, v) => { const r = await rawBackend.put(st, v); if (st === 'words' && v.kind === 'ref') soonTopicPics(); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await rawBackend.delete(st, k); if (!muted) scheduleSync(); return r; },
 };
 const store = createStore(backend);
@@ -1414,6 +1414,9 @@ function editWord(w, li) {
         if (u.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
         if (img) await store.setMeta('img:' + u.key, img);
         else if (photo === '') await store.backend.delete('meta', 'img:' + u.key);
+        // A picture removed by hand stays removed; the automatic search skips it.
+        if (photo === '') u.noPic = true;
+        else if (img) delete u.noPic;
       }
       if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
       await store.updateWord(u);
@@ -2022,6 +2025,33 @@ window.addEventListener('online', async () => {
   if (n) { toast(`Back online. Found ${n} item${n === 1 ? '' : 's'}.`); if (!$('tab-words').hidden) renderWords(); }
 });
 setTimeout(async () => { if (await fetchPending() && !$('tab-words').hidden) renderWords(); }, 5000);
+
+// A topic without a picture takes the first match of the picture search the edit window offers.
+const picTried = new Set();
+let picRun = null;
+let picTimer = 0;
+function soonTopicPics() { clearTimeout(picTimer); picTimer = setTimeout(fillTopicPics, 3000); }
+function fillTopicPics() {
+  if (picRun || !navigator.onLine) return picRun;
+  picRun = (async () => {
+    for (const w of await store.topicsWithoutPicture()) {
+      if (!navigator.onLine) break;
+      if (picTried.has(w.key)) continue;
+      picTried.add(w.key);
+      try {
+        const hit = (await searchCommons(w.surface || w.word))[0];
+        if (!hit) continue;
+        const d = await fetchShrunk(hit.thumb);
+        if (!(await store.topicsWithoutPicture()).some((x) => x.key === w.key)) continue;
+        await store.setMeta('img:' + w.key, d);
+        document.querySelectorAll(`img.thumb[data-key="${CSS.escape(w.key)}"]`).forEach((im) => { im.src = d; im.hidden = false; });
+      } catch {}
+    }
+  })().finally(() => { picRun = null; });
+  return picRun;
+}
+window.addEventListener('online', soonTopicPics);
+setTimeout(fillTopicPics, 6000);
 
 /* ---------- rename / remove a book or chapter ---------- */
 async function paintWMan(mode = '') {

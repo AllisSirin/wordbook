@@ -614,6 +614,19 @@ describe('book and chapter', () => {
   });
 });
 
+describe('topic pictures', () => {
+  test('only topics with no picture and no removed mark need one', async () => {
+    const s = createStore(memoryBackend(), () => 1000);
+    const a = (await s.saveWord({ lang: 'en', word: 'sphinx', meaning: 'x', ref: { rtype: '', ctx: '', url: '', review: false, pending: false } })).word;
+    const b = (await s.saveWord({ lang: 'en', word: 'pyramid', meaning: 'x', ref: { rtype: '', ctx: '', url: '', review: false, pending: false } })).word;
+    const c = (await s.saveWord({ lang: 'en', word: 'nile', meaning: 'x', ref: { rtype: '', ctx: '', url: '', review: false, pending: false } })).word;
+    await s.saveWord({ lang: 'en', word: 'walk', meaning: 'x' });
+    await s.setMeta('img:' + b.key, 'data:image/jpeg;base64,x');
+    await s.updateWord({ ...c, noPic: true });
+    expect((await s.topicsWithoutPicture()).map((w) => w.key)).toEqual([a.key]);
+  });
+});
+
 import { mergeDocs, sameDoc, runSync, SyncError } from '../src/sync.js';
 
 describe('gist sync', () => {
