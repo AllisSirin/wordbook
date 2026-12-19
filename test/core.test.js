@@ -1438,3 +1438,81 @@ describe('Korean standard pronunciation', () => {
     expect(parseKoPron('not json')).toBe(null);
   });
 });
+
+import { ipaPieces, symbolsOf, markIpa, soundIndex, blankFor, pairWords, buildRound, scoreAnswer, isWeak, topConfusion, PAIRS } from '../src/sounds.js';
+describe('sounds', () => {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const W = (id, word, phonetic, extra = {}) => ({ id, lang: 'en', word, phonetic, ...extra });
+  test('symbols are read the way the table lists them', () => {
+    expect(symbolsOf('/ˈhæbɪt/')).toEqual(['h', 'æ', 'b', 'ɪ', 't']);
+    expect(symbolsOf('/təˈneɪʃəs/')).toEqual(['t', 'ə', 'n', 'eɪ', 'ʃ', 's']);
+    expect(symbolsOf('/ɡəʊ/')).toEqual(['g', 'oʊ']);
+    expect(symbolsOf('/bed/')).toEqual(symbolsOf('/bɛd/'));
+    expect(symbolsOf('/t͡ʃɛə/')).toEqual(['tʃ', 'ɛ', 'ə']);
+    expect(markIpa('/t͡ʃɛə/', 'tʃ', esc)).toBe('/<em>t͡ʃ</em>ɛə/');
+    expect(symbolsOf('/ɹaɪt/, /raɪt/')).toEqual(['ɹ', 'aɪ', 't']);
+    expect(ipaPieces('/ˈhæbɪt/').map((p) => p.t).join('')).toBe('/ˈhæbɪt/');
+  });
+  test('the symbol is marked where the dictionary wrote it', () => {
+    expect(markIpa('/ˈhæbɪt/', 'æ', esc)).toBe('/ˈh<em>æ</em>bɪt/');
+    expect(markIpa('/ɡəʊ/', 'oʊ', esc)).toBe('/ɡ<em>əʊ</em>/');
+  });
+  test('the table counts words and topics, not sentences', () => {
+    const ix = soundIndex([W(1, 'bad', '/bæd/'), W(2, 'Paris', '/ˈpæɹɪs/', { kind: 'ref' }), W(3, 'a bad day', '/x/', { kind: 'sent', surface: 'a bad day' }), W(4, 'cat', '')]);
+    expect(ix.count).toBe(2);
+    expect(ix.by['æ'].map((w) => w.word)).toEqual(['bad', 'Paris']);
+  });
+  test('blanks the letters only when they can be told apart', () => {
+    expect(blankFor('bad', 'æ')).toBe('b_d');
+    expect(blankFor('name', 'eɪ')).toBe('n_me');
+    expect(blankFor('thin', 'θ')).toBe('_in');
+    expect(blankFor('myth', 'ɪ')).toBe('m_th');
+    expect(blankFor('beautiful', 'uː')).toBe('');
+    expect(blankFor('ice cream', 'aɪ')).toBe('');
+  });
+  test('a pair that differs only in the sound comes first', () => {
+    const ws = [W(1, 'bat', '/bæt/'), W(2, 'bend', '/bɛnd/'), W(3, 'bad', '/bæd/'), W(4, 'bed', '/bɛd/')];
+    const [p] = pairWords(ws, 'æ', 'ɛ', 1);
+    expect([p.x.word, p.y.word]).toEqual(['bad', 'bed']);
+    expect(pairWords([...ws, W(5, 'ambiguous', '/æmˈbɪɡjuəs/'), W(6, 'tenuous', '/ˈtɛnjuəs/')], 'æ', 'ɛ').map((p) => p.x.word)).toEqual(['bad']);
+    expect(pairWords([W(5, 'ambiguous', '/æmˈbɪɡjuəs/'), W(6, 'tenuous', '/ˈtɛnjuəs/'), W(7, 'tenement', '/ˈtɛnəmənt/')], 'æ', 'ɛ')).toHaveLength(1);
+  });
+  const many = [W(1, 'tenacious', '/təˈneɪʃəs/'), W(2, 'tenuous', '/ˈtɛnjuəs/'), W(3, 'tedious', '/ˈtiːdiəs/'), W(4, 'tenement', '/ˈtɛnəmənt/'), W(5, 'zebra', '/ˈziːbɹə/'), W(6, 'bad', '/bæd/'), W(7, 'bed', '/bɛd/'),
+    W(8, 'Goethe', '/ˈɡɜːtə/', { kind: 'ref' }), W(9, 'a bad bed', '/ə bæd bɛd/', { kind: 'sent', surface: 'a bad bed' })];
+  test('word picks come with lookalike spellings from your own words', () => {
+    const r = buildRound(many.slice(0, 5), { listen: false, rng: () => 0.1 });
+    const q = r.find((x) => x.word === 'tenacious');
+    expect(q.type).toBe('ipa');
+    expect(q.options.map((o) => o.word).sort()).toEqual(['tedious', 'tenacious', 'tenement', 'tenuous']);
+    expect(q.options[q.answer].word).toBe('tenacious');
+  });
+  test('topics and sentences are never asked', () => {
+    for (let i = 0; i < 20; i++) {
+      const r = buildRound(many, { limit: 50 });
+      expect(r.some((q) => q.word === 'Goethe' || q.word === 'a bad bed')).toBe(false);
+    }
+  });
+  test('practising a pair asks only that pair by ear', () => {
+    const r = buildRound(many, { focus: PAIRS[0], limit: 50 });
+    expect(r.map((q) => q.word).sort()).toEqual(['bad', 'bed', 'tenement', 'tenuous']);
+    expect(r.every((q) => q.type === 'pair' && q.options.slice().sort().join() === 'æ,ɛ')).toBe(true);
+    expect(r.find((q) => q.word === 'bad').blank).toBe('b_d');
+  });
+  test('a wrong answer marks the missed sound and what it was taken for', () => {
+    const pq = { type: 'pair', sym: 'æ', other: 'ɛ', options: ['ɛ', 'æ'], answer: 1 };
+    let s = scoreAnswer({}, pq, 0);
+    expect(s.right).toBe(false);
+    s = scoreAnswer(s.stats, pq, 0);
+    s = scoreAnswer(s.stats, pq, 1);
+    expect(s.stats['æ']).toEqual({ n: 3, bad: 2, as: { 'ɛ': 2 } });
+    expect(isWeak(s.stats['æ'])).toBe(true);
+    expect(topConfusion(s.stats['æ'])).toBe('ɛ');
+    const q = { type: 'ipa', ipa: '/təˈneɪʃəs/', options: [{ ipa: '/ˈtɛnjuəs/' }, { ipa: '/təˈneɪʃəs/' }], answer: 1 };
+    const r = scoreAnswer({}, q, 0);
+    expect(r.miss).toBe('eɪ');
+    expect(r.took).toBe('ɛ');
+    expect(r.stats['eɪ'].bad).toBe(1);
+    expect(r.stats['n'].bad).toBe(0);
+    expect(isWeak({ n: 2, bad: 2 })).toBe(false);
+  });
+});

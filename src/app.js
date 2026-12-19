@@ -19,6 +19,7 @@ import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
+import { VOWELS, CONSONANTS, PAIRS, TIPS, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
@@ -729,6 +730,8 @@ $('sheet-body').addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return closeSheet();
   if (e.target.closest('[data-fold]')) return toggleFold();
   if (e.target.closest('[data-accent]')) return switchAccent();
+  const sw = e.target.closest('[data-sayw]');
+  if (sw) return say(sw.dataset.sayw, 'en');
   const p = e.target.closest('[data-preview]');
   if (p) {
     e.preventDefault();
@@ -2247,7 +2250,7 @@ $('set-relay-test').onclick = async () => {
 let rLang = '*';
 try { rLang = localStorage.getItem('wb-rlang') || '*'; } catch {}
 let rMode = 'word';
-try { rMode = localStorage.getItem('wb-rmode') === 'sent' ? 'sent' : 'word'; } catch {}
+try { const m = localStorage.getItem('wb-rmode'); rMode = m === 'sent' || m === 'sounds' ? m : 'word'; } catch {}
 $('r-mode').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-m]');
   if (!b) return;
@@ -2280,10 +2283,16 @@ async function renderReviewHome() {
     b.textContent = `${{ '*': 'All', en: 'English', ko: 'Korean' }[l]}${d ? ` · ${d}` : ''}`;
   });
   $('r-mode').querySelectorAll('button').forEach((b) => {
-    const m = b.dataset.m, d = dueOf(poolOf(allWords, m), nowT, Infinity, m).length;
+    const m = b.dataset.m, d = m === 'sounds' ? 0 : dueOf(poolOf(allWords, m), nowT, Infinity, m).length;
     b.classList.toggle('on', m === rMode);
-    b.textContent = `${m === 'sent' ? 'Sentences' : 'Words'}${d ? ` · ${d}` : ''}`;
+    b.textContent = `${{ word: 'Words', sent: 'Sentences', sounds: 'Sounds' }[m]}${d ? ` · ${d}` : ''}`;
   });
+  $('r-sounds').hidden = rMode !== 'sounds';
+  if (rMode === 'sounds') {
+    for (const id of ['r-lang', 'r-scope', 'btn-review', 'btn-ahead', 'r-nodrill', 'stats']) $(id).hidden = true;
+    $('review-note').textContent = '';
+    return renderSounds(allWords);
+  }
   $('r-lang').hidden = rMode === 'sent';
   const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !w.drill).length : 0;
   const words = poolOf(allWords);
@@ -2330,6 +2339,113 @@ $('r-nodrill').addEventListener('click', (e) => {
   showTab('words');
 });
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
+
+/* ---------- sounds ---------- */
+const exHtml = (e) => e.split('|').map((x, i) => (i === 1 ? `<em>${esc(x)}</em>` : esc(x))).join('');
+async function renderSounds(all) {
+  const stats = await store.getMeta('sound-stats', {});
+  const ix = soundIndex(all);
+  const n = (s) => (ix.by[s] || []).length;
+  const can = buildRound(all, { limit: 1, listen: canSpeak() }).length > 0;
+  $('due-line').textContent = ix.count ? `${ix.count} word${ix.count === 1 ? ' has' : 's have'} symbols` : 'No words have symbols yet';
+  const cell = (s) => `<button class="sym${n(s) ? '' : ' none'}${isWeak(stats[s]) ? ' weak' : ''}" data-sym="${esc(s)}">${esc(s)}<small>${n(s)}</small></button>`;
+  $('r-sounds').innerHTML = `${can ? `<div class="row wrap"><button class="primary" id="s-go">${ic('play')}<span>Practice</span></button>${canSpeak() ? `<select id="s-accent" aria-label="Accent"><option value="US">US</option><option value="UK">UK</option></select>` : ''}</div>`
+      : `<p class="muted">Practice starts once four of your English words have symbols.</p>`}
+    <div class="grp">Often confused</div>
+    <div class="pairs">${PAIRS.map((p) => `<button class="pair" data-sym="${esc(p.a)}"><b>${esc(p.label || `${p.a} · ${p.b}`)}</b><span class="ipa">${exHtml(p.ex[0])} · ${exHtml(p.ex[1])}</span><span class="muted">${n(p.a)} · ${n(p.b)}</span></button>`).join('')}</div>
+    <div class="grp">Vowels</div><div class="syms">${VOWELS.map(cell).join('')}</div>
+    <div class="grp">Consonants <span class="muted">(p b t d k g … are left out, they read as written)</span></div><div class="syms">${CONSONANTS.map(cell).join('')}</div>`;
+  if ($('s-accent')) $('s-accent').value = state.settings.accent === 'UK' ? 'UK' : 'US';
+}
+$('r-sounds').addEventListener('click', (e) => {
+  if (e.target.closest('#s-go')) return startSounds(null);
+  const b = e.target.closest('[data-sym]');
+  if (b) openSoundSheet(b.dataset.sym);
+});
+$('r-sounds').addEventListener('change', (e) => {
+  if (e.target.id !== 's-accent') return;
+  $('set-accent').value = e.target.value;
+  $('set-accent').dispatchEvent(new Event('change'));
+});
+async function openSoundSheet(sym) {
+  const all = await store.words();
+  const st = (await store.getMeta('sound-stats', {}))[sym];
+  const list = soundIndex(all).by[sym] || [];
+  const pair = pairOf(sym), other = pair && (pair.a === sym ? pair.b : pair.a);
+  const focus = pair || { a: sym };
+  const can = buildRound(all, { limit: 1, focus, listen: canSpeak() }).length > 0;
+  const listen = (text, label = 'Listen') => (canSpeak() ? iconBtn('speaker', label, `data-sayw="${esc(text)}"`, 'sm') : '');
+  const row = (w) => `<li><span><b>${esc(w.word)}</b> <span class="ipa">${markIpa(w.phonetic, sym, esc)}</span>${w.phNative ? ` <span class="muted">${esc(w.phNative.lang)} ${esc(w.phNative.ipa)}</span>` : ''}</span>${listen(w.word)}</li>`;
+  const pw = pair ? pairWords(all, sym, other) : [];
+  const conf = topConfusion(st);
+  openSheet(`<div class="row between"><span class="word" style="font-size:28px">${esc(sym)}</span><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <p class="muted" style="margin:4px 0 0">${esc(TIPS[sym] || '')}</p>
+    <p class="muted" style="margin:2px 0 0">${st && st.n ? `Practice wrong ${st.bad} of ${st.n}${conf ? ` · often heard as ${esc(conf)}` : ''}` : 'Not practiced yet.'}</p>
+    ${list.length ? `<ul class="wl">${list.map(row).join('')}</ul>` : '<p class="muted">None of your words has this sound yet.</p>'}
+    ${pw.length ? `<div class="grp">With ${esc(other)} next to it</div><ul class="wl">${pw.map(({ x, y }) => `<li><span><b>${esc(x.word)}</b> <span class="ipa">${markIpa(x.phonetic, sym, esc)}</span> · <b>${esc(y.word)}</b> <span class="ipa">${markIpa(y.phonetic, other, esc)}</span></span>${listen(`${x.word}, ${y.word}`, 'Listen to both')}</li>`).join('')}</ul>` : ''}
+    ${can ? `<div class="row" style="margin-top:12px"><button class="primary grow" id="s-pgo">${ic('play')}<span>Practice ${pair ? `${esc(pair.a)} and ${esc(pair.b)}` : esc(sym)}</span></button></div>` : ''}`);
+  if ($('s-pgo')) $('s-pgo').onclick = () => startSounds(focus);
+}
+async function startSounds(focus) {
+  const all = await store.words();
+  const items = buildRound(all, { limit: state.settings.limit, stats: await store.getMeta('sound-stats', {}), focus, listen: canSpeak() });
+  if (!items.length) return;
+  closeSheet();
+  state.session = { mode: 'sounds', items, focus, done: 0, total: items.length, right: 0 };
+  $('review-home').hidden = true;
+  $('review-run').hidden = false;
+  soundCard();
+}
+function soundCard() {
+  const s = state.session;
+  if (!s) return;
+  const q = s.items[s.done];
+  if (!q) {
+    $('r-progress').textContent = '';
+    $('r-card').innerHTML = `<h2 style="margin:0">Round complete</h2><p>${s.right} of ${s.total} right on the first try.</p>
+      <div class="row wrap"><button class="primary" id="r-more">${ic('play')}<span>Next round</span></button><button id="r-home">Done</button></div>`;
+    $('r-more').onclick = () => startSounds(s.focus);
+    $('r-home').onclick = () => { state.session = null; renderReviewHome(); };
+    return;
+  }
+  $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
+  const opts = (labels, cls = '') => `<div class="opts${cls}">${labels.map((o, i) => `<button data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
+  $('r-card').innerHTML = q.type === 'pair'
+    ? `<div class="muted">Listen. Which sound is in it?</div><div class="s-play"><button class="primary" id="s-play">${ic('speaker')}<span>Play again</span></button></div>${q.blank ? `<p class="muted s-blank">${esc(q.blank)}</p>` : ''}${opts(q.options, ' two')}`
+    : `<div class="muted">Which word is this?</div><p class="big-ipa">${esc(q.ipa)}</p>${opts(q.options.map((o) => o.word))}`;
+  $('r-card').insertAdjacentHTML('beforeend', `<div style="margin-top:12px"><button id="r-skip">I don't know</button></div>`);
+  if ($('s-play')) { $('s-play').onclick = () => say(q.word, 'en'); say(q.word, 'en'); }
+  $('r-skip').onclick = () => soundAnswer(-1);
+  $('r-card').querySelectorAll('.opts button').forEach((b) => (b.onclick = () => soundAnswer(Number(b.dataset.i))));
+}
+async function soundAnswer(picked) {
+  const s = state.session;
+  const q = s && s.items[s.done];
+  if (!q || s.answered === s.done) return;
+  s.answered = s.done;
+  const r = scoreAnswer(await store.getMeta('sound-stats', {}), q, picked);
+  await store.setMeta('sound-stats', r.stats);
+  if (r.right) s.right++;
+  $('r-card').querySelectorAll('.opts button').forEach((b) => {
+    const i = Number(b.dataset.i);
+    b.disabled = true;
+    if (i === q.answer) b.classList.add('right');
+    else if (i === picked) b.classList.add('wrong');
+  });
+  $('r-skip').disabled = true;
+  const mark = q.type === 'pair' ? q.sym : r.miss;
+  const why = r.miss && r.took ? `<div class="muted">${esc(r.miss)}, not ${esc(r.took)}.</div>` : '';
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<p class="verdict ${r.right ? 'ok' : 'no'}">${r.right ? 'Correct' : picked < 0 ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(q.word)}</span></p>
+    <div class="ipa">${mark ? markIpa(q.ipa, mark, esc) : esc(q.ipa)}</div>${why}${canSpeak() ? `<div style="margin-top:8px">${iconBtn('speaker', 'Listen', 'data-rsay', 'sm')}</div>` : ''}
+    <div class="grades" style="grid-template-columns:1fr"><button class="primary" data-next>Next</button></div>`;
+  $('r-card').appendChild(wrap);
+  const rs = wrap.querySelector('[data-rsay]');
+  if (rs) rs.onclick = () => say(q.word, 'en');
+  const nx = wrap.querySelector('[data-next]');
+  nx.onclick = () => { s.done++; soundCard(); };
+  nx.focus();
+}
 
 // A card with only the sentence you read is too easy: you remember the sentence, not the word.
 // Before asking, add one or two other sentences from the dictionary, then an AI sentence if a key is set. Tried once a week at most.
