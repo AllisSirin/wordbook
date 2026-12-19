@@ -1931,6 +1931,8 @@ async function fillFound(w) {
     const r = w.lang === 'ko' ? await lookupReferenceDeep(w.surface || w.word) : await lookupReference(w.surface || w.word, fetch, ['en', 'ko']);
     if (!r[0]) return false;
     found = { text: r[0].desc ? `${r[0].title}: ${r[0].desc}` : `${r[0].title}: ${r[0].extract}`, url: r[0].url, img: r[0].img || '', cands: buildCandidates({ refs: r }) };
+  } else if (w.lang === 'ko' && state.settings.relay && (found = await koDictFound(w.surface || w.word))) {
+    // A Korean word goes by the national dictionaries when they are connected, as the Look up tab does.
   } else {
     const r = await lookup(w.surface || w.word, w.lang);
     if (!r || !r.ok) return false;
@@ -1944,6 +1946,18 @@ async function fillFound(w) {
   await store.updateWord(cur);
   return cur;
 }
+async function koDictFound(word) {
+  const relay = state.settings.relay;
+  const [std, open] = await Promise.all([lookupRelay(relay, word, 'std').catch(() => []), lookupRelay(relay, word, 'open').catch(() => [])]);
+  const seen = new Set();
+  const cands = [...std.map((x) => ({ ...x, label: KO_SRC.std })), ...open.map((x) => ({ ...x, label: KO_SRC.open }))]
+    .filter((x) => x.def && !seen.has(x.def) && seen.add(x.def))
+    .slice(0, 8)
+    .map((x) => ({ label: x.label, text: x.def, pos: normPos(x.pos) || x.pos || '' }));
+  if (!cands.length) return null;
+  return { text: cands[0].text, url: '', img: '', pos: cands[0].pos, phonetic: '', lemma: '', cands };
+}
+
 // Words that were tried and not found go to the back of the line, so a few stubborn names never block the rest.
 async function fetchPending(all = false) {
   if (fetching || (!navigator.onLine && !state.dictOn)) return 0;
