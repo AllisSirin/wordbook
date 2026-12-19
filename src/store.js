@@ -1,5 +1,15 @@
 import { newCard, dayKey } from './srs.js';
 import { normPos } from './pos.js';
+import { meaningParts } from './sync.js';
+
+// The meanings taken out by hand are remembered, so a copy on another device does not bring them back; one put back is forgotten.
+function noteDropped(w, before) {
+  const now = meaningParts(w.meaning);
+  const out = meaningParts(before).filter((x) => !now.includes(x));
+  const dropped = [...new Set([...(w.dropped || []), ...out])].filter((x) => !now.includes(x)).slice(-30);
+  if (dropped.length) w.dropped = dropped;
+  else delete w.dropped;
+}
 
 export function memoryBackend() {
   const data = { words: new Map(), texts: new Map(), meta: new Map() };
@@ -83,6 +93,7 @@ export function createStore(backend, now = () => Date.now()) {
           updatedAt: now(),
         };
         if (existing.pending && meaning) { merged.pending = false; delete merged.found; }
+        noteDropped(merged, existing.meaning);
         // Saved again as a topic, a saved word becomes one: the choice made now is the newer one.
         const madeRef = !!ref && existing.kind !== 'ref' && existing.kind !== 'sent' && !ref.sent && !ref.plain && !ref.keepKind;
         if (madeRef) { merged.kind = 'ref'; merged.rtype = ''; merged.ctx = ''; merged.url = ''; merged.review = false; }
@@ -125,6 +136,8 @@ export function createStore(backend, now = () => Date.now()) {
     },
 
     async updateWord(w) {
+      const before = await backend.get('words', w.id);
+      if (before) noteDropped(w, before.meaning);
       w.updatedAt = now();
       await backend.put('words', w);
     },

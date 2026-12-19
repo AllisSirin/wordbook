@@ -614,6 +614,37 @@ describe('book and chapter', () => {
   });
 });
 
+describe('a meaning taken out stays out', () => {
+  const W = (key, updatedAt, extra = {}) => ({ id: 'id-' + key, key, word: key.slice(3), meaning: 'm', createdAt: 1, updatedAt, sentences: [], ...extra });
+  const D = (o = {}) => ({ v: 1, words: [], texts: [], log: {}, pos: {}, tomb: {}, ...o });
+  test('an edit that removes a meaning is remembered, and putting it back forgets it', async () => {
+    const s = createStore(memoryBackend(), () => 1000);
+    const w = (await s.saveWord({ lang: 'en', word: 'happy', meaning: '행복한, 적절한' })).word;
+    await s.updateWord({ ...w, meaning: '행복한' });
+    const a = (await s.words())[0];
+    expect(a.dropped).toEqual(['행복한, 적절한']);
+    await s.updateWord({ ...a, meaning: '행복한 / 행복한, 적절한' });
+    expect((await s.words())[0].dropped).toBeUndefined();
+  });
+  test('sync does not bring back a meaning removed on this device', () => {
+    const here = D({ words: [W('en:happy', 20, { meaning: '행복한', dropped: ['행복한, 적절한'] })] });
+    const there = D({ words: [W('en:happy', 10, { meaning: '행복한, 적절한' })] });
+    for (const m of [mergeDocs(here, there, 30), mergeDocs(there, here, 30)]) {
+      expect(m.words[0].meaning).toBe('행복한');
+      expect(m.words[0].dropped).toEqual(['행복한, 적절한']);
+    }
+  });
+  test('a word deleted and saved again does not take the meaning of the deleted copy', () => {
+    const here = D({ words: [W('en:happy', 30, { meaning: '기쁜' })], tomb: { 'w:en:happy': 20 } });
+    const there = D({ words: [W('en:happy', 10, { meaning: '행복한' })] });
+    for (const m of [mergeDocs(here, there, 40), mergeDocs(there, here, 40)]) expect(m.words.map((w) => w.meaning)).toEqual(['기쁜']);
+  });
+  test('meanings added on two devices are still united', () => {
+    const m = mergeDocs(D({ words: [W('en:run', 20, { meaning: '달리다' })] }), D({ words: [W('en:run', 10, { meaning: '운영하다' })] }), 30);
+    expect(m.words[0].meaning).toBe('달리다 / 운영하다');
+  });
+});
+
 describe('similar words', () => {
   test('the dictionary synonyms come once, without the word itself', () => {
     const r = parseEnglish([{ word: 'happy', meanings: [{ partOfSpeech: 'adjective', synonyms: ['glad', 'Content'], definitions: [{ definition: 'feeling joy', synonyms: ['glad', 'happy', 'merry'] }] }] }]);

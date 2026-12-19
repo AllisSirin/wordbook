@@ -27,6 +27,8 @@ export function sameDoc(a, b) {
   return stable(normalize(a)) === stable(normalize(b));
 }
 
+export const meaningParts = (m) => String(m || '').split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
+
 function mergeSentences(w, other) {
   const seen = new Set((w.sentences || []).map((s) => s.text));
   const extra = (other.sentences || []).filter((s) => !seen.has(s.text));
@@ -34,15 +36,18 @@ function mergeSentences(w, other) {
 }
 
 // The newer record wins, but meanings are united (as store.mergeInto does) and each count keeps its larger value.
+// A meaning taken out by hand on either side (`dropped`) is not brought back from the other.
 function mergeWord(win, lose) {
   let w = mergeSentences(win, lose);
-  const parts = (m) => String(m || '').split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
-  const have = parts(w.meaning);
-  const extra = parts(lose.meaning).filter((x) => !have.includes(x));
+  const have = meaningParts(w.meaning);
+  const gone = new Set([...(win.dropped || []), ...(lose.dropped || [])]);
+  const extra = meaningParts(lose.meaning).filter((x) => !have.includes(x) && !gone.has(x));
   if (extra.length) {
     w = { ...w, meaning: [...have, ...extra].join(' / ') };
     if (w.pending) { w.pending = false; delete w.found; }
   }
+  const dropped = [...gone].filter((x) => !have.includes(x) && !extra.includes(x)).slice(-30);
+  if (stable(dropped) !== stable(w.dropped || [])) w = dropped.length ? { ...w, dropped } : (({ dropped: _, ...rest }) => rest)(w);
   if (w.stats || lose.stats) {
     const stats = { ...(lose.stats || {}), ...(w.stats || {}) };
     for (const [k, v] of Object.entries(lose.stats || {})) if (typeof v === 'number') stats[k] = Math.max(stats[k] || 0, v);
@@ -62,7 +67,10 @@ export function mergeDocs(a, b, now = Date.now()) {
   for (const w of a.words) words.set(w.key, w);
   for (const w of b.words) {
     const mine = words.get(w.key);
-    if (!mine) words.set(w.key, w);
+    // A copy older than the word's deletion belongs to the deleted word: a word saved again after it starts fresh.
+    const dead = (r) => (tomb['w:' + w.key] || 0) >= ts(r);
+    if (!mine || dead(mine)) words.set(w.key, w);
+    else if (dead(w)) continue;
     else {
       const win = ts(w) > ts(mine) || (ts(w) === ts(mine) && stable(w) > stable(mine)) ? w : mine;
       words.set(w.key, mergeWord(win, win === w ? mine : w));
