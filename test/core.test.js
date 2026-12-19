@@ -1568,3 +1568,22 @@ describe('words spelled alike', () => {
     expect(parseEnglish([json[1]]).prons).toBeUndefined();
   });
 });
+
+describe('saving a saved word again as a topic', () => {
+  test('it becomes a topic, keeping its meaning and sentences', async () => {
+    const s = createStore(memoryBackend());
+    await s.saveWord({ lang: 'en', word: 'hogsmeade', surface: 'Hogsmeade', meaning: '마을', sentence: 'They went to Hogsmeade.' });
+    const r = await s.saveWord({ lang: 'en', word: 'hogsmeade', surface: 'Hogsmeade', meaning: '마을', ref: { rtype: 'Place', ctx: '', url: 'https://x', review: false, pending: false } });
+    expect(r.madeRef).toBe(true);
+    expect(r.word).toMatchObject({ kind: 'ref', rtype: 'Place', url: 'https://x', review: false, meaning: '마을' });
+    expect(r.word.sentences).toHaveLength(1);
+    expect((await s.saveWord({ lang: 'en', word: 'hogsmeade', meaning: '마을', ref: { rtype: 'Place' } })).madeRef).toBe(false);
+  });
+  test('a sentence or a look-up-later save does not make a topic', async () => {
+    const s = createStore(memoryBackend());
+    await s.saveWord({ lang: 'ko', word: '사과', meaning: 'apple' });
+    const r = await s.saveWord({ lang: 'ko', word: '사과', meaning: '', ref: { pending: true, plain: true } });
+    expect(r.madeRef).toBe(false);
+    expect(r.word.kind).toBeUndefined();
+  });
+});

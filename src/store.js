@@ -83,7 +83,10 @@ export function createStore(backend, now = () => Date.now()) {
           updatedAt: now(),
         };
         if (existing.pending && meaning) { merged.pending = false; delete merged.found; }
-        if (existing.kind === 'ref' && ref) {
+        // Saved again as a topic, a saved word becomes one: the choice made now is the newer one.
+        const madeRef = !!ref && existing.kind !== 'ref' && existing.kind !== 'sent' && !ref.sent && !ref.plain;
+        if (madeRef) { merged.kind = 'ref'; merged.rtype = ''; merged.ctx = ''; merged.url = ''; merged.review = false; }
+        if (merged.kind === 'ref' && ref && !ref.sent && !ref.plain) {
           if (meaning) merged.pending = false;
           if (ref.rtype) merged.rtype = ref.rtype;
           if (ref.ctx) merged.ctx = ref.ctx;
@@ -92,7 +95,7 @@ export function createStore(backend, now = () => Date.now()) {
           delete merged.found;
         }
         await backend.put('words', merged);
-        return { word: merged, created: false, addedMeaning: merged.meaning !== existing.meaning };
+        return { word: merged, created: false, addedMeaning: merged.meaning !== existing.meaning, madeRef };
       }
       const w = {
         id: uid(),

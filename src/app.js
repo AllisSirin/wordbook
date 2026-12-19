@@ -1110,7 +1110,7 @@ function buildLookupSheet(ctx, data) {
       replaced = true;
     }
     const stayed = asRef && r.word.kind !== 'ref';
-    toast((r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
+    toast((r.madeRef ? 'Changed to a topic.' : r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
     refreshKnown();
     refreshBadge();
@@ -1612,7 +1612,7 @@ async function koSave() {
   const res = await store.saveWord({ lang: 'ko', word: w, surface: w, meaning, pos: c ? c.pos : '', book: cat, ref });
   if (img && res.word.kind === 'ref') await store.setMeta('img:' + res.word.key, img);
   const stayed = isRef && res.word.kind !== 'ref';
-  toast((res.created ? `Saved “${w}”.` : res.addedMeaning ? `“${w}” was already saved. Added the new meaning.` : `“${w}” already exists.`) + (stayed ? ` It stays a word${img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
+  toast((res.madeRef ? `Changed “${w}” to a topic.` : res.created ? `Saved “${w}”.` : res.addedMeaning ? `“${w}” was already saved. Added the new meaning.` : `“${w}” already exists.`) + (stayed ? ` It stays a word${img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
   addPron(res.word.id);
   koDone();
 }
