@@ -1,6 +1,6 @@
 import { newCard, dayKey } from './srs.js';
 import { normPos } from './pos.js';
-import { meaningParts } from './sync.js';
+import { meaningParts, stable } from './sync.js';
 
 // The meanings taken out by hand are remembered, so a copy on another device does not bring them back; one put back is forgotten.
 function noteDropped(w, before) {
@@ -65,9 +65,53 @@ const ts = (r) => (r && (r.updatedAt || r.createdAt)) || 0;
 export const bookOf = (w, bookByText = {}) => w.book === null ? '' : w.book || bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
 export const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
 
-export function createStore(backend, now = () => Date.now()) {
+// An explanation or a memo can be long. Kept apart from the word, reading every word stays quick as the list grows;
+// the word only says which it has. A record read here carries `long`: a field it leaves out is kept as it was.
+// A record without `long` (a new one, one from sync or a backup) is whole: a field it leaves out is none.
+const LONG_FIELDS = ['drill', 'memo'];
+const longKey = (id) => 'long:' + id;
+export const hasLong = (w, f) => (typeof w[f] === 'string' ? !!w[f] : !!(w.long && w.long[f]));
+
+function splitLong(raw) {
+  const putWord = async (w) => {
+    const given = LONG_FIELDS.filter((f) => typeof w[f] === 'string');
+    if (w.long && !given.length) return raw.put('words', w);
+    const old = (await raw.get('meta', longKey(w.id)))?.value || {};
+    const body = w.long ? { ...old } : {};
+    for (const f of given) if (w[f]) body[f] = w[f]; else delete body[f];
+    const rec = { ...w, long: Object.fromEntries(Object.keys(body).map((f) => [f, true])) };
+    for (const f of LONG_FIELDS) delete rec[f];
+    if (Object.keys(body).length) await raw.put('meta', { key: longKey(w.id), value: body });
+    else if (Object.keys(old).length) await raw.delete('meta', longKey(w.id));
+    return raw.put('words', rec);
+  };
+  return {
+    ...raw,
+    put: (s, v) => (s === 'words' ? putWord(v) : raw.put(s, v)),
+    delete: async (s, k) => {
+      const r = await raw.delete(s, k);
+      if (s === 'words') await raw.delete('meta', longKey(k)).catch(() => {});
+      return r;
+    },
+  };
+}
+
+export function createStore(backend0, now = () => Date.now()) {
+  const backend = splitLong(backend0);
+  const withLong = async (w) => {
+    if (!w || !w.long || !Object.keys(w.long).length) return w ? { ...w } : w;
+    const { long, ...r } = w;
+    const body = (await backend.get('meta', longKey(w.id)))?.value || {};
+    for (const f of LONG_FIELDS) if (typeof r[f] !== 'string' && body[f]) r[f] = body[f];
+    return { ...r, long };
+  };
+  // Whole records, as sync and backups carry them.
+  const whole = async (w) => { const { long: _, ...r } = await withLong(w); return r; };
+  const wholeWords = async () => Promise.all((await backend.all('words')).map(whole));
   return {
     backend,
+    withLong,
+    wholeWords,
 
     async words() {
       return backend.all('words');
@@ -167,6 +211,9 @@ export function createStore(backend, now = () => Date.now()) {
         chapter: k.chapter || d.chapter,
         updatedAt: now(),
       };
+      const kl = await withLong(k), dl = await withLong(d);
+      if (dl.memo) merged.memo = [kl.memo, dl.memo].filter(Boolean).join('\n\n');
+      if (!kl.drill && dl.drill) merged.drill = dl.drill;
       if (meaning) { merged.pending = false; delete merged.found; }
       await backend.put('words', merged);
       await this.deleteWord(dropId);
@@ -211,7 +258,7 @@ export function createStore(backend, now = () => Date.now()) {
       if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0, ...(rd.done && rd.done[id] ? { d: 1 } : {}) };
       return {
         v: 1,
-        words: await backend.all('words'),
+        words: await wholeWords(),
         texts: await backend.all('texts'),
         log: await this.getMeta('log', {}),
         pos,
@@ -222,7 +269,7 @@ export function createStore(backend, now = () => Date.now()) {
 
     // `base` is the snapshot `doc` was merged from. Anything written here after it was taken is kept.
     async applySnapshot(doc, base = null) {
-      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const same = (a, b) => stable(a) === stable(b);
       const tomb = { ...(doc.tomb || {}) };
       if (base) {
         const cur = await this.getMeta('tomb', {});
@@ -231,7 +278,7 @@ export function createStore(backend, now = () => Date.now()) {
       const keys = new Set(doc.words.map((w) => w.key));
       for (const [store, list] of [['words', doc.words], ['texts', doc.texts]]) {
         const tk = (r) => (store === 'words' ? 'w:' + r.key : 't:' + r.id);
-        const have = new Map((await backend.all(store)).map((r) => [r.id, r]));
+        const have = new Map((store === 'words' ? await wholeWords() : await backend.all(store)).map((r) => [r.id, r]));
         const ids = new Set(list.map((r) => r.id));
         const known = base ? new Set((base[store] || []).map((r) => r.id)) : null;
         for (const r of have.values()) {
@@ -268,7 +315,7 @@ export function createStore(backend, now = () => Date.now()) {
 
     async exportJson() {
       return JSON.stringify(
-        { version: 1, words: await backend.all('words'), texts: await backend.all('texts'), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
+        { version: 1, words: await wholeWords(), texts: await backend.all('texts'), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
         null,
         1,
       );

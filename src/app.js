@@ -1,4 +1,4 @@
-import { createStore, idbBackend, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
+import { createStore, idbBackend, hasLong, wordKey, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
@@ -179,7 +179,7 @@ async function keepSentence(sentence, focus, note = '') {
   const newQ = q && !(w.note || '').split('\n').includes(q);
   if (newQ) { w.note = w.note ? `${w.note}\n${q}` : q; dirty = true; }
   // The saved explanation does not cover a new part or question: it is kept, and asked again when the AI is next reachable.
-  if (dirty && w.drill) w.drillStale = true;
+  if (dirty && hasLong(w, 'drill')) w.drillStale = true;
   if (dirty) await store.updateWord(w);
   return { r, w, newPart, newQ };
 }
@@ -915,6 +915,7 @@ async function drillInto(out, w, { again = false } = {}) {
   out.classList.add('md');
   const canAsk = hasKey(state.settings) && navigator.onLine;
   if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
+  if (hasLong(w, 'drill') && typeof w.drill !== 'string') Object.assign(w, await store.withLong(w));
   if (w.drill && !again) {
     out.innerHTML = renderMd(w.drill) + (w.drillStale ? `<p class="muted">You added a part or a question after this was saved.</p><div class="tools">${drillTools()}</div>` : '');
     if (w.drillStale) bindDrillTools(out, out, w);
@@ -1276,6 +1277,7 @@ async function gotoSaved(id) {
     const x = (await store.words()).find((y) => y.id === id);
     if (!x) return;
     $('w-search').value = x.word;
+    wShown = PAGE;
     await renderWords();
     li = $('w-list').querySelector(`li[data-id="${CSS.escape(id)}"]`);
   }
@@ -1429,9 +1431,10 @@ function fitDlg() {
   dlg.style.height = v.height + 'px';
 }
 if (window.visualViewport) { visualViewport.addEventListener('resize', () => !$('edit-dlg').hidden && fitDlg()); visualViewport.addEventListener('scroll', () => !$('edit-dlg').hidden && fitDlg()); }
-function editWord(w, li) {
+function editWord(w0, li) {
   return new Promise(async (resolve) => {
     const dlg = $('edit-dlg');
+    const w = await store.withLong(w0);
     const all = await store.words();
     $('ed-word').value = w.word;
     $('ed-meaning').value = w.meaning || '';
@@ -1452,6 +1455,7 @@ function editWord(w, li) {
     $('ed-focus').value = (w.focus || []).join('\n');
     $('ed-note').value = w.note || '';
     $('ed-drill').value = w.drill || '';
+    $('ed-memo').value = w.memo || '';
     let isRef = w.kind === 'ref';
     const paintKind = () => {
       $('ed-title').textContent = isSentW ? 'Edit sentence' : isRef ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
@@ -1488,13 +1492,14 @@ function editWord(w, li) {
       const oldKey = w.key;
       const oldImg = isSentW ? '' : await store.getMeta('img:' + oldKey, '');
       const u = { ...w };
+      u.memo = $('ed-memo').value.replace(/^(\s*\n)+/, '').trimEnd();
       if (isSentW) {
         const s2 = nw.replace(/\s+/g, ' ');
         if (s2 && s2 !== (w.surface || w.word)) { u.word = s2; u.surface = s2; u.key = wordKey(u.lang, s2); if (all.some((x) => x.id !== w.id && x.key === u.key)) { toast('That sentence is already saved.'); return; } }
         u.focus = [...new Set($('ed-focus').value.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
         u.note = $('ed-note').value.trim();
         const d = unfence($('ed-drill').value);
-        if (d) u.drill = d; else delete u.drill;
+        u.drill = d;
         if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
       } else if (nw && nw !== w.word) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; }
       if (!isSentW) {
@@ -1896,7 +1901,7 @@ const wordLi = (w) => {
   const acts = [
     hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent || w.pending ? '' : iconBtn('similar', 'Similar words', 'data-act="sim"', 'sm'),
-    sent ? iconBtn('sparkle', w.drill ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
+    sent ? iconBtn('sparkle', hasLong(w, 'drill') ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
@@ -1906,12 +1911,15 @@ const wordLi = (w) => {
     ${ref && w.ctx ? `<div class="s">In this book: ${esc(w.ctx)}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && w.drill ? `<details class="pvw drill"><summary>Explanation</summary><div class="md">${renderMd(w.drill)}</div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
-    ${sent && !w.drill ? '<div class="s">No explanation yet.</div>' : ''}
+    ${sent && hasLong(w, 'drill') ? `<details class="pvw drill" data-long="drill"><summary>Explanation</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && !hasLong(w, 'drill') ? '<div class="s">No explanation yet.</div>' : ''}
+    ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Memo</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
 
+const PAGE = 300;
+let wShown = PAGE;
 async function renderWords() {
   const words = await store.words();
   const q = $('w-search').value.trim().toLowerCase();
@@ -1923,8 +1931,11 @@ async function renderWords() {
   const list = words
     .filter((w) => (!lang || w.lang === lang) && kindOk(w) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (w.ctx || '').toLowerCase().includes(q)))
     .sort((a, b) => b.createdAt - a.createdAt);
-  $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (list.length > 300 ? ' (showing the newest 300, use search or filters)' : '');
-  $('w-list').innerHTML = list.length ? list.slice(0, 300).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
+  const shown = Math.min(wShown, list.length);
+  $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (shown < list.length ? ` · newest ${shown} shown` : '');
+  $('w-list').innerHTML = list.length ? list.slice(0, shown).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
+  $('w-more-row').hidden = shown >= list.length;
+  $('w-more').textContent = `Show ${Math.min(PAGE, list.length - shown)} more`;
   $('w-list').querySelectorAll('img[data-key]').forEach(async (im) => {
     const d = await store.getMeta('img:' + im.dataset.key, '');
     if (d) { im.src = d; im.hidden = false; }
@@ -2131,7 +2142,7 @@ async function fetchPending(all = false) {
   return n;
 }
 $('w-pend').addEventListener('click', async (e) => {
-  if (e.target.closest('#w-pshow')) { $('w-kind').value = 'pending'; return renderWords(); }
+  if (e.target.closest('#w-pshow')) { $('w-kind').value = 'pending'; return refilter(); }
   if (!e.target.closest('#w-fetch')) return;
   const left = (await store.words()).filter((w) => w.pending && !w.found).length;
   paintPending(await store.words());
@@ -2190,11 +2201,20 @@ async function paintWMan(mode = '') {
   if ($('wman-ok')) $('wman-ok').onclick = () => go(mode === 'rename' ? $('wman-name').value.trim() : '');
   if ($('wman-name')) $('wman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('wman-ok').click(); } if (e.key === 'Escape') paintWMan(); });
 }
-$('w-search').addEventListener('input', renderWords);
-$('w-lang').addEventListener('change', renderWords);
-$('w-kind').addEventListener('change', renderWords);
-$('w-book').addEventListener('change', () => { $('w-chap').value = '*'; renderWords(); });
-$('w-chap').addEventListener('change', renderWords);
+const refilter = () => { wShown = PAGE; renderWords(); };
+$('w-search').addEventListener('input', refilter);
+$('w-lang').addEventListener('change', refilter);
+$('w-kind').addEventListener('change', refilter);
+$('w-book').addEventListener('change', () => { $('w-chap').value = '*'; refilter(); });
+$('w-chap').addEventListener('change', refilter);
+$('w-list').addEventListener('toggle', async (e) => {
+  const d = e.target;
+  if (!d.open || !d.dataset || !d.dataset.long || d.dataset.done) return;
+  d.dataset.done = '1';
+  const w = (await view('words')).find((x) => x.id === d.closest('li').dataset.id);
+  if (w) d.querySelector('.md').innerHTML = renderMd((await store.withLong(w))[d.dataset.long] || '');
+}, true);
+$('w-more').addEventListener('click', () => { wShown += PAGE; renderWords(); });
 $('w-list').addEventListener('click', async (e) => {
   const sim = e.target.closest('[data-sim],[data-simid]');
   if (sim) return sim.dataset.sim ? openSimilar(sim.dataset.sim) : gotoSaved(sim.dataset.simid);
@@ -2208,6 +2228,8 @@ $('w-list').addEventListener('click', async (e) => {
     const li = btn.closest('li');
     const saved = li.querySelector('details.drill');
     if (btn.dataset.act === 'drill' && saved) { saved.open = !saved.open; return; }
+    Object.assign(w, await store.withLong(w));
+    if (saved) { saved.dataset.done = '1'; saved.querySelector('.md').innerHTML = renderMd(w.drill || ''); }
     if (btn.dataset.act === 'redrill' && !hasKey(state.settings)) return toast('Add an AI key in Settings to ask here, or use Copy question.');
     if (saved) saved.open = true;
     btn.disabled = true;
@@ -2421,7 +2443,7 @@ $('r-mode').addEventListener('click', (e) => {
 });
 // Words and saved sentences are reviewed apart: each has its own due list.
 // A sentence comes to review only once it has an explanation: there is nothing to check yourself against without one.
-const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter((w) => isSent(w) && w.drill) : byLang(ws));
+const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter((w) => isSent(w) && hasLong(w, 'drill')) : byLang(ws));
 const dueOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? dueSentences : dueWords)(ws, now, lim);
 const upOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? upcomingSentences : upcomingWords)(ws, now, lim);
 const byLang = (ws) => (rLang === '*' ? ws : ws.filter((w) => w.lang === rLang));
@@ -2455,7 +2477,7 @@ async function renderReviewHome() {
     return renderSounds(allWords);
   }
   $('r-lang').hidden = rMode === 'sent';
-  const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !w.drill).length : 0;
+  const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !hasLong(w, 'drill')).length : 0;
   const words = poolOf(allWords);
   fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
   const bv = $('r-book').value, cv = $('r-chap').value;
@@ -2496,6 +2518,7 @@ $('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-nodrill').addEventListener('click', (e) => {
   if (!e.target.closest('#r-nodrill-go')) return;
   $('w-kind').value = 'sent';
+  wShown = PAGE;
   showTab('words');
 });
 $('r-quit').addEventListener('click', () => { state.session = null; renderReviewHome(); });
@@ -2686,9 +2709,11 @@ function sentCard(card) {
     if (!(await editWord(card))) return;
     const cur = (await store.words()).find((x) => x.id === card.id);
     if (!cur || state.session !== s || s.cur.card !== card) return;
-    Object.assign(card, cur);
+    for (const f of ['drill', 'memo']) delete card[f];
+    Object.assign(card, await store.withLong(cur));
     $('r-card').querySelector('.sq').innerHTML = markParts(card.surface, card.focus, esc);
     if (card.drill) $('r-drill').innerHTML = renderMd(card.drill);
+    paintMemo($('r-drill'), card, true);
   };
   $('r-show').onclick = async () => {
     $('r-show').disabled = true;
@@ -2696,6 +2721,7 @@ function sentCard(card) {
     if (state.session !== s || s.cur.card !== card) return;
     $('r-show').hidden = true;
     $('r-sedit').hidden = false;
+    await paintMemo($('r-drill'), card, true);
     const pv = previewIntervals(card.srs);
     const wrap = document.createElement('div');
     wrap.innerHTML = `<div class="grades g4">
@@ -2706,6 +2732,20 @@ function sentCard(card) {
     $('r-card').appendChild(wrap);
     wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, b.dataset.g !== 'again')));
   };
+}
+
+// Your memo on the back of the card, after the answer.
+async function paintMemo(box, card, after = false) {
+  let m = box.querySelector('.md.memo');
+  if (!hasLong(card, 'memo')) { if (m) m.remove(); return; }
+  if (typeof card.memo !== 'string') Object.assign(card, await store.withLong(card));
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'md memo';
+    const g = box.querySelector('.grades');
+    if (g && !after) g.before(m); else box.appendChild(m);
+  }
+  m.innerHTML = renderMd(card.memo);
 }
 
 function reveal(ok, given) {
@@ -2731,6 +2771,7 @@ function reveal(ok, given) {
     wrap.innerHTML = `${verdict}<div class="grades" style="grid-template-columns:1fr"><button class="primary" data-g="again">Next<small>again in 10m</small></button></div>`;
   }
   $('r-card').appendChild(wrap);
+  paintMemo(wrap, card);
   const rs = wrap.querySelector('[data-rsay]');
   if (rs) rs.onclick = () => say(card.word, card.lang);
   if (rs && state.settings.autoSay) say(card.word, card.lang);
@@ -2900,6 +2941,13 @@ async function cleanDrills() {
   await store.setMeta('drill-before-clean', was);
   for (const w of todo) { w.drill = cleanSaved(w.drill); await store.updateWord(w); }
 }
+// Words saved before explanations and memos were kept apart still carry them; moved once, not an edit.
+async function moveLong() {
+  const todo = (await view('words')).filter((w) => !w.long && (typeof w.drill === 'string' || typeof w.memo === 'string'));
+  if (!todo.length) return;
+  muted = true;
+  try { for (const w of todo) await store.backend.put('words', w); } finally { muted = false; }
+}
 
 (async function boot() {
   const saved = await store.getMeta('settings', null);
@@ -2916,6 +2964,7 @@ async function cleanDrills() {
   $('set-model').value = state.settings.model || '';
   $('set-model').placeholder = DEFAULT_MODEL;
   await cleanDrills();
+  await moveLong();
   await refreshSaved();
   renderTextList();
   refreshBadge();

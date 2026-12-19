@@ -12,7 +12,7 @@ import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, v
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
-import { createStore, memoryBackend, toCsv, toAnkiTsv } from '../src/store.js';
+import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv } from '../src/store.js';
 
 const DAY = 86400000;
 
@@ -1683,5 +1683,65 @@ describe('app files', () => {
     const all = srcFiles();
     expect(shell).toEqual(all);
     expect([...pre, 'src/app.js'].sort()).toEqual(all);
+  });
+});
+
+describe('long text kept apart', () => {
+  const mk = () => { const b = memoryBackend(); return { b, s: createStore(b, () => 1000) }; };
+  const sent = async (s) => (await s.saveWord({ lang: 'en', word: 'It rained all day.', surface: 'It rained all day.', meaning: '', ref: { sent: true } })).word;
+  test('the word keeps only which it has, the text sits apart', async () => {
+    const { b, s } = mk();
+    const w = await sent(s);
+    await s.updateWord({ ...w, drill: '**rained** is past', memo: '- my note' });
+    const [raw] = await b.all('words');
+    expect(raw.drill).toBeUndefined();
+    expect(raw.memo).toBeUndefined();
+    expect(raw.long).toEqual({ drill: true, memo: true });
+    const [light] = await s.words();
+    expect(hasLong(light, 'memo')).toBe(true);
+    const full = await s.withLong(light);
+    expect(full.drill).toBe('**rained** is past');
+    expect(full.memo).toBe('- my note');
+  });
+  test('saving a word read from the list keeps its text; an empty one clears it', async () => {
+    const { s } = mk();
+    const w = await sent(s);
+    await s.updateWord({ ...w, drill: 'D', memo: 'M' });
+    const [light] = await s.words();
+    await s.updateWord({ ...light, note: 'why?' });
+    let full = await s.withLong((await s.words())[0]);
+    expect([full.drill, full.memo, full.note]).toEqual(['D', 'M', 'why?']);
+    await s.updateWord({ ...(await s.words())[0], memo: '' });
+    full = await s.withLong((await s.words())[0]);
+    expect([full.drill, full.memo]).toEqual(['D', undefined]);
+    expect(hasLong((await s.words())[0], 'memo')).toBe(false);
+  });
+  test('sync and backups carry whole words, and a whole word without the text has none', async () => {
+    const { b, s } = mk();
+    const w = await sent(s);
+    await s.updateWord({ ...w, drill: 'D', memo: 'M' });
+    const snap = await s.snapshot();
+    expect(snap.words[0].drill).toBe('D');
+    expect(snap.words[0].memo).toBe('M');
+    expect(snap.words[0].long).toBeUndefined();
+    expect(JSON.parse(await s.exportJson()).words[0].memo).toBe('M');
+    const { memo: _, ...noMemo } = snap.words[0];
+    await s.applySnapshot({ ...snap, words: [{ ...noMemo, updatedAt: 2000 }] });
+    const full = await s.withLong((await s.words())[0]);
+    expect([full.drill, full.memo]).toEqual(['D', undefined]);
+    const t = createStore(memoryBackend(), () => 1000);
+    await t.importJson(await s.exportJson());
+    expect((await t.withLong((await t.words())[0])).drill).toBe('D');
+    await s.deleteWord(w.id);
+    expect((await b.all('meta')).some((m) => String(m.key).startsWith('long:'))).toBe(false);
+  });
+  test('joining two saved copies keeps both memos', async () => {
+    const { s } = mk();
+    const a = (await s.saveWord({ lang: 'en', word: 'run', meaning: '달리다' })).word;
+    const c = (await s.saveWord({ lang: 'en', word: 'runs', meaning: '운영하다' })).word;
+    await s.updateWord({ ...a, memo: 'one' });
+    await s.updateWord({ ...c, memo: 'two' });
+    await s.mergeInto(a.id, c.id);
+    expect((await s.withLong((await s.words()).find((x) => x.id === a.id))).memo).toBe('one\n\ntwo');
   });
 });
