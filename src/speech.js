@@ -13,6 +13,13 @@ export function speechLang(lang, accent = 'US') {
   return lang === 'ko' ? 'ko-KR' : accent === 'UK' ? 'en-GB' : 'en-US';
 }
 
+// Without a voice for the language the browser reads it with another one, so the button is better left out.
+export function hasVoice(lang) {
+  if (!canSpeak()) return false;
+  const vs = speechSynthesis.getVoices().length ? speechSynthesis.getVoices() : cached;
+  return !vs.length || !!pickVoice(vs, lang);
+}
+
 export function canSpeak() {
   return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
 }

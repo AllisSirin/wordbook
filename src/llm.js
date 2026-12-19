@@ -191,10 +191,10 @@ export function parseJson(text) {
 
 export function wordPrompt({ word, sentence, context }) {
   return [
-    '당신은 영어 학습자를 돕는 영한 사전입니다. 아래 글에서 선택한 영어 표현의 한국어 뜻을 알려 주세요.',
-    '이 문장에서 쓰인 뜻을 우선하고, 한국어 뜻은 짧은 낱말이나 구로 쓰세요. 설명하는 문장으로 쓰지 마세요.',
+    `당신은 영어 학습자를 돕는 영한 사전입니다. 아래 ${sentence ? '글에서 선택한 ' : ''}영어 표현의 한국어 뜻을 알려 주세요.`,
+    `${sentence ? '이 문장에서 쓰인 뜻을 우선하고, 한국어' : '가장 흔히 쓰이는 뜻을 우선하고, 한국어'} 뜻은 짧은 낱말이나 구로 쓰세요. 설명하는 문장으로 쓰지 마세요.`,
     '',
-    `선택한 표현: ${word}`,
+    `${sentence ? '선택한 ' : ''}표현: ${word}`,
     sentence ? `문장: ${sentence}` : '',
     context && context !== sentence ? `앞뒤 문맥: ${context}` : '',
     '',

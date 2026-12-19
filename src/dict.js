@@ -33,10 +33,10 @@ export const ASK_MODES = {
 export function aiPrompt({ word, sentence, context, text, mode = 'word', question = '' }) {
   const whole = mode !== 'word' && sentence && text && sentence.replace(/\s+/g, ' ').trim() !== text.replace(/\s+/g, ' ').trim() ? sentence : '';
   if (mode === 'word') {
-    const lines = ['아래 글에서 선택한 영어 표현이 이 문맥에서 무슨 뜻인지 한국어로 설명해 주세요.', '', `선택한 표현: ${word}`];
+    const lines = [sentence ? '아래 글에서 선택한 영어 표현이 이 문맥에서 무슨 뜻인지 한국어로 설명해 주세요.' : '아래 영어 표현의 한국어 뜻을 설명해 주세요.', '', `${sentence ? '선택한 ' : ''}표현: ${word}`];
     if (sentence) lines.push(`문장: ${sentence}`);
     if (context && context !== sentence) lines.push(`앞뒤 문맥: ${context}`);
-    lines.push('', '다음 순서로 답해 주세요.', '1. 이 문맥에서의 뜻', '2. 다른 뜻과의 차이', '3. 비슷한 표현', '4. 쉬운 예문 1개와 번역');
+    lines.push('', '다음 순서로 답해 주세요.', sentence ? '1. 이 문맥에서의 뜻' : '1. 주요 뜻', sentence ? '2. 다른 뜻과의 차이' : '2. 뜻마다 쓰이는 때', '3. 비슷한 표현', '4. 쉬운 예문 1개와 번역');
     return lines.join('\n');
   }
   const m = ASK_MODES[mode] || ASK_MODES.explain;

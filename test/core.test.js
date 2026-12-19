@@ -8,7 +8,7 @@ import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType } from '../src/dict.js';
-import { pickVoice, speechLang } from '../src/speech.js';
+import { pickVoice, speechLang, hasVoice } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, LlmError, forgetModel } from '../src/llm.js';
@@ -206,6 +206,15 @@ describe('dict', () => {
     const p = aiPrompt({ word: 'run', sentence: 'They run it.', context: 'Before. They run it. After.' });
     expect(p).toContain('선택한 표현: run');
     expect(p).toContain('앞뒤 문맥: Before.');
+  });
+
+  test('a word typed in the Look up tab has no text, so neither prompt asks about one', async () => {
+    const { wordPrompt } = await import('../src/llm.js');
+    for (const p of [aiPrompt({ word: 'tenacious', sentence: '', context: '' }), wordPrompt({ word: 'tenacious', sentence: '', context: '' })]) {
+      expect(p).toContain('표현: tenacious');
+      expect(p).not.toMatch(/아래 글에서|이 문장에서|선택한 표현/);
+    }
+    expect(wordPrompt({ word: 'run', sentence: 'They run it.' })).toContain('이 문장에서 쓰인 뜻을 우선');
   });
 });
 
@@ -477,6 +486,7 @@ describe('발음', () => {
   test('억양에 맞는 음성을 고르고 좋은 음성을 우선', () => {
     expect(pickVoice(voices, 'en', 'US').name).toBe('Google US English');
     expect(pickVoice(voices, 'en', 'UK').name).toBe('A');
+    expect(hasVoice('ko')).toBe(false);
     expect(pickVoice(voices, 'ko').name).toBe('K');
   });
   test('원하는 억양이 없으면 다른 영어로, 아예 없으면 null', () => {
@@ -734,7 +744,14 @@ describe('questions copied to another AI', () => {
     expect(md2(t)).toContain('<b>give up</b>');
     expect(unfence('  ```\r\n뜻\r\n```  ')).toBe('뜻');
     expect(unfence('그냥 답')).toBe('그냥 답');
-    expect(unfence('앞 ```text\n뜻\n``` 뒤')).toBe('앞 ```text\n뜻\n``` 뒤');
+    expect(unfence('정리했어요.\n\n```text\n**뜻**\n- 예문\n```\n\n더 궁금하면 물어보세요.')).toBe('**뜻**\n- 예문');
+    expect(unfence('text\n1. **뜻**: 포기하다')).toBe('1. **뜻**: 포기하다');
+    expect(unfence('text\n그냥 글')).toBe('text\n그냥 글');
+    expect(unfence('뜻은\ntext\n- 하나')).toBe('뜻은\ntext\n- 하나');
+  });
+  test('answers saved with their fences still render, __bold__ too', () => {
+    expect(md2('```text\n**a**\n```')).toBe('<p><b>a</b></p>');
+    expect(md2('__굵게__ 글')).toBe('<p><b>굵게</b> 글</p>');
   });
 });
 
@@ -813,6 +830,16 @@ describe('relay worker', () => {
     expect(r.status).toBe(501);
     const f = await worker.fetch(new Request('https://w.example/?src=std&q=a', { headers: { Origin: 'https://evil.example' } }), env, ctx);
     expect(f.status).toBe(403);
+    expect(f.headers.get('Access-Control-Allow-Origin')).toBe('https://evil.example');
+  });
+  test('a dead dictionary is a readable error; fresh skips the cache', async () => {
+    globalThis.fetch = async () => { throw new Error('down'); };
+    const r = await call();
+    expect(r.status).toBe(502);
+    expect((await r.json()).error).toBe('dictionary unreachable');
+    upstream('{"channel":{"item":[]}}');
+    await worker.fetch(new Request('https://w.example/?src=std&q=%EB%B0%B0&fresh=1', { headers: { Origin: ORIGIN } }), env, ctx);
+    expect(stored.size).toBe(0);
   });
 });
 
@@ -871,6 +898,13 @@ describe('references and to-look-up names', () => {
   test('레퍼런스를 지우면 저장된 그림도 같이 지운다', async () => {
     const s = createStore(memoryBackend());
     const a = await s.saveWord({ lang: 'ko', word: '튜더', meaning: 'x', ref: {} });
+    await s.setMeta('img:' + a.word.key, 'data:image/jpeg;base64,AA');
+    await s.deleteWord(a.word.id);
+    expect(await s.getMeta('img:' + a.word.key, '')).toBe('');
+  });
+  test('주제에서 낱말로 바꾼 뒤 지워도 남겨 둔 그림까지 지운다', async () => {
+    const s = createStore(memoryBackend());
+    const a = await s.saveWord({ lang: 'en', word: 'paris', meaning: 'x' });
     await s.setMeta('img:' + a.word.key, 'data:image/jpeg;base64,AA');
     await s.deleteWord(a.word.id);
     expect(await s.getMeta('img:' + a.word.key, '')).toBe('');

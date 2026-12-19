@@ -11,7 +11,8 @@ export default {
     const origin = req.headers.get('Origin') || '';
     const okOrigin = ALLOW.includes(origin);
     const cors = {
-      'Access-Control-Allow-Origin': okOrigin ? origin : ALLOW[0],
+      // Unknown pages get to read the refusal too, so Test can say the address is not listed.
+      'Access-Control-Allow-Origin': origin || ALLOW[0],
       'Access-Control-Allow-Methods': 'GET',
       Vary: 'Origin',
     };
@@ -26,12 +27,14 @@ export default {
 
     const cache = caches.default;
     const ck = new Request(`https://relay.invalid/${u.searchParams.get('src')}/${encodeURIComponent(q)}`);
-    const hit = await cache.match(ck);
+    const fresh = u.searchParams.has('fresh');
+    const hit = fresh ? null : await cache.match(ck);
     if (hit) return new Response(hit.body, { status: hit.status, headers: { ...Object.fromEntries(hit.headers), ...cors } });
 
     const url = `${src.url}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&req_type=json&num=10`;
-    const r = await fetch(url, { redirect: 'follow' });
-    const body = await r.text();
+    let r, body;
+    try { r = await fetch(url, { redirect: 'follow' }); body = await r.text(); }
+    catch { return new Response(JSON.stringify({ error: 'dictionary unreachable' }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } }); }
     // The dictionaries answer a bad key or a used-up quota with HTTP 200 and an XML <error>; never cache it.
     const err = upstreamError(r, body);
     if (err) return new Response(JSON.stringify({ error: err }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -39,7 +42,7 @@ export default {
       status: 200,
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
     });
-    ctx.waitUntil(cache.put(ck, res.clone()));
+    if (!fresh) ctx.waitUntil(cache.put(ck, res.clone()));
     return new Response(body, { status: 200, headers: { ...Object.fromEntries(res.headers), ...cors } });
   },
 };

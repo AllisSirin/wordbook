@@ -4,6 +4,7 @@ function inline(s) {
   return esc(s)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^\w])__([^_]+)__(?!\w)/g, '$1<b>$2</b>')
     .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<i>$2</i>');
 }
 
@@ -12,11 +13,15 @@ function inline(s) {
 export const PASTE_NOTE = '답 전체를 코드 블록 하나(```text 로 시작해 ``` 로 끝남) 안에 넣어 주세요. 그 안의 굵게(**), 목록(-, 1.) 같은 마크다운 기호는 그대로 두세요. 코드 블록 밖에는 아무것도 쓰지 마세요.';
 export const forPaste = (prompt) => `${prompt}\n\n${PASTE_NOTE}`;
 
-// A pasted answer that still has the code block fences around it.
+// A pasted answer that still has its code block around it, maybe with a line of chatter before or after,
+// or with the block's "text" label that some chat windows copy along.
 export function unfence(text) {
   const t = String(text || '').replace(/\r/g, '').trim();
-  const m = t.match(/^```[\w-]*[^\S\n]*\n([\s\S]*?)\n?```$/);
-  return m ? m[1].trim() : t;
+  const blocks = [...t.matchAll(/^```[\w-]*[^\S\n]*\n([\s\S]*?)\n?^```[^\S\n]*$/gm)];
+  if (blocks.length === 1) return blocks[0][1].trim();
+  if (blocks.length > 1) return t.replace(/^```[\w-]*[^\S\n]*$/gm, '').trim();
+  const m = t.match(/^(text|markdown|md|plaintext)\n([\s\S]*)$/);
+  return m && /\*\*|^\s*([-*]|\d+[.)])\s/m.test(m[2]) ? m[2].trim() : t;
 }
 
 export function renderMd(text) {
@@ -26,6 +31,7 @@ export function renderMd(text) {
   for (const raw of String(text).replace(/\r/g, '').split('\n')) {
     const line = raw.replace(/\s+$/, '');
     if (!line.trim()) { close(); continue; }
+    if (/^\s*```[\w-]*\s*$/.test(line)) continue;
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { close(); out.push('<hr>'); continue; }
     let m = line.match(/^\s*#{1,6}\s+(.*)$/);
     if (m) { close(); out.push(`<h4>${inline(m[1])}</h4>`); continue; }

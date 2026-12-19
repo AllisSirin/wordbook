@@ -155,7 +155,7 @@ export function createStore(backend, now = () => Date.now()) {
       const w = await backend.get('words', id);
       if (w) await this.tombstone('w:' + w.key);
       await backend.delete('words', id);
-      if (w && w.kind === 'ref') await backend.delete('meta', 'img:' + w.key).catch(() => {});
+      if (w) await backend.delete('meta', 'img:' + w.key).catch(() => {});
     },
     async tombstone(k) {
       const tomb = await this.getMeta('tomb', {});
@@ -216,7 +216,7 @@ export function createStore(backend, now = () => Date.now()) {
         for (const r of have.values()) {
           if (ids.has(r.id) || (known && !known.has(r.id) && (tomb[tk(r)] || 0) < ts(r))) continue;
           await backend.delete(store, r.id);
-          if (r.kind === 'ref' && !keys.has(r.key)) await backend.delete('meta', 'img:' + r.key).catch(() => {});
+          if (!keys.has(r.key)) await backend.delete('meta', 'img:' + r.key).catch(() => {});
         }
         for (const r of list) {
           const h = have.get(r.id);

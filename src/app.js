@@ -7,12 +7,12 @@ import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './k
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
 import { lookup, lookupPhrase, lookupEnglish, lookupReference, lookupReferenceDeep, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
-import { speak, canSpeak, unlockSpeech } from './speech.js';
+import { speak, canSpeak, unlockSpeech, hasVoice } from './speech.js';
 import { renderMd, forPaste, unfence } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
-import { lookupRelay, cleanRelayUrl } from './relay.js';
+import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
@@ -838,7 +838,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
 }
 
 async function sendToAi(prompt) {
-  try { await navigator.clipboard.writeText(forPaste(prompt)); toast('Copied. Paste it in the window that opened.'); }
+  try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it in the window that opened.'); }
   catch { toast('Could not copy. Type your question in the window.'); }
   window.open(state.settings.ai, '_blank', 'noopener');
 }
@@ -949,6 +949,8 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const build = () => cur === 'drill'
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : '' })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
+  // Only Break it down has a box to paste the answer back into, so only its prompt asks for a code block.
+  const toCopy = () => (cur === 'drill' ? forPaste(build()) : build());
   // A Break it down answer is the sentence's explanation: it is saved with the sentence and comes up in review.
   const keepAnswer = async (t) => {
     const k = await keepSentence(sentence, part().join(' '), $('ask-q').value);
@@ -958,7 +960,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     toast('Saved with the sentence. It comes up in review.');
   };
   const refresh = () => {
-    $('ask-pre').textContent = forPaste(build());
+    $('ask-pre').textContent = toCopy();
     $('ask-paste').hidden = cur !== 'drill';
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
@@ -970,10 +972,10 @@ function openAsk({ text, index, mode = 'grammar' }) {
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
   $('ask-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(forPaste(build())); toast('Copied.'); }
+    try { await navigator.clipboard.writeText(toCopy()); toast('Copied.'); }
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
-  $('ask-go').onclick = () => sendToAi(build());
+  $('ask-go').onclick = () => sendToAi(toCopy());
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
@@ -1047,7 +1049,7 @@ function buildLookupSheet(ctx, data) {
     </div>`;
   // Typed in the Look up tab: the panel sits under the box like a Korean result, not over the screen.
   // Only one panel may hold the lk- ids at a time, or the lookup paints into the hidden one.
-  if (ctx.free) { closeSheet(); $('sheet-body').innerHTML = ''; $('ko-result').innerHTML = `<div class="lkin">${html}</div>`; $('ko-result').hidden = false; }
+  if (ctx.free) { if (!koInSheet()) { closeSheet(); $('sheet-body').innerHTML = ''; } $('ko-result').innerHTML = `<div class="lkin">${html}</div>`; $('ko-result').hidden = false; }
   else { if ($('ko-result').querySelector('.lkin')) { $('ko-result').innerHTML = ''; $('ko-result').hidden = true; } openSheet(html); }
   const root = ctx.free ? $('ko-result') : $('sheet-body');
   $('lk-kind').addEventListener('click', (e) => {
@@ -1062,7 +1064,7 @@ function buildLookupSheet(ctx, data) {
     if (!c) return;
     data.picked = [...$('lk-cands').querySelectorAll('input:checked')].map((x) => x.value);
     const onlyRef = data.picked.length && data.picked.every((t) => (data.cands || []).some((x) => x.text === t && x.pos === 'reference'));
-    if (onlyRef && !data.kindTouched) lkSetRef(true);
+    if (onlyRef && !data.kindTouched && !ctx.free) lkSetRef(true);
   });
   const refOf = (chosen) => {
     const u = (data.cands || []).find((x) => x.url && chosen.includes(x.text));
@@ -1113,7 +1115,7 @@ function buildLookupSheet(ctx, data) {
   const ss = root.querySelector('[data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(forPaste(aiPrompt({ word: phrase, sentence, context: ctx.context }))); toast('Copied.'); }
+    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('Copied.'); }
     catch { toast('Could not copy.'); }
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
@@ -1189,7 +1191,7 @@ function paintLookup(ctx, data) {
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
   $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = data.phonetic || '';
-  if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched) lkSetRef(true);
+  if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched && !ctx.free) lkSetRef(true);
   $('lk-cands').innerHTML = data.cands
     .map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.text)}"${pick.includes(c.text) ? ' checked' : ''}><span class="tag t-${tagOf(c.label).toLowerCase()}" title="${esc(c.label)}">${tagOf(c.label)}</span><span class="ct">${c.pos && c.pos !== c.label && c.pos !== 'reference' ? `<i>${esc(c.pos)}</i> ` : ''}${esc(c.text)}${c.ex ? `<span class="ex">“${esc(c.ex)}”</span>` : ''}${c.url ? ` <a class="ib sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="Open source" title="Open source">${ic('link', 14)}</a>` : ''}</span></label>`)
     .join('');
@@ -1363,14 +1365,15 @@ function editWord(w, li) {
         u.ctx = $('ed-ctx').value.trim();
         u.review = $('ed-review').checked;
         if (u.meaning) { u.pending = false; delete u.found; }
+      } else if (w.kind === 'ref') {
+        // Back to a word: the topic fields go, the picture is kept in case it becomes a topic again.
+        for (const k of ['kind', 'rtype', 'ctx', 'url', 'review']) delete u[k];
+      }
+      if (!isSentW) {
         const img = photo === undefined ? oldImg : photo;
         if (u.key !== oldKey) await store.backend.delete('meta', 'img:' + oldKey);
         if (img) await store.setMeta('img:' + u.key, img);
         else if (photo === '') await store.backend.delete('meta', 'img:' + u.key);
-      } else if (w.kind === 'ref') {
-        // Back to a word: the topic fields go, the picture is kept in case it becomes a topic again.
-        for (const k of ['kind', 'rtype', 'ctx', 'url', 'review']) delete u[k];
-        if (oldImg && u.key !== oldKey) { await store.setMeta('img:' + u.key, oldImg); await store.backend.delete('meta', 'img:' + oldKey); }
       }
       if (u.key !== oldKey) await store.tombstone('w:' + oldKey);
       await store.updateWord(u);
@@ -1390,12 +1393,15 @@ let koTimer;
 let koCur = null;
 // In Word mode an English entry opens the same word panel as in reading; Topic mode keeps one search for both.
 const isEnEntry = (w) => koKind === 'word' && isEnglishEntry(w);
-const lookupEntry = (w, typing = false) => (isEnEntry(w) ? enLookup(w, typing) : koLookup(w));
+// A mark typed at the end (run!) does not make it a Korean entry.
+const lookupEntry = (w, typing = false) => { const e = w.replace(/[!?,;:]+$/, ''); return isEnEntry(e) ? enLookup(e, typing) : koLookup(w); };
 function enLookup(w, typing = false) {
   koCur = null;
+  state.koSeq++;
   return openLookup({ phrase: w, index: 0, free: { book: koRememberCat, done: koDone, typing } });
 }
-const tabWord = (w) => w.lang === 'ko' || (w.lang === 'en' && !w.textId && w.kind !== 'sent');
+// A word saved while reading keeps its text only on its sentences.
+const tabWord = (w) => w.lang === 'ko' || (w.lang === 'en' && w.kind !== 'sent' && !(w.sentences || []).some((s) => s.textId));
 $('ko-word').addEventListener('input', () => {
   clearTimeout(koTimer);
   const w = $('ko-word').value.trim();
@@ -1501,15 +1507,16 @@ async function koLookup(w) {
   const pre = touched ? -1 : list.findIndex((x) => x.src !== 'mt' && x.src !== 'open' && (isRef || x.src !== 'ref'));
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
-  box.innerHTML = `<div class="word">${esc(w)}</div>
+  box.innerHTML = `<div class="word">${esc(w)}${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
     ${got.aiError && !pending.length ? `<p class="muted">AI: ${esc(got.aiError)}</p>` : ''}
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button><button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
+  if (box.querySelector('[data-ksay]')) box.querySelector('[data-ksay]').onclick = () => say(w, 'ko');
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
   if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 브랜드, 음식, 작품, 양식 중 무엇인지도 알려 주세요: ${w}`);
@@ -1588,13 +1595,7 @@ async function koLater() {
 }
 
 function resolveRef(w) {
-  if (w.lang === 'en' && w.kind !== 'ref') {
-    if (koKind !== 'word') { koKind = 'word'; paintKoKind(); }
-    showTab('ko');
-    $('ko-word').value = w.surface || w.word;
-    window.scrollTo(0, 0);
-    return enLookup($('ko-word').value);
-  }
+  const en = w.lang === 'en' && w.kind !== 'ref';
   koKind = w.kind === 'ref' ? 'ref' : 'word';
   try { localStorage.setItem('wb-kokind', koKind); } catch {}
   paintKoKind();
@@ -1603,9 +1604,9 @@ function resolveRef(w) {
     openSheet(`<div class="sh-top"><div class="row between"><span class="word">${esc(w.surface || w.word)}</span><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>`);
     $('sheet-body').appendChild($('ko-result'));
   } else window.scrollTo(0, 0);
-  koFor = w.id;
+  koFor = en ? '' : w.id;
   $('ko-word').value = w.surface || w.word;
-  koLookup($('ko-word').value);
+  if (en) enLookup($('ko-word').value); else koLookup($('ko-word').value);
 }
 $('ko-result').addEventListener('click', (e) => { if (e.target.closest('[data-accent]')) switchAccent(); });
 const koInSheet = () => $('sheet-body').contains($('ko-result'));
@@ -1722,7 +1723,7 @@ const wordLi = (w) => {
   const st = w.stats || {};
   const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
-    canSpeak() && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
+    hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent ? iconBtn('sparkle', w.drill ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
@@ -2165,9 +2166,10 @@ $('set-relay-test').onclick = async () => {
   const out = [];
   for (const [src, name] of [['std', 'Standard'], ['open', 'Urimalsaem']]) {
     try {
-      const r = await fetch(`${v.replace(/\/+$/, '')}/?src=${src}&q=${encodeURIComponent('사과')}`);
+      // fresh: past the relay's day-long cache, so a key turned down since then shows up now.
+      const r = await fetch(`${v.replace(/\/+$/, '')}/?src=${src}&q=${encodeURIComponent('사과')}&fresh=1`, { cache: 'no-store' });
       const why = r.ok ? '' : await r.json().then((j) => j.error, () => '');
-      out.push(`${name}: ${r.ok ? ((await lookupRelay(v, '사과', src)).length ? 'works' : 'no result') : r.status === 501 ? 'no key set' : why || 'error ' + r.status}`);
+      out.push(`${name}: ${r.ok ? (parseDictJson(await r.text(), src).length ? 'works' : 'no result') : r.status === 501 ? 'no key set' : r.status === 403 ? 'this app address is not listed in the relay' : why || 'error ' + r.status}`);
     } catch { out.push(`${name}: cannot reach`); }
   }
   $('relay-msg').textContent = out.join(' · ');
@@ -2375,7 +2377,7 @@ function reveal(ok, given) {
   $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input').forEach((n) => (n.disabled = true));
   const fullSentence = card.sentence ? `<div class="sent muted">“${esc(card.sentence)}”</div>` : '';
   const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(card.word)}</span></p>
-    <div>${esc(card.meaning)}</div>${fullSentence}${canSpeak() ? '<div style="margin-top:8px">' + iconBtn('speaker', 'Listen', 'data-rsay', 'sm') + '</div>' : ''}`;
+    <div>${esc(card.meaning)}</div>${fullSentence}${hasVoice(card.lang) ? '<div style="margin-top:8px">' + iconBtn('speaker', 'Listen', 'data-rsay', 'sm') + '</div>' : ''}`;
   const wrap = document.createElement('div');
   if (ok) {
     const pv = previewIntervals(card.srs);
@@ -2389,7 +2391,7 @@ function reveal(ok, given) {
   $('r-card').appendChild(wrap);
   const rs = wrap.querySelector('[data-rsay]');
   if (rs) rs.onclick = () => say(card.word, card.lang);
-  if (state.settings.autoSay) say(card.word, card.lang);
+  if (rs && state.settings.autoSay) say(card.word, card.lang);
   wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, ok)));
   wrap.querySelector('[data-g]:last-child, [data-g="good"]')?.focus();
 }

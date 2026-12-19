@@ -157,6 +157,7 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .dups > p { margin: 4px 0 0; }
 .card { margin-top: 12px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .card .word { font-size: 24px; font-weight: 700; }
+.card .word .ib { vertical-align: middle; }
 #sheet-body > #ko-result { margin-top: 0; padding: 0; background: none; border: 0; }
 #sheet-body > #ko-result > .word { display: none; }
 .card .ph { margin-left: 8px; font-size: 16px; font-weight: 400; color: var(--muted); }
