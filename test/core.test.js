@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -1989,5 +1989,19 @@ describe('reading progress', () => {
     expect(readProgress({ pos: { a: 960 } }, t)).toEqual({ pct: 100, state: 'done' });
     expect(readProgress({ pos: { a: 500 } }, t)).toEqual({ pct: 50, state: 'reading' });
     expect(readProgress({ pos: {} }, t)).toEqual({ pct: 0, state: 'new' });
+  });
+});
+
+describe('chapter order in a book', () => {
+  test('one label and a number says the order', () => {
+    expect(numberedTitles(['CHAPTER 2', 'CHAPTER 10', 'CHAPTER 1'])).toBe(true);
+    expect(numberedTitles(['Chapter 1: The Storm', 'Chapter 2: After'])).toBe(true);
+    expect(numberedTitles(['1', '2.', '10'])).toBe(true);
+  });
+  test('dates, names and mixed labels do not', () => {
+    expect(numberedTitles(['4th December', '17th December', '30th January', '3rd February'])).toBe(false);
+    expect(numberedTitles(['CHAPTER 1', 'CHAPTER 2', 'Acknowledgments'])).toBe(false);
+    expect(numberedTitles(['Part 1', 'Chapter 2'])).toBe(false);
+    expect(numberedTitles(['CHAPTER 1'])).toBe(false);
   });
 });

@@ -158,3 +158,12 @@ export function readProgress(rd, t) {
   const done = !!(rd.done && rd.done[t.id]) || frac > 0.95;
   return { pct: done ? 100 : Math.round(frac * 100), state: done ? 'done' : frac > 0 ? 'reading' : 'new' };
 }
+
+// Chapter titles say their order only when they are one label and a number ("CHAPTER 1", "Part 2", "3").
+// Dates and names ("4th December", "Acknowledgments") do not, so a book like that keeps the order its chapters were added.
+export function numberedTitles(titles) {
+  const parts = titles.map((t) => String(t).trim().toLowerCase().match(/^(\D*?)\s*(\d+)\s*(.*)$/));
+  if (titles.length < 2 || parts.some((m) => !m)) return false;
+  const label = parts[0][1];
+  return parts.every((m) => m[1] === label && (label || !/[a-z]/.test(m[3])));
+}

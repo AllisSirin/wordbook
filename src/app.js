@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, numberedTitles, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -317,7 +317,8 @@ async function renderTextList() {
   const keys = [...groups.keys()].sort((x, y) => finished(x) - finished(y) || (x ? 0 : 1) - (y ? 0 : 1) || (sortBy === 'title' ? x.localeCompare(y, undefined, { numeric: true }) : latest(y) - latest(x)));
   const rows = [];
   for (const k of keys) {
-    const list = groups.get(k).sort(sortBy === 'title' ? (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }) : sortBy === 'added' && k ? (x, y) => when(x) - when(y) : (x, y) => when(y) - when(x));
+    const byTitle = sortBy === 'title' && !(k && !numberedTitles(groups.get(k).map((t) => t.title)));
+    const list = groups.get(k).sort(byTitle ? (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }) : (sortBy !== 'edited') && k ? (x, y) => added(x) - added(y) : (x, y) => when(y) - when(x));
     const isF = folded(k);
     if (hasBooks) {
       const tot = totals.get(k) || { n: list.length, done: 0 };
