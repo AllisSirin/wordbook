@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -1976,5 +1976,18 @@ describe('how to make each sound', () => {
     expect(missNote('ɛ', 'æ')).toBe(PAIRS[0].diff);
     expect(missNote('ŋ', 'ʃ')).toBe(TIPS['ŋ'].how.join(' '));
     expect(missNote('', '')).toBe('');
+  });
+});
+
+describe('reading progress', () => {
+  const t = { id: 'a', body: 'x'.repeat(1000) };
+  test('a text read to the end shows 100% and counts as read, wherever its top line was', () => {
+    expect(readProgress({ pos: { a: 830 }, done: { a: true } }, t)).toEqual({ pct: 100, state: 'done' });
+    expect(readProgress({ pos: {}, done: { a: true } }, t)).toEqual({ pct: 100, state: 'done' });
+  });
+  test('the list and the filter agree near the end', () => {
+    expect(readProgress({ pos: { a: 960 } }, t)).toEqual({ pct: 100, state: 'done' });
+    expect(readProgress({ pos: { a: 500 } }, t)).toEqual({ pct: 50, state: 'reading' });
+    expect(readProgress({ pos: {} }, t)).toEqual({ pct: 0, state: 'new' });
   });
 });

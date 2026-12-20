@@ -16,7 +16,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
 html { overflow-anchor: none; scroll-padding-bottom: calc(80px + var(--sheet-h, 0px)); }
-main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(80px + var(--sheet-h, 0px)); }
+main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(80px + env(safe-area-inset-bottom) + var(--sheet-h, 0px)); }
 
 /* ---------- text ---------- */
 h1 { font-size: 22px; margin: 8px 0 12px; }

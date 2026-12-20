@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -304,8 +304,7 @@ async function renderTextList() {
   const showOnly = state.settings.libShow || 'all';
   $('lib-sort').value = sortBy;
   $('lib-show').value = showOnly;
-  const frac = (t) => (rd.pos[t.id] || 0) / Math.max(1, t.body.length);
-  const stateOf = (t) => ((rd.done && rd.done[t.id]) || frac(t) > 0.95 ? 'done' : frac(t) > 0 ? 'reading' : 'new');
+  const stateOf = (t) => readProgress(rd, t).state;
   const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && (showOnly === 'all' || stateOf(t) === showOnly));
   const added = (t) => { const n = parseInt(String(t.id).slice(0, 8), 36); return n > 1e12 && n < 4e12 ? n : t.updatedAt || 0; };
   const when = (t) => (sortBy === 'added' ? added(t) : t.updatedAt || 0);
@@ -326,7 +325,7 @@ async function renderTextList() {
     }
     if (isF) continue;
     for (const t of list) {
-      const pct = rd.done && rd.done[t.id] ? 100 : Math.min(100, Math.round(((rd.pos[t.id] || 0) / Math.max(1, t.body.length)) * 100));
+      const { pct } = readProgress(rd, t);
       rows.push(`<li data-id="${t.id}"><div class="grow" data-act="open"><div class="t">${esc(t.title || 'Untitled')}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
       <div class="acts"><button class="primary" data-act="open">${pct ? 'Continue' : 'Read'}</button>${iconBtn('edit', 'Edit', 'data-act="edit"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`);
     }
@@ -478,7 +477,6 @@ async function readingMeta() {
 async function openReader(t, { resume = false, quiet = false } = {}) {
   state.text = t;
   state.restoring = true;
-  state.scrolled = false;
   if (!quiet && !(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
   await refreshSaved();
   $('read-input').hidden = true;
@@ -524,9 +522,16 @@ function firstVisible() {
   return { pos: Number(ws[lo].dataset.start), off: Math.round(ws[lo].getBoundingClientRect().top) };
 }
 
+// The progress kept is the top line, for picking up there; the end is reached when the last line shows above the tab bar.
+function endInView() {
+  const ws = state.ws;
+  if (!ws || !ws.length) return false;
+  const r = ws[ws.length - 1].getBoundingClientRect();
+  return (r.top + r.bottom) / 2 <= $('nav').getBoundingClientRect().top;
+}
 function updateProgress(pos) {
   const len = state.text ? state.text.body.length : 1;
-  $('read-prog').style.width = Math.min(100, (pos / Math.max(1, len)) * 100) + '%';
+  $('read-prog').style.width = (endInView() ? 100 : Math.min(100, (pos / Math.max(1, len)) * 100)) + '%';
 }
 
 let posTimer;
@@ -537,9 +542,8 @@ async function savePos() {
   state.hold = { pos, off };
   updateProgress(pos);
   const rd = await readingMeta();
-  const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 120;
-  const newDone = atEnd && state.scrolled && !(rd.done && rd.done[state.text.id]);
-  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = true; }
+  const newDone = endInView() && !(rd.done && rd.done[state.text.id]);
+  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = true; scheduleSync(); }
   if (!newDone && rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
   rd.pos[state.text.id] = pos;
   rd.off = rd.off || {};
@@ -549,7 +553,7 @@ async function savePos() {
   rd.open = state.text.id;
   await store.setMeta('reading', rd);
 }
-window.addEventListener('scroll', () => { if (!state.restoring) state.scrolled = true; clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
+window.addEventListener('scroll', () => { clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
 window.addEventListener('pagehide', savePos);
 

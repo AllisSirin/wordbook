@@ -151,3 +151,10 @@ export function nameSpan(text, start, len) {
   const e = toks[b].start + toks[b].text.length;
   return { start: s, text: text.slice(s, e) };
 }
+
+// A text counts as read once its last line has been on screen. Older saves only knew the top line, so near the end counts too.
+export function readProgress(rd, t) {
+  const frac = ((rd.pos && rd.pos[t.id]) || 0) / Math.max(1, t.body.length);
+  const done = !!(rd.done && rd.done[t.id]) || frac > 0.95;
+  return { pct: done ? 100 : Math.round(frac * 100), state: done ? 'done' : frac > 0 ? 'reading' : 'new' };
+}
