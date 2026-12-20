@@ -167,3 +167,16 @@ export function numberedTitles(titles) {
   const label = parts[0][1];
   return parts.every((m) => m[1] === label && (label || !/[a-z]/.test(m[3])));
 }
+
+// Ids start with the time the text was made; older ones that do not fall back to the last edit.
+export function addedAt(t) {
+  const n = parseInt(String(t.id).slice(0, 8), 36);
+  return n > 1e12 && n < 4e12 ? n : t.updatedAt || 0;
+}
+
+// The order a book's chapters are read in: by number when the titles are numbered, otherwise the order they were added.
+export function chapterOrder(texts) {
+  return numberedTitles(texts.map((t) => t.title))
+    ? texts.slice().sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }))
+    : texts.slice().sort((x, y) => addedAt(x) - addedAt(y));
+}

@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2003,5 +2003,17 @@ describe('chapter order in a book', () => {
     expect(numberedTitles(['CHAPTER 1', 'CHAPTER 2', 'Acknowledgments'])).toBe(false);
     expect(numberedTitles(['Part 1', 'Chapter 2'])).toBe(false);
     expect(numberedTitles(['CHAPTER 1'])).toBe(false);
+  });
+});
+
+describe('next chapter', () => {
+  const at = (n) => (1797480000000 + n * 1000).toString(36) + 'ab';
+  test('dated chapters follow the order they were added, not the first number', () => {
+    const t = [['3rd February', 3], ['4th December', 0], ['13th February', 4], ['30th January', 2], ['17th December', 1], ['Acknowledgments', 5]].map(([title, n]) => ({ id: at(n), title }));
+    expect(chapterOrder(t).map((x) => x.title)).toEqual(['4th December', '17th December', '30th January', '3rd February', '13th February', 'Acknowledgments']);
+  });
+  test('numbered chapters follow their numbers, wherever they were added', () => {
+    const t = [['CHAPTER 10', 0], ['CHAPTER 2', 1], ['CHAPTER 1', 2]].map(([title, n]) => ({ id: at(n), title }));
+    expect(chapterOrder(t).map((x) => x.title)).toEqual(['CHAPTER 1', 'CHAPTER 2', 'CHAPTER 10']);
   });
 });

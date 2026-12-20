@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, numberedTitles, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, addedAt, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -306,8 +306,7 @@ async function renderTextList() {
   $('lib-show').value = showOnly;
   const stateOf = (t) => readProgress(rd, t).state;
   const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && (showOnly === 'all' || stateOf(t) === showOnly));
-  const added = (t) => { const n = parseInt(String(t.id).slice(0, 8), 36); return n > 1e12 && n < 4e12 ? n : t.updatedAt || 0; };
-  const when = (t) => (sortBy === 'added' ? added(t) : t.updatedAt || 0);
+  const when = (t) => (sortBy === 'added' ? addedAt(t) : t.updatedAt || 0);
   const groups = new Map();
   const totals = new Map();
   for (const t of texts) { const k = t.book || ''; const o = totals.get(k) || { n: 0, done: 0 }; o.n++; if (stateOf(t) === 'done') o.done++; totals.set(k, o); }
@@ -317,8 +316,8 @@ async function renderTextList() {
   const keys = [...groups.keys()].sort((x, y) => finished(x) - finished(y) || (x ? 0 : 1) - (y ? 0 : 1) || (sortBy === 'title' ? x.localeCompare(y, undefined, { numeric: true }) : latest(y) - latest(x)));
   const rows = [];
   for (const k of keys) {
-    const byTitle = sortBy === 'title' && !(k && !numberedTitles(groups.get(k).map((t) => t.title)));
-    const list = groups.get(k).sort(byTitle ? (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }) : (sortBy !== 'edited') && k ? (x, y) => added(x) - added(y) : (x, y) => when(y) - when(x));
+    const byName = (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true });
+    const list = sortBy === 'edited' || (sortBy === 'added' && !k) ? groups.get(k).sort((x, y) => when(y) - when(x)) : k ? chapterOrder(groups.get(k)) : groups.get(k).sort(byName);
     const isF = folded(k);
     if (hasBooks) {
       const tot = totals.get(k) || { n: list.length, done: 0 };
@@ -717,7 +716,7 @@ function closeKeepingPlace(anchor) {
 async function renderEnd() {
   const t = state.text;
   const texts = await store.texts();
-  const list = texts.filter((x) => (x.book || '') === (t.book || '')).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  const list = chapterOrder(texts.filter((x) => (x.book || '') === (t.book || '')));
   const next = t.book ? list[list.findIndex((x) => x.id === t.id) + 1] : null;
   let box = $('read-end');
   if (!box) { box = document.createElement('div'); box.id = 'read-end'; box.className = 'row wrap'; $('reader').after(box); }
