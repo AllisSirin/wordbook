@@ -313,7 +313,7 @@ async function renderTextList() {
   for (const t of texts) { const k = t.book || ''; const o = totals.get(k) || { n: 0, done: 0 }; o.n++; if (stateOf(t) === 'done') o.done++; totals.set(k, o); }
   for (const t of shown) { const k = t.book || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
   const latest = (k) => Math.max(...groups.get(k).map(when));
-  const finished = (k) => { const o = totals.get(k); return !!k && !!o && o.done === o.n; };
+  const finished = (k) => { const o = totals.get(k); return !!o && o.done === o.n; };
   const keys = [...groups.keys()].sort((x, y) => finished(x) - finished(y) || (x ? 0 : 1) - (y ? 0 : 1) || (sortBy === 'title' ? x.localeCompare(y, undefined, { numeric: true }) : latest(y) - latest(x)));
   const rows = [];
   for (const k of keys) {
