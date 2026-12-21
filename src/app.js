@@ -528,6 +528,8 @@ function endInView() {
   const ws = state.ws;
   if (!ws || !ws.length) return false;
   const r = ws[ws.length - 1].getBoundingClientRect();
+  // Hidden (the tab switched while saving): no box, and its 0 would pass as above the tab bar.
+  if (!r.width && !r.height) return false;
   return (r.top + r.bottom) / 2 <= $('nav').getBoundingClientRect().top;
 }
 function updateProgress(pos) {
