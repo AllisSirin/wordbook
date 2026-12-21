@@ -88,7 +88,13 @@ export function mergeDocs(a, b, now = Date.now()) {
   for (const [k, v] of Object.entries(b.log)) log[k] = Math.max(log[k] || 0, v);
   const pos = { ...a.pos };
   for (const [k, v] of Object.entries(b.pos)) if (!pos[k] || (v.t || 0) > (pos[k].t || 0)) pos[k] = v;
-  for (const k of Object.keys(pos)) if ((a.pos[k] && a.pos[k].d) || (b.pos[k] && b.pos[k].d)) pos[k] = { ...pos[k], d: 1 };
+  // Read marks: the later of marking and unmarking wins. An old mark is 1, older than any unmarking.
+  for (const k of Object.keys(pos)) {
+    const d = Math.max((a.pos[k] && a.pos[k].d) || 0, (b.pos[k] && b.pos[k].d) || 0);
+    const u = Math.max((a.pos[k] && a.pos[k].u) || 0, (b.pos[k] && b.pos[k].u) || 0);
+    const { d: _d, u: _u, ...rest } = pos[k];
+    pos[k] = { ...rest, ...(d > u ? { d } : {}), ...(u ? { u } : {}) };
+  }
   for (const k of Object.keys(pos)) if (!texts.has(k)) delete pos[k];
 
   return normalize({ words: [...words.values()], texts: [...texts.values()], log, pos, tomb, dupok: [...a.dupok, ...b.dupok] });

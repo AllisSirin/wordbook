@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2029,5 +2029,32 @@ describe('read chapters in the list', () => {
   });
   test('nothing read leaves the order alone', () => {
     expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
+  });
+});
+
+describe('read marks put on by switching tabs', () => {
+  const long = { id: 'L', title: 'L', body: 'x'.repeat(5000), updatedAt: 1 };
+  const short = { id: 'S', title: 'S', body: 'x'.repeat(800) };
+  const end = { id: 'E', title: 'E', body: 'x'.repeat(5000) };
+  test('an old mark with much left is lifted; short texts, the near end and new marks stay', () => {
+    const rd = { pos: { L: 2000, S: 0, E: 4000, N: 0 }, done: { L: true, S: true, E: true, N: 1797000000000 } };
+    expect(wrongReads(rd, [long, short, end, { id: 'N', title: 'N', body: 'x'.repeat(5000) }])).toEqual(['L']);
+  });
+  test('sync: the later of marking and unmarking wins, and an old mark loses to any unmarking', async () => {
+    const { mergeDocs } = await import('../src/sync.js');
+    const doc = (pos) => ({ words: [], texts: [long], log: {}, pos, tomb: {}, dupok: [] });
+    expect(mergeDocs(doc({ L: { p: 2000, t: 5, u: 100 } }), doc({ L: { p: 2000, t: 4, d: 1 } })).pos.L).toEqual({ p: 2000, t: 5, u: 100 });
+    expect(mergeDocs(doc({ L: { p: 2000, t: 5, u: 100 } }), doc({ L: { p: 4990, t: 9, d: 200 } })).pos.L).toEqual({ p: 4990, t: 9, d: 200, u: 100 });
+    expect(mergeDocs(doc({ L: { p: 10, t: 5, d: 1 } }), doc({ L: { p: 20, t: 9 } })).pos.L).toEqual({ p: 20, t: 9, d: 1 });
+  });
+  test('a lifted mark and a new mark survive a backup round trip', async () => {
+    const a = createStore(memoryBackend(), () => 1000);
+    await a.saveText(long);
+    await a.setMeta('reading', { open: null, pos: { L: 2000 }, at: { L: 5 }, done: {}, undone: { L: 100 } });
+    const b = createStore(memoryBackend(), () => 1000);
+    await b.applySnapshot(await a.snapshot());
+    const rd = await b.getMeta('reading');
+    expect([rd.done.L, rd.undone.L]).toEqual([undefined, 100]);
+    expect(readProgress(rd, long).pct).toBe(40);
   });
 });

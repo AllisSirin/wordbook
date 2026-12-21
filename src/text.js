@@ -186,3 +186,10 @@ export function readLast(rd, texts) {
   const done = (t) => (readProgress(rd, t).state === 'done' ? 1 : 0);
   return texts.slice().sort((x, y) => done(x) - done(y));
 }
+
+// Before 0.118.0 a chapter was marked read when you switched tabs, wherever you were in it. Those marks (true, not a time)
+// are lifted when much more than a screen is still left after the place kept; a chapter really finished marks itself again at its end.
+export const LEFT_AFTER_WRONG_READ = 1500;
+export function wrongReads(rd, texts) {
+  return texts.filter((t) => rd.done && rd.done[t.id] === true && t.body.length - ((rd.pos && rd.pos[t.id]) || 0) > LEFT_AFTER_WRONG_READ).map((t) => t.id);
+}

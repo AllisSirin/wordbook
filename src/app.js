@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, addedAt, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -546,7 +546,7 @@ async function savePos() {
   updateProgress(pos);
   const rd = await readingMeta();
   const newDone = endInView() && !(rd.done && rd.done[state.text.id]);
-  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = true; scheduleSync(); }
+  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = Date.now(); scheduleSync(); }
   if (!newDone && rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
   rd.pos[state.text.id] = pos;
   rd.off = rd.off || {};
@@ -3209,6 +3209,14 @@ async function foldCtx() {
 // 0.112.0 folded Brand, Style and Other into the eight types.
 // 0.114.0 stopped cutting a capitalised topic to a dictionary base form, so Hons saved as "hon" goes back to "hons".
 async function upgradeOld() {
+  const rd = await readingMeta();
+  const wrong = wrongReads(rd, await store.texts());
+  if (wrong.length) {
+    rd.undone = rd.undone || {};
+    for (const id of wrong) { delete rd.done[id]; rd.undone[id] = Date.now(); }
+    await store.setMeta('reading', rd);
+    scheduleSync();
+  }
   for (const w0 of (await view('words')).filter((w) => w.rtype && Object.hasOwn(OLD_REF_TYPES, w.rtype))) {
     const w = await store.withLong(w0);
     w.rtype = OLD_REF_TYPES[w.rtype];
