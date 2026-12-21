@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, addedAt, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, addedAt, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -317,7 +317,7 @@ async function renderTextList() {
   const rows = [];
   for (const k of keys) {
     const byName = (x, y) => x.title.localeCompare(y.title, undefined, { numeric: true });
-    const list = sortBy === 'edited' || (sortBy === 'added' && !k) ? groups.get(k).sort((x, y) => when(y) - when(x)) : k ? chapterOrder(groups.get(k)) : groups.get(k).sort(byName);
+    const list = readLast(rd, sortBy === 'edited' || (sortBy === 'added' && !k) ? groups.get(k).sort((x, y) => when(y) - when(x)) : k ? chapterOrder(groups.get(k)) : groups.get(k).sort(byName));
     const isF = folded(k);
     if (hasBooks) {
       const tot = totals.get(k) || { n: list.length, done: 0 };

@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2015,5 +2015,19 @@ describe('next chapter', () => {
   test('numbered chapters follow their numbers, wherever they were added', () => {
     const t = [['CHAPTER 10', 0], ['CHAPTER 2', 1], ['CHAPTER 1', 2]].map(([title, n]) => ({ id: at(n), title }));
     expect(chapterOrder(t).map((x) => x.title)).toEqual(['CHAPTER 1', 'CHAPTER 2', 'CHAPTER 10']);
+  });
+});
+
+describe('read chapters in the list', () => {
+  const t = ['A', 'B', 'C', 'D', 'E'].map((title) => ({ id: title, title, body: 'x'.repeat(100) }));
+  test('read ones go to the bottom, both parts keep their order', () => {
+    const rd = { done: { B: 1, D: 1 }, pos: { C: 40 } };
+    expect(readLast(rd, t).map((x) => x.title)).toEqual(['A', 'C', 'E', 'B', 'D']);
+  });
+  test('reaching the end counts as read', () => {
+    expect(readLast({ pos: { A: 99 } }, t).map((x) => x.title)).toEqual(['B', 'C', 'D', 'E', 'A']);
+  });
+  test('nothing read leaves the order alone', () => {
+    expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
   });
 });

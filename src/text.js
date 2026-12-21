@@ -180,3 +180,9 @@ export function chapterOrder(texts) {
     ? texts.slice().sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true }))
     : texts.slice().sort((x, y) => addedAt(x) - addedAt(y));
 }
+
+// Read texts sink below the rest of their book; each part keeps the order it came in.
+export function readLast(rd, texts) {
+  const done = (t) => (readProgress(rd, t).state === 'done' ? 1 : 0);
+  return texts.slice().sort((x, y) => done(x) - done(y));
+}
