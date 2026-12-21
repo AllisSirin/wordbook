@@ -934,7 +934,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
 }
 
 async function sendToAi(prompt) {
-  try { await navigator.clipboard.writeText(prompt); toast('Copied. Paste it in the window that opened.'); }
+  try { await navigator.clipboard.writeText(forPaste(prompt)); toast('Copied. Paste it in the window that opened.'); }
   catch { toast('Could not copy. Type your question in the window.'); }
   window.open(state.settings.ai, '_blank', 'noopener');
 }
@@ -1052,14 +1052,14 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
   let cur = mode;
   let sel = text;
-  // The paste box is for an answer from another AI app; an answer given here is saved by itself.
-  let wantPaste = !hasKey(state.settings);
+  // The paste box is for an answer from another AI app, which may have been asked before this window opened;
+  // an answer given here is saved by itself.
+  let wantPaste = true;
   const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
   const build = () => cur === 'drill'
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : '' })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
-  // Only Break it down has a box to paste the answer back into, so only its prompt asks for a code block.
-  const toCopy = () => (cur === 'drill' ? forPaste(build()) : build());
+  const toCopy = () => forPaste(build());
   // A Break it down answer is the sentence's explanation: it is saved with the sentence and comes up in review.
   const keepAnswer = async (t) => {
     const k = await keepSentence(sentence, part().join(' '), $('ask-q').value);
@@ -1086,7 +1086,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     try { await navigator.clipboard.writeText(toCopy()); toast('Copied.'); }
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
-  $('ask-go').onclick = () => { wantPaste = true; refresh(); sendToAi(toCopy()); };
+  $('ask-go').onclick = () => { wantPaste = true; refresh(); sendToAi(build()); };
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
@@ -1247,7 +1247,7 @@ function buildLookupSheet(ctx, data) {
   const ss = root.querySelector('[data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(aiPrompt({ word: phrase, sentence, context: ctx.context })); toast('Copied.'); }
+    try { await navigator.clipboard.writeText(forPaste(aiPrompt({ word: phrase, sentence, context: ctx.context }))); toast('Copied.'); }
     catch { toast('Could not copy.'); }
   };
   $('btn-ai').onclick = () => sendToAi(aiPrompt({ word: phrase, sentence, context: ctx.context }));
