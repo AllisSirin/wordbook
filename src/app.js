@@ -5,9 +5,9 @@ import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './d
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
-import { phraseBase, lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
+import { phraseBase, recordings, lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
-import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices } from './speech.js';
+import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices, pickRecording } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
@@ -38,7 +38,40 @@ function fillVoices() {
   }
 }
 if (canSpeak() && speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', fillVoices);
-function say(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, voice: myVoice(lang), onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
+function speakIt(text, lang) { if (!speak(text, { lang, accent: state.settings.accent, voice: myVoice(lang), onFail: () => toast('No sound? Check media volume and silent mode.') })) toast('Speech is not supported in this browser.'); }
+// A single English word is played from a person's recording when the dictionary has one that fits (speech.js pickRecording);
+// the voice reads everything else, and the word too when the recording does not come or will not play.
+const recMem = new Map();
+const recKey = (w) => String(w || '').trim().toLowerCase().replace(/’/g, "'");
+const isOneWord = (w) => /^[A-Za-z][A-Za-z'’-]*$/.test(String(w || '').trim());
+let oggOk = null;
+const canOgg = () => { if (oggOk === null) { try { oggOk = !!new Audio().canPlayType('audio/ogg; codecs="vorbis"'); } catch { oggOk = false; } } return oggOk; };
+function warmRec(w) {
+  const k = recKey(w);
+  if (!isOneWord(k) || recMem.has(k) || !navigator.onLine) return Promise.resolve(recMem.get(k) || null);
+  return recordings(k).then((list) => { if (list) recMem.set(k, list); return list; }).catch(() => null);
+}
+let recEl = null;
+function playRec(url, text) {
+  try { speechSynthesis.cancel(); } catch {}
+  const a = recEl || (recEl = new Audio());
+  let fell = false;
+  const fall = () => { if (fell) return; fell = true; speakIt(text, 'en'); };
+  a.pause();
+  a.onerror = fall;
+  a.src = url;
+  const p = a.play();
+  if (p && p.catch) p.catch((e) => { if (!e || e.name !== 'AbortError') fall(); });
+}
+function say(text, lang, ipa = '') {
+  if (lang !== 'en' || !isOneWord(text) || !navigator.onLine) return speakIt(text, lang);
+  const k = recKey(text);
+  const pick = (list) => pickRecording(list || [], { ipa, accent: state.settings.accent, ogg: canOgg() });
+  if (recMem.has(k)) { const u = pick(recMem.get(k)); return u ? playRec(u, text) : speakIt(text, lang); }
+  let late = false;
+  const slow = setTimeout(() => { late = true; speakIt(text, lang); }, 1500);
+  warmRec(k).then((list) => { if (late) return; clearTimeout(slow); const u = pick(list); if (u) playRec(u, text); else speakIt(text, lang); });
+}
 const rawBackend = idbBackend();
 let muted = false;
 const NOISY = new Set(['settings', 'reading']);
@@ -243,10 +276,36 @@ function toggleFold(on) {
   syncSheetPad();
 }
 if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncSheetPad).observe($('sheet-body'));
+// A swipe or a wheel over the sheet moves the sheet only. At its top or bottom, or with nothing to scroll in it, it went on
+// to the text behind (styles.css overscroll-behavior covers the first two where the browser has it).
+function canScrollIn(el, root, dy) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const oy = getComputedStyle(n).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight + 1 && (dy < 0 ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1)) return true;
+    if (n === root) return false;
+  }
+  return false;
+}
+{
+  const sb = $('sheet-body');
+  sb.addEventListener('wheel', (e) => { if (!e.ctrlKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && !canScrollIn(e.target, sb, e.deltaY)) e.preventDefault(); }, { passive: false });
+  let ty = null, tx = null;
+  sb.addEventListener('touchstart', (e) => { ty = e.touches[0].clientY; tx = e.touches[0].clientX; }, { passive: true });
+  sb.addEventListener('touchmove', (e) => {
+    if (ty === null || e.touches.length !== 1) return;
+    const dy = ty - e.touches[0].clientY, dx = tx - e.touches[0].clientX;
+    if (Math.abs(dy) < Math.abs(dx)) return;
+    if (e.cancelable && !canScrollIn(e.target, sb, dy)) e.preventDefault();
+    ty = e.touches[0].clientY; tx = e.touches[0].clientX;
+  }, { passive: false });
+  sb.addEventListener('touchend', () => { ty = tx = null; }, { passive: true });
+}
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
 function closeSheet() {
   koCardHome();
+  const sel = window.getSelection && window.getSelection();
+  if (sel && !sel.isCollapsed && $('reader').contains(sel.anchorNode)) sel.removeAllRanges();
   $('sheet').hidden = true;
   syncSheetPad();
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
@@ -254,7 +313,9 @@ function closeSheet() {
 
 /* ---------- reading ---------- */
 const FONTS = { sans: 'system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif', serif: 'Georgia, "Noto Serif", "Times New Roman", "Batang", serif', mono: 'ui-monospace, Consolas, Menlo, monospace' };
-const READER_DEFAULT = { font: 'sans', size: 19, ls: 0, lh: 2 };
+const READER_DEFAULT = { font: 'sans', size: 19, ls: 0, lh: 2, ui: 'auto' };
+// Auto leaves the size of buttons and notes to the screen (styles.css --uz); a number is picked by hand.
+const UI_SIZES = [['auto', 'Auto'], [1, '100%'], [1.2, '120%'], [1.4, '140%']];
 const readerPrefs = () => ({ ...READER_DEFAULT, ...(state.settings.reader || {}) });
 function applyReaderPrefs() {
   const p = readerPrefs();
@@ -263,6 +324,7 @@ function applyReaderPrefs() {
   st.setProperty('--rd-size', p.size + 'px');
   st.setProperty('--rd-ls', p.ls + 'em');
   st.setProperty('--rd-lh', String(p.lh));
+  if (p.ui === 'auto') st.removeProperty('--uz'); else st.setProperty('--uz', String(p.ui));
 }
 function openTextSettings() {
   const p = readerPrefs();
@@ -270,6 +332,8 @@ function openTextSettings() {
   openSheet(`<div class="row between"><b>Text settings</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="modes" id="rp-font">${Object.keys(FONTS).map((k) => `<button data-font="${k}" class="${k === p.font ? 'primary' : ''}">${{ sans: 'Sans', serif: 'Serif', mono: 'Mono' }[k]}</button>`).join('')}</div>
     ${row('rp-size', 'Size', 14, 32, 1, p.size)}${row('rp-ls', 'Letter spacing', 0, 0.12, 0.01, p.ls)}${row('rp-lh', 'Line spacing', 1.4, 2.6, 0.1, p.lh)}
+    <div class="fl">Buttons and notes</div>
+    <div class="modes" id="rp-ui">${UI_SIZES.map(([v, l]) => `<button data-ui="${v}" class="${String(v) === String(p.ui) ? 'primary' : ''}">${l}</button>`).join('')}</div>
     <div class="actions"><button id="rp-reset">Reset</button></div>`);
   const save = async (patch) => {
     const at = firstVisible();
@@ -286,6 +350,12 @@ function openTextSettings() {
     if (!b) return;
     document.querySelectorAll('#rp-font button').forEach((x) => x.classList.toggle('primary', x === b));
     save({ font: b.dataset.font });
+  };
+  $('rp-ui').onclick = (e) => {
+    const b = e.target.closest('[data-ui]');
+    if (!b) return;
+    document.querySelectorAll('#rp-ui button').forEach((x) => x.classList.toggle('primary', x === b));
+    save({ ui: b.dataset.ui === 'auto' ? 'auto' : Number(b.dataset.ui) });
   };
   $('rp-reset').onclick = async () => { delete state.settings.reader; applyReaderPrefs(); await store.setMeta('settings', state.settings); openTextSettings(); };
 }
@@ -497,7 +567,7 @@ async function openReader(t, { resume = false, quiet = false } = {}) {
       if (!resume) toast('Resumed where you left off.');
     }
   }
-  updateProgress(pos);
+  updateProgress();
   setTimeout(() => { state.restoring = false; }, 200);
 }
 
@@ -523,37 +593,70 @@ function firstVisible() {
   return { pos: Number(ws[lo].dataset.start), off: Math.round(ws[lo].getBoundingClientRect().top) };
 }
 
-// The progress kept is the top line, for picking up there; the end is reached when the last line shows above the tab bar.
-function endInView() {
+// The top line is kept for picking up there. The percent is the last line seen whole, and the end is reached when the
+// last line shows: above the tab bar, and above the sheet when one is open over the text.
+function seenBottom(withSheet = true) {
+  const nav = $('nav').getBoundingClientRect().top;
+  const sh = $('sheet-body');
+  return withSheet && !$('sheet').hidden && sh.getBoundingClientRect().height ? Math.min(nav, sh.getBoundingClientRect().top) : nav;
+}
+// Hidden (the tab switched while saving): the words have no boxes, and their 0 would pass as on screen.
+function measurable() {
   const ws = state.ws;
   if (!ws || !ws.length) return false;
   const r = ws[ws.length - 1].getBoundingClientRect();
-  // Hidden (the tab switched while saving): no box, and its 0 would pass as above the tab bar.
-  if (!r.width && !r.height) return false;
-  return (r.top + r.bottom) / 2 <= $('nav').getBoundingClientRect().top;
+  return !!(r.width || r.height);
 }
-function updateProgress(pos) {
-  const len = state.text ? state.text.body.length : 1;
-  $('read-prog').style.width = (endInView() ? 100 : Math.min(100, (pos / Math.max(1, len)) * 100)) + '%';
+function endInView(withSheet = true) {
+  if (!measurable()) return false;
+  const r = state.ws[state.ws.length - 1].getBoundingClientRect();
+  return (r.top + r.bottom) / 2 <= seenBottom(withSheet);
+}
+function lastSeen() {
+  const ws = state.ws;
+  if (!measurable()) return 0;
+  const bottom = seenBottom();
+  let lo = -1, hi = ws.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ws[mid].getBoundingClientRect().bottom <= bottom) lo = mid; else hi = mid - 1;
+  }
+  return lo < 0 ? 0 : Number(ws[lo].dataset.start) + ws[lo].textContent.length;
+}
+function updateProgress() {
+  if (!state.text || !measurable()) return;
+  $('read-prog').style.width = (endInView() ? 100 : Math.min(99, (lastSeen() / Math.max(1, state.text.body.length)) * 100)) + '%';
 }
 
 let posTimer;
 async function savePos() {
   clearTimeout(posTimer);
-  if (!state.text || $('read-view').hidden || $('tab-read').hidden || state.restoring) return;
+  if (!state.text || $('read-view').hidden || $('tab-read').hidden || state.restoring || !measurable()) return;
+  // Measured before waiting: the screen can change under the await.
+  const id = state.text.id;
   const { pos, off } = firstVisible();
+  const seen = lastSeen();
+  const end = endInView();
+  const gone = !endInView(false);
   state.hold = { pos, off };
-  updateProgress(pos);
+  updateProgress();
   const rd = await readingMeta();
-  const newDone = endInView() && !(rd.done && rd.done[state.text.id]);
-  if (newDone) { rd.done = rd.done || {}; rd.done[state.text.id] = Date.now(); scheduleSync(); }
-  if (!newDone && rd.pos[state.text.id] === pos && rd.open === state.text.id && rd.off && rd.off[state.text.id] === off) return;
-  rd.pos[state.text.id] = pos;
+  const was = !!(rd.done && rd.done[id]);
+  // A sheet over the last line does not take the mark off; leaving the text in its middle does.
+  const mark = end && !was;
+  const unmark = was && gone;
+  if (mark) { rd.done = rd.done || {}; rd.done[id] = Date.now(); }
+  if (unmark) { delete rd.done[id]; rd.undone = rd.undone || {}; rd.undone[id] = Date.now(); }
+  if (mark || unmark) scheduleSync();
+  rd.seen = rd.seen || {};
   rd.off = rd.off || {};
-  rd.off[state.text.id] = off;
+  if (!mark && !unmark && rd.pos[id] === pos && rd.open === id && rd.off[id] === off && rd.seen[id] === seen) return;
+  rd.pos[id] = pos;
+  rd.off[id] = off;
+  rd.seen[id] = seen;
   rd.at = rd.at || {};
-  rd.at[state.text.id] = Date.now();
-  rd.open = state.text.id;
+  rd.at[id] = Date.now();
+  rd.open = id;
   await store.setMeta('reading', rd);
 }
 window.addEventListener('scroll', () => { clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
@@ -826,45 +929,53 @@ $('sheet-body').addEventListener('click', (e) => {
 });
 
 let selTimer;
+let selKey = '';
 let lastScrollAt = 0;
 window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
-function handleSelection(e, tries = 0) {
+// The selection stays, so its handles can still widen or narrow it; the sheet follows once they rest.
+// The AI is not asked for a selection by itself: each change of it would be a paid request.
+function handleSelection(wait, tries = 0) {
   clearTimeout(selTimer);
   selTimer = setTimeout(() => {
-    if (Date.now() - lastScrollAt < 500 && tries < 8) return handleSelection(e, tries + 1);
+    if (Date.now() - lastScrollAt < 500 && tries < 8) return handleSelection(wait, tries + 1);
     const sel = window.getSelection();
     const reader = $('reader');
-    if (sel && !sel.isCollapsed && reader.contains(sel.anchorNode) && reader.contains(sel.focusNode)) {
-      const rawPhrase = sel.toString().replace(/\s+/g, ' ').trim();
-      if (!rawPhrase || rawPhrase.length > 4000) return;
-      const range = sel.getRangeAt(0);
-      const hit = [...reader.querySelectorAll('.w')].filter((n) => range.intersectsNode(n));
-      const starts = hit.map((n) => Number(n.dataset.start));
-      const index = starts.length ? Math.min(...starts) : 0;
-      let phrase = rawPhrase;
-      if (hit.length) {
-        const last = hit[hit.length - 1];
-        phrase = state.text.body.slice(index, Number(last.dataset.start) + last.textContent.length).replace(/\s+/g, ' ').trim();
-      }
-      const anchorEl = hit[0];
-      const top0 = anchorEl ? anchorEl.getBoundingClientRect().top : 0;
-      sel.removeAllRanges();
-      state.restoring = true;
-      if (isPassage(phrase)) openAsk({ text: phrase, index });
-      else openLookup({ phrase, index });
-      const keep = () => {
-        if (!anchorEl) return;
-        const d = anchorEl.getBoundingClientRect().top - top0;
-        if (Math.abs(d) > 1) window.scrollBy(0, d);
-      };
-      keep();
-      requestAnimationFrame(keep);
-      setTimeout(() => { keep(); state.restoring = false; }, 300);
+    if (!sel || sel.isCollapsed || !reader.contains(sel.anchorNode) || !reader.contains(sel.focusNode)) return;
+    const rawPhrase = sel.toString().replace(/\s+/g, ' ').trim();
+    if (!rawPhrase || rawPhrase.length > 4000) return;
+    const range = sel.getRangeAt(0);
+    const hit = [...reader.querySelectorAll('.w')].filter((n) => range.intersectsNode(n));
+    const starts = hit.map((n) => Number(n.dataset.start));
+    const index = starts.length ? Math.min(...starts) : 0;
+    let phrase = rawPhrase;
+    if (hit.length) {
+      const last = hit[hit.length - 1];
+      phrase = state.text.body.slice(index, Number(last.dataset.start) + last.textContent.length).replace(/\s+/g, ' ').trim();
     }
-  }, 120);
+    // Part of one word ("polish" out of "polished") is looked up as it was picked.
+    const part = hit.length === 1 && rawPhrase.length >= 2 && rawPhrase.length < phrase.length && /^[A-Za-z][A-Za-z'’-]*$/.test(rawPhrase) && phrase.toLowerCase().includes(rawPhrase.toLowerCase());
+    const whole = part ? phrase : '';
+    if (part) phrase = rawPhrase;
+    const key = `${index}:${phrase}`;
+    if (key === selKey && !$('sheet').hidden) return;
+    selKey = key;
+    const anchorEl = hit[0];
+    const top0 = anchorEl ? anchorEl.getBoundingClientRect().top : 0;
+    state.restoring = true;
+    if (isPassage(phrase)) openAsk({ text: phrase, index });
+    else openLookup({ phrase, index, noAi: true, exact: part, whole });
+    const keep = () => {
+      if (!anchorEl) return;
+      const d = anchorEl.getBoundingClientRect().top - top0;
+      if (Math.abs(d) > 1) window.scrollBy(0, d);
+    };
+    keep();
+    requestAnimationFrame(keep);
+    setTimeout(() => { keep(); state.restoring = false; }, 300);
+  }, wait);
 }
-$('reader').addEventListener('pointerup', (e) => handleSelection(e));
-document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) { clearTimeout(selTimer); selTimer = setTimeout(() => handleSelection(), 700); } });
+$('reader').addEventListener('pointerup', () => handleSelection(120));
+document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) handleSelection(500); });
 $('reader').addEventListener('click', (e) => {
   const span = e.target.closest('.w');
   if (!span) { if (window.getSelection().isCollapsed && !$('sheet').hidden) closeSheet(); return; }
@@ -882,7 +993,8 @@ $('reader').addEventListener('click', (e) => {
 
 // free: a word typed in the Look up tab, with no text around it ({ book(), done, typing }).
 // While typing, the AI is not asked for every half-typed word; Enter or the button asks it.
-async function openLookup({ phrase, index, todo = false, free = null }) {
+// noAi: opened from a selection, so the AI waits for its button. exact: looked up as spelled, not as its base form.
+async function openLookup({ phrase, index, todo = false, free = null, noAi = false, exact = false, knownForms = [], whole = '' }) {
   state.copyText = phrase;
   let sentence = '', context = '';
   if (!free) {
@@ -894,16 +1006,16 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   }
   const multi = /\s/.test(phrase);
   const seq = ++state.lookupSeq;
-  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', free, textId: free ? '' : state.text.id, textTitle: free ? '' : state.text.title, get book() { return free ? free.book() : state.text.book || ''; } };
+  const ctx = { phrase, sentence, context, index, multi, todo, seq, lang: 'en', free, noAi, exact, knownForms, whole, textId: free ? '' : state.text.id, textTitle: free ? '' : state.text.title, get book() { return free ? free.book() : state.text.book || ''; } };
   const data = { ok: false, ko: null, senses: [], ai: null, aiError: '', phonetic: '', lemma: '', dictDone: false, aiDone: !hasKey(state.settings), picked: null, saved: null };
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
   (async () => {
-    const forms = candidates(phrase);
+    const forms = exact ? [phrase.toLowerCase()] : candidates(phrase);
     data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && (w.word === phrase.toLowerCase() || normKey(w.surface || '') === normKey(phrase))) || data.saved : (await store.words()).find((w) => w.lang === 'en' && forms.includes(w.word));
     if (alive()) paintLookup(ctx, data);
   })();
-  const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en');
+  const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en', undefined, { exact });
   if (!multi) dictP.catch(() => null).then((r) => synonymsOf((r && r.word) || phrase, (r && r.syns) || [])).then((list) => { if (alive()) { data.sim = list; paintSim(data); } });
   dictP
     .then(async (r) => {
@@ -912,6 +1024,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
       if (data.phonetic) data.phFor = String(data.word || phrase).toLowerCase();
       if (multi && !data.saved && data.lemma) data.saved = (await store.words()).find((w) => w.lang === 'en' && w.word === data.lemma.toLowerCase()) || null;
       if (alive()) paintLookup(ctx, data);
+      if (!multi && alive()) { warmRec(phrase); paintForms(ctx, data); }
     })
     .catch(() => { if (alive()) { data.dictDone = true; paintLookup(ctx, data); } })
     .then(() => (alive() && !data.phonetic ? wiktPron(data.lemma || phrase, { accent: state.settings.accent }) : null))
@@ -926,7 +1039,7 @@ async function openLookup({ phrase, index, todo = false, free = null }) {
   };
   $('btn-aiw').onclick = runAi;
   if (!hasKey(state.settings)) return;
-  if (free && free.typing) { data.aiSkipped = true; data.aiDone = true; paintLookup(ctx, data); return; }
+  if ((free && free.typing) || noAi) { data.aiSkipped = true; data.aiDone = true; paintLookup(ctx, data); return; }
   // With a dictionary file that knows the word, the AI is asked only when you tap the button.
   const own = (await dictMeta()) ? await dictLookup(phrase).catch(() => null) : null;
   if (!alive()) return;
@@ -1044,12 +1157,13 @@ function openAsk({ text, index, mode = 'grammar' }) {
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="tools">${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
+    <div id="ask-sent" hidden></div>
     <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break it down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
     <div id="ask-out" class="sent" hidden></div>
     <div id="ask-paste" hidden><textarea id="ask-pt" rows="4" placeholder="Paste the AI's answer here to keep it with the sentence"></textarea><div class="row"><button id="ask-keep">${ic('check')}<span>Save answer</span></button></div></div>
-    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
+    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${canBePhrase(text) ? `<button id="ask-pend" title="Save only the words and look them up later">${ic('clock')}<span>Later</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
   let cur = mode;
   let sel = text;
   // The paste box is for an answer from another AI app, which may have been asked before this window opened;
@@ -1066,6 +1180,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     if (!k) return toast('No sentence found here.');
     await keepDrill(k.w, t);
     await refreshSaved(); refreshKnown(); refreshBadge();
+    paintSentStrip($('ask-sent'), sentence);
     toast('Saved with the sentence. It comes up in review.');
   };
   const refresh = () => {
@@ -1077,6 +1192,19 @@ function openAsk({ text, index, mode = 'grammar' }) {
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
   $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value);
+  // As Later in the word sheet: the words are kept under their dictionary form and looked up when you get to them.
+  if ($('ask-pend')) $('ask-pend').onclick = async () => {
+    const p = text.replace(/\s+/g, ' ').trim();
+    const a = firstVisible();
+    $('ask-pend').disabled = true;
+    const same = sameWordIn(p, await store.words());
+    const pb = same ? null : await phraseBase(p).catch(() => null);
+    const base = same ? same.word : pb && pb.sure ? pb.base : p.toLowerCase();
+    const r = await store.saveWord({ lang: 'en', word: base, surface: p, meaning: '', sentence: sentenceAt(body, at), textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { pending: true, plain: true } });
+    toast(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
+    await refreshSaved(); refreshKnown(); refreshBadge();
+    closeKeepingPlace(a);
+  };
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
   if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
   $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
@@ -1118,6 +1246,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     $('ask-paste').hidden = true;
   };
   refresh();
+  paintSentStrip($('ask-sent'), sentence);
 }
 
 // The base form of a single word, from the dictionary file when there is one ("looked" -> "look").
@@ -1133,11 +1262,68 @@ const NOTE = {
   phrase: 'Phrases are not looked up automatically. Use Naver or Ask AI, then type the meaning.',
 };
 
+// The saved sentence a word or a selection sits in: its explanation, edit and delete, without leaving the text.
+async function paintSentStrip(el, sentence) {
+  if (!el) return;
+  const clean = String(sentence || '').replace(/\s+/g, ' ').trim();
+  const list = clean ? (await store.words()).filter((w) => w.kind === 'sent' && w.lang === 'en' && w.surface && (clean.includes(w.surface) || w.surface.includes(clean))) : [];
+  if (!el.isConnected) return;
+  el.hidden = !list.length;
+  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : ''}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div></div>`).join('');
+  el.onclick = async (e) => {
+    const b = e.target.closest('button');
+    const box = b && b.closest('[data-sid]');
+    if (!box) return;
+    const w = (await store.words()).find((x) => x.id === box.dataset.sid);
+    if (!w) return paintSentStrip(el, sentence);
+    const after = async () => { await refreshSaved(); refreshKnown(); refreshBadge(); paintSentStrip(el, sentence); };
+    if (b.hasAttribute('data-ss-show')) {
+      const out = box.querySelector('[data-ss-out]');
+      if (!out.hidden) { out.hidden = true; return; }
+      return drillInto(out, w);
+    }
+    if (b.hasAttribute('data-ss-edit')) { if (await editWord(w, box)) after(); return; }
+    if (b.hasAttribute('data-ss-del') && confirm(`Delete “${shownWord(w)}”?`)) { await store.deleteWord(w.id); toast('Deleted.'); after(); }
+  };
+}
+
+// The other spelling of a word, each looked up as it is spelled: "polished" opened as itself offers "polish", "running" opened
+// as "run" offers "running", and "polish" picked out of "polished" offers "polished". Only spellings the dictionary has are offered.
+async function paintForms(ctx, data) {
+  const el = $('lk-forms');
+  if (!el || ctx.multi || ctx.free) return;
+  const bare = (w) => recKey(w).replace(/^[^a-z]+|[^a-z]+$/g, '');
+  const surf = bare(ctx.phrase);
+  const from = ctx.whole ? bare(ctx.whole) : surf;
+  const shown = String(data.lemma || surf).toLowerCase();
+  const known = new Set([...ctx.knownForms, ...(data.forms || [])]);
+  const own = data.source === 'dict' || !!(await dictMeta());
+  // The web lookup already tried these and kept the ones it found in data.forms.
+  const tried = own ? [] : ctx.exact ? [surf] : candidates(surf).slice(0, 4);
+  const opts = [...new Set([...known, surf, from, ...candidates(from).slice(0, 4)])].filter((f) => f && f !== shown);
+  const have = [];
+  for (const f of opts) {
+    if (known.has(f)) { have.push(f); continue; }
+    if (tried.includes(f)) continue;
+    const d = own ? await dictLookup(f, { exact: true }).catch(() => null) : await lookupEnglish(f, fetch, { exact: true, google: false }).catch(() => null);
+    if (ctx.seq !== state.lookupSeq) return;
+    if (d && d.ok) have.push(f);
+  }
+  if (ctx.seq !== state.lookupSeq || !el.isConnected) return;
+  el.hidden = !have.length;
+  el.innerHTML = have.length ? `<span class="muted">Look up as</span>${have.map((f) => `<button class="chip" data-form="${esc(f)}">${esc(f)}</button>`).join('')}` : '';
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-form]');
+    if (b) openLookup({ phrase: b.dataset.form, index: ctx.index, todo: ctx.todo, noAi: ctx.noAi, exact: true, knownForms: [...new Set([...known, ...have, shown])], whole: ctx.whole });
+  };
+}
+
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const live = () => ctx.seq === state.lookupSeq;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
   const html = `<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div>${ctx.free ? '' : `<span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span>`}</div>
+    <div id="lk-forms" class="forms" hidden></div>
     <div class="tools">
       ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
       ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
@@ -1148,6 +1334,7 @@ function buildLookupSheet(ctx, data) {
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
+    <div id="lk-sent" hidden></div>
     <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
     <div id="lk-sim" class="sim" hidden></div>
@@ -1206,7 +1393,7 @@ function buildLookupSheet(ctx, data) {
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
-    const base = same ? same.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : lang === 'en' && !ctx.multi && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
+    const base = same ? same.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : lang === 'en' && !ctx.multi && !ctx.exact && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
     const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
     await afterSave(r.created ? 'Saved to look up later.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.');
   };
@@ -1214,7 +1401,7 @@ function buildLookupSheet(ctx, data) {
     const chosen = data.picked || (data.cands?.length ? [data.cands[0].text] : []);
     const meaning = joinMeanings(chosen, $('my-meaning').value);
     if (!meaning) return toast('Pick or type a meaning.');
-    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : ctx.multi || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
+    const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : ctx.multi || ctx.exact || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
     const anchor = firstVisible();
@@ -1243,7 +1430,7 @@ function buildLookupSheet(ctx, data) {
     if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350);
   };
   const sw = root.querySelector('[data-say]');
-  if (sw) sw.onclick = () => say(ctx.phrase, 'en');
+  if (sw) sw.onclick = () => say(ctx.phrase, 'en', data.phFor === ctx.phrase.toLowerCase() ? data.phonetic : '');
   const ss = root.querySelector('[data-say-sent]');
   if (ss) ss.onclick = () => say(ctx.sentence, 'en');
   $('btn-copy').onclick = async () => {
@@ -1274,6 +1461,7 @@ function buildLookupSheet(ctx, data) {
     paintLookup(ctx, data);
   };
   $('btn-ref').onclick = () => runRef({ ai: true });
+  if (!ctx.free) paintSentStrip($('lk-sent'), sentence);
   const capital = /^[A-Z]/.test(phrase) && !sentence.trimStart().startsWith(phrase);
   if (capital) runRef({ ai: false }).then(() => { if (live()) $('btn-ref').disabled = false; });
   paintLookup(ctx, data);
@@ -1419,7 +1607,7 @@ function paintLookup(ctx, data) {
     data.preDone = true;
   }
   const pick = data.picked || (data.cands[0] ? [data.cands[0].text] : []);
-  $('lk-word').textContent = (!ctx.multi && data.ai?.lemma) || data.lemma || ctx.phrase;
+  $('lk-word').textContent = (!ctx.multi && !ctx.exact && data.ai?.lemma) || data.lemma || ctx.phrase;
   $('lk-ph').textContent = [data.phonetic, data.phNative && `${data.phNative.lang} ${data.phNative.ipa}`].filter(Boolean).join('  ·  ');
   if (data.cands.length && pick.every((t) => data.cands.some((x) => x.text === t && x.pos === 'reference')) && !data.kindTouched && !ctx.free) lkSetRef(true);
   $('lk-cands').innerHTML = data.cands
@@ -2445,7 +2633,7 @@ $('w-list').addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
-  if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang);
+  if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang, w.kind === 'sent' ? '' : w.phonetic);
   if (btn.dataset.act === 'sim') { const li = btn.closest('li'); const open = li.querySelector('.simbox'); btn.setAttribute('aria-expanded', String(!open)); return open ? open.remove() : showSimilar(li, w); }
   if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill' || btn.dataset.act === 'dq') {
     const li = btn.closest('li');
@@ -2574,11 +2762,11 @@ $('set-limit').addEventListener('change', async () => {
   await store.setMeta('settings', state.settings);
   refreshBadge();
 });
-$('set-accent').addEventListener('change', async () => { state.settings.accent = $('set-accent').value; await store.setMeta('settings', state.settings); fillVoices(); say('hello', 'en'); });
+$('set-accent').addEventListener('change', async () => { state.settings.accent = $('set-accent').value; await store.setMeta('settings', state.settings); fillVoices(); speakIt('hello', 'en'); });
 for (const lang of ['en', 'ko']) $(`set-voice-${lang}`).addEventListener('change', (e) => {
   try { if (e.target.value) localStorage.setItem(voiceKey(lang), e.target.value); else localStorage.removeItem(voiceKey(lang)); } catch {}
   toast('Saved.');
-  say(lang === 'ko' ? '안녕하세요' : 'hello', lang);
+  speakIt(lang === 'ko' ? '안녕하세요' : 'hello', lang);
 });
 $('set-auto').addEventListener('change', async () => { state.settings.autoSay = $('set-auto').checked; await store.setMeta('settings', state.settings); });
 $('set-ai').addEventListener('change', async () => {
@@ -2821,7 +3009,7 @@ function soundCard() {
     ? `<div class="muted">Listen. Which sound is in it?</div><div class="s-play"><button class="primary" id="s-play">${ic('speaker')}<span>Play again</span></button></div>${q.blank ? `<p class="muted s-blank${q.blankIsIpa ? ' ipa' : ''}">${esc(q.blank)}</p>` : ''}${opts(q.options, ' two')}`
     : `<div class="muted">Which word is this?</div><p class="big-ipa">${esc(q.ipa)}</p>${opts(q.options.map((o) => o.word))}`;
   $('r-card').insertAdjacentHTML('beforeend', `<div style="margin-top:12px"><button id="r-skip">I don't know</button></div>`);
-  if ($('s-play')) { $('s-play').onclick = () => say(q.word, 'en'); say(q.word, 'en'); }
+  if ($('s-play')) { $('s-play').onclick = () => say(q.word, 'en', q.ipa); say(q.word, 'en', q.ipa); }
   $('r-skip').onclick = () => soundAnswer(-1);
   $('r-card').querySelectorAll('.opts button').forEach((b) => (b.onclick = () => soundAnswer(Number(b.dataset.i))));
 }
@@ -2849,7 +3037,7 @@ async function soundAnswer(picked) {
     <div class="grades" style="grid-template-columns:1fr"><button class="primary" data-next>Next</button></div>`;
   $('r-card').appendChild(wrap);
   const rs = wrap.querySelector('[data-rsay]');
-  if (rs) rs.onclick = () => say(q.word, 'en');
+  if (rs) rs.onclick = () => say(q.word, 'en', q.ipa);
   const nx = wrap.querySelector('[data-next]');
   nx.onclick = () => { s.done++; soundCard(); };
   nx.focus();
@@ -2912,6 +3100,7 @@ async function nextCard() {
   const card = structuredClone(words.find((w) => w.id === s.queue[0]));
   if (!card) { s.queue.shift(); return nextCard(); }
   if (s.mode === 'sent') return sentCard(card);
+  if (card.lang === 'en') warmRec(card.word);
   const q = buildQuestion(card, words, pickType(card, words));
   if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.backend.put('words', card).catch(() => {}); }
   s.cur = { card, q };
@@ -3014,8 +3203,8 @@ function reveal(ok, given) {
   $('r-card').appendChild(wrap);
   paintMemo(wrap, card);
   const rs = wrap.querySelector('[data-rsay]');
-  if (rs) rs.onclick = () => say(card.word, card.lang);
-  if (rs && state.settings.autoSay) say(card.word, card.lang);
+  if (rs) rs.onclick = () => say(card.word, card.lang, card.phonetic);
+  if (rs && state.settings.autoSay) say(card.word, card.lang, card.phonetic);
   wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, ok)));
   wrap.querySelector('[data-g]:last-child, [data-g="good"]')?.focus();
 }

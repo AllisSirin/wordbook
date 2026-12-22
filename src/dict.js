@@ -82,6 +82,30 @@ export function parseEnglish(json) {
   return { word: entry.word, phonetic: phon, audio, senses, ...(synList.length ? { syns: synList } : {}), ...(new Set(prons.map((p) => p.ipa)).size > 1 ? { prons } : {}) };
 }
 
+// Recordings of the word read by a person, each with the pronunciation it says. An empty list is an answer too, and kept.
+export async function recordings(word, fetchFn = fetch) {
+  const w = String(word || '').trim().toLowerCase();
+  if (!/^[a-z][a-z'-]*$/.test(w)) return [];
+  const out = await stored(`au:${w}`, 90 * DAY, useCache(fetchFn), async () => {
+    if (isOffline()) return null;
+    const res = await fetchFn(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`, withTimeout(6000));
+    if (res.status === 404) return { ok: true, list: [] };
+    if (!res.ok) return null;
+    return { ok: true, list: recordingList(await res.json()) };
+  }).catch(() => null);
+  return out && out.ok ? out.list : null;
+}
+export function recordingList(json) {
+  const seen = new Set();
+  const out = [];
+  for (const e of Array.isArray(json) ? json : []) for (const p of e.phonetics || []) {
+    if (!p.audio || seen.has(p.audio)) continue;
+    seen.add(p.audio);
+    out.push({ ipa: p.text || e.phonetic || '', url: p.audio.startsWith('//') ? 'https:' + p.audio : p.audio });
+  }
+  return out;
+}
+
 // The entry with the most senses in the saved word's part of speech: lead as a verb is mostly "go first".
 export function pronForPos(r, pos) {
   const p = normPos(pos);
@@ -193,9 +217,11 @@ const stored = async (key, ttl, use, go) => {
 // otherwise the Korean meaning is asked of the web, and the file's English meanings fill in when that fails.
 export async function lookupEnglish(raw, fetchFn = fetch, opts = {}) {
   const google = opts.google !== false;
-  const d = opts.dict === false ? null : await dictLookup(raw).catch(() => null);
+  // exact: the word as it is spelled, not its base form ("running" the noun, not "run").
+  const exact = !!opts.exact;
+  const d = opts.dict === false ? null : await dictLookup(raw, { exact }).catch(() => null);
   if (d && (d.ko || ((!google || isOffline()) && d.ok))) return d;
-  const r = await stored(`en:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google }));
+  const r = await stored(`${exact ? 'enx' : 'en'}:${String(raw).trim().toLowerCase()}`, 90 * DAY, google && useCache(fetchFn, opts), () => lookupEnglishNet(raw, fetchFn, { google, exact }));
   if (d && d.ok && !(r && r.ok && r.senses && r.senses.length)) return r && r.ok && r.ko ? { ...d, ko: r.ko, ok: true } : d;
   return d && d.full && d.full.length ? { ...r, full: d.full } : r;
 }
@@ -235,14 +261,14 @@ export async function lookupPhrase(phrase, fetchFn = fetch) {
   const lemma = (d && d.ok && d.lemma) || (pb && pb.base) || '';
   return d ? { ...d, lemma, ko, ok: d.ok || !!ko, ...(d.ok || ko ? {} : { error: 'phrase' }) } : { ok: false, error: 'phrase', ko, lemma };
 }
-async function lookupEnglishNet(raw, fetchFn, { google }) {
+async function lookupEnglishNet(raw, fetchFn, { google, exact = false }) {
   const tried = [];
   const cands = candidates(raw);
   const first = cands[0];
   const rawKo = first && google ? translateGoogle(first, 'en', 'ko', fetchFn) : Promise.resolve(null);
   let net = false;
   let hit = null;
-  const tryList = cands.slice(0, 4);
+  const tryList = cands.slice(0, exact ? 1 : 4);
   tried.push(...tryList);
   const results = await Promise.all(
     tryList.map(async (c) => {
@@ -261,7 +287,9 @@ async function lookupEnglishNet(raw, fetchFn, { google }) {
   if (found) { hit = { lemma: found.c, parsed: found.parsed }; net = false; }
   const lemma = hit ? hit.lemma : first;
   const ko = !google ? null : lemma && lemma !== first ? await translateGoogle(lemma, 'en', 'ko', fetchFn) : await rawKo;
-  if (hit) return { ok: true, lemma, ...hit.parsed, word: lemma, ko };
+  // The spellings the dictionary has an entry for, so the sheet can offer the other one ("polished" and "polish").
+  const forms = results.filter((x) => x.parsed).map((x) => x.c);
+  if (hit) return { ok: true, lemma, ...hit.parsed, word: lemma, ko, forms };
   if (ko && ko.groups.length) return { ok: true, lemma, word: lemma, phonetic: '', audio: '', senses: [], ko };
   return { ok: false, error: net ? 'network' : 'notfound', tried };
 }

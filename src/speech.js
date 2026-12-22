@@ -101,6 +101,24 @@ export function speak(text, { lang = 'en', accent = 'US', rate = 0.95, voice = '
   return true;
 }
 
+// Which recording to play for a word, or '' to let the voice read it.
+// One saying the saved pronunciation wins. Otherwise one in the accent picked, when the word has only one way to say it there:
+// a word said two ways (read: /riːd/, /rɛd/) needs the one saved. A recording in another accent only is not played.
+const ipaKey = (x) => String(x || '').toLowerCase().replace(/[/[\]().\s‿]/g, '').replace(/ɹ/g, 'r').replace(/ɡ/g, 'g');
+export const recAccent = (url) => { const m = String(url).match(/-(uk|us|au|ca|ie|nz|sc)\.(mp3|ogg|wav)$/i); return m ? m[1].toUpperCase() : ''; };
+export function pickRecording(list, { ipa = '', accent = 'US', ogg = true } = {}) {
+  const ok = (list || []).filter((r) => r.url && (ogg || !/\.ogg$/i.test(r.url)));
+  const mine = ok.filter((r) => recAccent(r.url) === (accent === 'UK' ? 'UK' : 'US'));
+  const want = ipaKey(ipa);
+  if (want) {
+    const same = ok.filter((r) => ipaKey(r.ipa) === want);
+    if (same.length) return (same.find((r) => mine.includes(r)) || same[0]).url;
+  }
+  const ways = new Set(ok.map((r) => ipaKey(r.ipa)).filter(Boolean));
+  if (want && ways.size > 1) return '';
+  return mine.length && new Set(mine.map((r) => ipaKey(r.ipa))).size === 1 ? mine[0].url : '';
+}
+
 export function unlockSpeech() {
   if (!canSpeak()) return;
   const once = () => {

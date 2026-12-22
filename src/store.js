@@ -324,7 +324,7 @@ export function createStore(backend0, now = () => Date.now()) {
     async snapshot() {
       const rd = await this.getMeta('reading', null);
       const pos = {};
-      if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0, ...(rd.done && rd.done[id] ? { d: rd.done[id] === true ? 1 : rd.done[id] } : {}), ...(rd.undone && rd.undone[id] ? { u: rd.undone[id] } : {}) };
+      if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0, ...(rd.done && rd.done[id] ? { d: rd.done[id] === true ? 1 : rd.done[id] } : {}), ...(rd.undone && rd.undone[id] ? { u: rd.undone[id] } : {}), ...(rd.seen && rd.seen[id] != null ? { e: rd.seen[id] } : {}) };
       return {
         v: 1,
         words: await wholeWords(),
@@ -371,7 +371,8 @@ export function createStore(backend0, now = () => Date.now()) {
       rd.at = {};
       rd.done = {};
       rd.undone = {};
-      for (const [id, v] of Object.entries(doc.pos || {})) { rd.pos[id] = v.p; rd.at[id] = v.t; if (v.d) rd.done[id] = v.d === 1 ? true : v.d; if (v.u) rd.undone[id] = v.u; }
+      rd.seen = {};
+      for (const [id, v] of Object.entries(doc.pos || {})) { rd.pos[id] = v.p; rd.at[id] = v.t; if (v.d) rd.done[id] = v.d === 1 ? true : v.d; if (v.u) rd.undone[id] = v.u; if (v.e != null) rd.seen[id] = v.e; }
       await this.setMeta('reading', rd);
     },
 

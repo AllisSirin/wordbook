@@ -377,7 +377,7 @@ export async function dictLookup(raw, opts = {}) {
     for (const s of SLOTS) tries.push(`${w} ${s}`);
     for (const b of baseForms(first)) tries.push(`${b}${rest} something`);
   } else {
-    tries.push(...candidates(w).slice(0, 6));
+    tries.push(...candidates(w).slice(0, opts.exact ? 1 : 6));
   }
   let only = null;
   for (const key of [...new Set(tries)]) {

@@ -1985,8 +1985,10 @@ describe('reading progress', () => {
     expect(readProgress({ pos: { a: 830 }, done: { a: true } }, t)).toEqual({ pct: 100, state: 'done' });
     expect(readProgress({ pos: {}, done: { a: true } }, t)).toEqual({ pct: 100, state: 'done' });
   });
-  test('the list and the filter agree near the end', () => {
-    expect(readProgress({ pos: { a: 960 } }, t)).toEqual({ pct: 100, state: 'done' });
+  test('the percent follows the last line seen; without a mark it never says read', () => {
+    expect(readProgress({ pos: { a: 300 }, seen: { a: 700 } }, t)).toEqual({ pct: 70, state: 'reading' });
+    expect(readProgress({ pos: { a: 960 }, seen: { a: 1000 } }, t)).toEqual({ pct: 99, state: 'reading' });
+    expect(readProgress({ pos: { a: 960 } }, t)).toEqual({ pct: 96, state: 'reading' });
     expect(readProgress({ pos: { a: 500 } }, t)).toEqual({ pct: 50, state: 'reading' });
     expect(readProgress({ pos: {} }, t)).toEqual({ pct: 0, state: 'new' });
   });
@@ -2024,8 +2026,9 @@ describe('read chapters in the list', () => {
     const rd = { done: { B: 1, D: 1 }, pos: { C: 40 } };
     expect(readLast(rd, t).map((x) => x.title)).toEqual(['A', 'C', 'E', 'B', 'D']);
   });
-  test('reaching the end counts as read', () => {
-    expect(readLast({ pos: { A: 99 } }, t).map((x) => x.title)).toEqual(['B', 'C', 'D', 'E', 'A']);
+  test('only a mark counts as read, not a place near the end', () => {
+    expect(readLast({ pos: { A: 99 }, seen: { A: 100 } }, t).map((x) => x.title)).toEqual(['A', 'B', 'C', 'D', 'E']);
+    expect(readLast({ pos: { A: 99 }, done: { A: 5 } }, t).map((x) => x.title)).toEqual(['B', 'C', 'D', 'E', 'A']);
   });
   test('nothing read leaves the order alone', () => {
     expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
@@ -2036,9 +2039,30 @@ describe('read marks put on by switching tabs', () => {
   const long = { id: 'L', title: 'L', body: 'x'.repeat(5000), updatedAt: 1 };
   const short = { id: 'S', title: 'S', body: 'x'.repeat(800) };
   const end = { id: 'E', title: 'E', body: 'x'.repeat(5000) };
-  test('an old mark with much left is lifted; short texts, the near end and new marks stay', () => {
-    const rd = { pos: { L: 2000, S: 0, E: 4000, N: 0 }, done: { L: true, S: true, E: true, N: 1797000000000 } };
-    expect(wrongReads(rd, [long, short, end, { id: 'N', title: 'N', body: 'x'.repeat(5000) }])).toEqual(['L']);
+  test('a mark without a last line seen is lifted when more than a phone screen is left; one-screen texts and the end stay', () => {
+    const near = { id: 'R', title: 'R', body: 'x'.repeat(5000) };
+    const fits = { id: 'F', title: 'F', body: 'x'.repeat(1500) };
+    const rd = { pos: { L: 2000, S: 0, E: 4000, N: 0, R: 4400, F: 0 }, at: { N: 1797000900000 }, done: { L: true, S: true, E: true, N: 1797000000000, R: 1797000000000, F: true } };
+    expect(wrongReads(rd, [long, short, end, { id: 'N', title: 'N', body: 'x'.repeat(5000) }, near, fits])).toEqual(['L', 'E', 'N']);
+  });
+  test('a timed mark left where it was made stays, however much a screen held', () => {
+    const rd = { pos: { L: 3900 }, at: { L: 1797000000005 }, done: { L: 1797000000000 } };
+    expect(wrongReads(rd, [long])).toEqual([]);
+    expect(wrongReads({ ...rd, at: { L: 1797000060000 } }, [long])).toEqual(['L']);
+  });
+  test('a mark made with the last line seen is never lifted', () => {
+    expect(wrongReads({ pos: { L: 0 }, seen: { L: 5000 }, done: { L: 1797000000000 } }, [long])).toEqual([]);
+    expect(wrongReads({ pos: { L: 0 }, seen: { L: 0 }, done: { L: 1797000000000 } }, [long])).toEqual([]);
+  });
+  test('the last line seen survives a backup round trip', async () => {
+    const a = createStore(memoryBackend(), () => 1000);
+    await a.saveText(long);
+    await a.setMeta('reading', { open: null, pos: { L: 2000 }, at: { L: 5 }, done: { L: 9 }, undone: {}, seen: { L: 5000 } });
+    const b = createStore(memoryBackend(), () => 1000);
+    await b.applySnapshot(await a.snapshot());
+    const rd = await b.getMeta('reading');
+    expect([rd.seen.L, rd.done.L]).toEqual([5000, 9]);
+    expect(wrongReads(rd, [long])).toEqual([]);
   });
   test('sync: the later of marking and unmarking wins, and an old mark loses to any unmarking', async () => {
     const { mergeDocs } = await import('../src/sync.js');
@@ -2056,5 +2080,62 @@ describe('read marks put on by switching tabs', () => {
     const rd = await b.getMeta('reading');
     expect([rd.done.L, rd.undone.L]).toEqual([undefined, 100]);
     expect(readProgress(rd, long).pct).toBe(40);
+  });
+});
+
+import { recordings, recordingList } from '../src/dict.js';
+import { pickRecording, recAccent } from '../src/speech.js';
+describe('recordings of a word', () => {
+  const rec = (ipa, accent) => ({ ipa, url: `https://x/read-${accent}.mp3` });
+  test('the list keeps each recording once, with its pronunciation, and fixes a bare address', () => {
+    const json = [{ phonetic: '/rɛd/', phonetics: [{ text: '/ɹiːd/', audio: '//x/read-us.mp3' }, { text: '', audio: '' }, { audio: 'https://x/read-uk.mp3' }] }, { phonetics: [{ text: '/ɹiːd/', audio: '//x/read-us.mp3' }] }];
+    expect(recordingList(json)).toEqual([{ ipa: '/ɹiːd/', url: 'https://x/read-us.mp3' }, { ipa: '/rɛd/', url: 'https://x/read-uk.mp3' }]);
+    expect(recordingList({ title: 'No Definitions Found' })).toEqual([]);
+  });
+  test('the accent comes from the end of the file name', () => {
+    expect([recAccent('https://x/read-uk.mp3'), recAccent('https://x/read-us.ogg'), recAccent('https://x/read-au.mp3'), recAccent('https://x/read.mp3')]).toEqual(['UK', 'US', 'AU', '']);
+  });
+  test('one saying the saved pronunciation wins, in the accent picked when there are two', () => {
+    const list = [rec('/ɹiːd/', 'uk'), rec('/rɛd/', 'us'), rec('/riːd/', 'us')];
+    expect(pickRecording(list, { ipa: 'riːd', accent: 'US' })).toBe('https://x/read-us.mp3');
+    expect(pickRecording([rec('/ɹiːd/', 'uk'), rec('/rɛd/', 'us')], { ipa: '/riːd/', accent: 'US' })).toBe('https://x/read-uk.mp3');
+    expect(pickRecording([rec('/ɡəʊ/', 'uk')], { ipa: '/gəʊ/', accent: 'US' })).toBe('https://x/read-uk.mp3');
+  });
+  test('a word said two ways plays nothing unless one matches; another accent only plays nothing', () => {
+    expect(pickRecording([rec('/riːd/', 'us'), rec('/rɛd/', 'us')], { ipa: '/rɛːd/', accent: 'US' })).toBe('');
+    expect(pickRecording([rec('/riːd/', 'us'), rec('/rɛd/', 'us')], { accent: 'US' })).toBe('');
+    expect(pickRecording([rec('/kæt/', 'uk')], { ipa: '/kat/', accent: 'US' })).toBe('');
+    expect(pickRecording([rec('/kæt/', 'us')], { ipa: '/kat/', accent: 'US' })).toBe('https://x/read-us.mp3');
+    expect(pickRecording([rec('/kæt/', 'us')], { accent: 'UK' })).toBe('');
+    expect(pickRecording([], { ipa: '/kæt/' })).toBe('');
+  });
+  test('when the saved pronunciation matches none and the recordings disagree, the accent picked is not trusted', () => {
+    const record = [{ ipa: '/ˈɹɛkɚd/', url: 'https://x/record-us.mp3' }, { ipa: '/ɹɪˈkɔːd/', url: 'https://x/record-uk.mp3' }];
+    expect(pickRecording(record, { ipa: '/ˈrɛkərd/', accent: 'US' })).toBe('');
+    expect(pickRecording(record, { accent: 'US' })).toBe('https://x/record-us.mp3');
+  });
+  test('an ogg file is skipped where it cannot play', () => {
+    expect(pickRecording([{ ipa: '/kæt/', url: 'https://x/cat-us.ogg' }], { ipa: '/kæt/', ogg: false })).toBe('');
+  });
+  test('a word the dictionary does not have is an empty list; a failed fetch is no answer', async () => {
+    const nf = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    expect(await recordings('zzzq', nf)).toEqual([]);
+    expect(await recordings('cat', async () => { throw new Error('x'); })).toBeNull();
+    expect(await recordings('two words', nf)).toEqual([]);
+  });
+});
+
+describe('looking up a word as it is spelled', () => {
+  const entry = (word, pos) => [{ word, phonetics: [], meanings: [{ partOfSpeech: pos, definitions: [{ definition: `${word} sense` }] }] }];
+  const has = (words) => async (url) => { const w = decodeURIComponent(url.split('/').pop()); return words.includes(w) ? { ok: true, json: async () => entry(w, 'verb') } : { ok: false, status: 404, json: async () => ({}) }; };
+  test('as spelled, the base form is not tried', async () => {
+    const r = await lookupEnglish('polished', has(['polished', 'polish']), { google: false, exact: true, dict: false });
+    expect([r.lemma, r.forms]).toEqual(['polished', ['polished']]);
+    expect((await lookupEnglish('polishes', has(['polish']), { google: false, exact: true, dict: false })).ok).toBe(false);
+  });
+  test('otherwise the spellings the dictionary has come back, for the sheet to offer', async () => {
+    const r = await lookupEnglish('polished', has(['polished', 'polish']), { google: false, dict: false });
+    expect(r.forms).toEqual(expect.arrayContaining(['polished', 'polish']));
+    expect(r.forms.every((f) => ['polished', 'polish'].includes(f))).toBe(true);
   });
 });
