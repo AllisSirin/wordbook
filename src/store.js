@@ -88,6 +88,21 @@ export function shownWord(w) {
 
 const ts = (r) => (r && (r.updatedAt || r.createdAt)) || 0;
 export const bookOf = (w, bookByText = {}) => w.book === null ? '' : w.book || bookByText[(w.sentences && w.sentences[0] && w.sentences[0].textId) || ''] || '';
+// Book names that differ only in their quote marks or spaces are one book ("Emily Wilde's" and "Emily Wilde’s").
+export const bookKey = (b) => String(b || '').replace(/[‘’ʼ′]/g, "'").replace(/[“”″]/g, '"').replace(/\s+/g, ' ').trim();
+// Each spelling that should become another: the one used most, or the plain-quoted one when as many use both.
+export function bookAliases(names) {
+  const n = new Map();
+  for (const b of names) if (b) n.set(b, (n.get(b) || 0) + 1);
+  const groups = new Map();
+  for (const b of n.keys()) { const k = bookKey(b); groups.set(k, [...(groups.get(k) || []), b]); }
+  const out = new Map();
+  for (const [k, list] of groups) {
+    const best = list.slice().sort((x, y) => n.get(y) - n.get(x) || (y === k) - (x === k) || x.localeCompare(y))[0];
+    for (const b of list) if (b !== best) out.set(b, best);
+  }
+  return out;
+}
 export const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group || (w.sentences && w.sentences[0] && w.sentences[0].textTitle) || '';
 
 // An explanation or a memo can be long. Kept apart from the word, reading every word stays quick as the list grows;

@@ -126,6 +126,14 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .notes > .catman > span { flex: 1 1 0; min-width: 0; }
 .notes > .catman:not([hidden]) ~ .catman:not([hidden]) { border-top: 1px solid var(--line); }
 .catman input { flex: 1 1 140px; min-width: 0; }
+/* the book names under a book picker, each to rename or remove */
+.bkman { margin: 6px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.bkman ul { margin: 0; padding: 0; list-style: none; }
+.bkman li, .bkman .bkhead { display: flex; align-items: center; gap: 6px; min-height: calc(44px * var(--uz)); padding: 4px 8px 4px 12px; font-weight: 400; }
+.bkman li { border-top: 1px solid var(--line); }
+.bkman li > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bkman .bkhead > b { flex: 1 1 auto; }
+.bkman li input { flex: 1 1 0; min-width: 0; margin: 0; }
 
 /* ---------- lists and cards ---------- */
 .list { list-style: none; padding: 0; margin: 0; }
@@ -279,7 +287,9 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 #edit-form { display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: 100%; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 32px rgba(0,0,0,.25); }
 #edit-form .ed-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 #edit-form .ed-head h2 { flex: 1; min-width: 0; margin: 0; font-size: calc(16px * var(--uz)); color: var(--fg); overflow-wrap: anywhere; }
-#edit-form .ed-btns { flex: none; display: flex; gap: 8px; }
+/* Save at the bottom as in every other window; Delete apart from it, at the far end */
+#edit-form .ed-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+#edit-form #ed-del { margin-left: auto; }
 #edit-form > #ed-kind { flex: none; margin: 10px 12px 0; }
 #edit-form .ed-body { display: grid; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
 #edit-form label:not(.chk), .reff label:not(.chk) { display: grid; gap: 4px; font-size: calc(14px * var(--uz)); font-weight: 600; }

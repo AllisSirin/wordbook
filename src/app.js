@@ -1,4 +1,4 @@
-import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf } from './store.js';
+import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
@@ -14,7 +14,7 @@ import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
 import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
-import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey } from './srs.js';
+import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
@@ -420,25 +420,32 @@ function showCompose(on) {
 }
 /* ---------- pick-or-add dropdown ---------- */
 const NEW_OPT = '__new__';
+const MANAGE_OPT = '__manage__';
 function fillPicker(id, values, cur, none = 'None') {
   const sel = $(id);
   const vs = [...new Set([...values, cur].filter(Boolean))].sort((x, y) => x.localeCompare(y));
-  sel.innerHTML = `<option value="">${none}</option>` + vs.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + `<option value="${NEW_OPT}">+ New…</option>`;
+  sel.innerHTML = `<option value="">${none}</option>` + vs.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + `<option value="${NEW_OPT}">+ New…</option>` + (sel.hasAttribute('data-books') && vs.length ? `<option value="${MANAGE_OPT}">Manage…</option>` : '');
   sel.value = cur || '';
   sel.dataset.prev = sel.value;
   sel.hidden = false;
   $(id + '-new').hidden = true;
+  closeBookMan(sel);
 }
+const pickerNames = (sel) => [...sel.options].map((o) => o.value).filter((v) => v && v !== NEW_OPT && v !== MANAGE_OPT && v !== KEEP);
 function commitPicker(id, keep = true) {
   const sel = $(id), inp = $(id + '-new');
   const v = inp.value.trim();
   inp.hidden = true; inp.value = ''; sel.hidden = false;
   if (!v || !keep) { sel.value = sel.dataset.prev || ''; return; }
+  // A book typed again with other quote marks is the one already there.
+  const same = sel.hasAttribute('data-books') && pickerNames(sel).find((o) => bookKey(o) === bookKey(v));
+  if (same) { sel.value = same; sel.dataset.prev = same; sel.dispatchEvent(new Event('change', { bubbles: true })); return; }
   if (![...sel.options].some((o) => o.value === v)) {
     const o = document.createElement('option');
     o.value = v; o.textContent = v;
     sel.insertBefore(o, sel.querySelector(`option[value="${NEW_OPT}"]`));
   }
+  closeBookMan(sel);
   sel.value = v;
   sel.dataset.prev = v;
   sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -450,8 +457,63 @@ document.addEventListener('change', (e) => {
   if (sel.value === NEW_OPT) {
     const inp = $(sel.id + '-new');
     sel.hidden = true; inp.hidden = false; inp.focus();
+  } else if (sel.value === MANAGE_OPT) {
+    sel.value = sel.dataset.prev || '';
+    openBookMan(sel);
   } else sel.dataset.prev = sel.value;
 });
+
+/* ---------- rename / remove book names, from any book picker ---------- */
+// Every word and text under the name moves with it; a name already there joins the two books, and no name leaves them with no book.
+async function renameBook(from, to) {
+  const ws = (await store.words()).filter((w) => bookOf(w) === from);
+  for (const w of ws) w.book = to || null;
+  if (ws.length) await putQuiet(ws);
+  for (const t of await store.texts()) if (t.book === from) await store.saveText({ ...t, book: to || '' });
+  await refreshSaved();
+  renderTextList();
+  if (!$('tab-words').hidden) renderWords();
+}
+function closeBookMan(sel) { const box = $(sel.id + '-man'); if (box) box.remove(); }
+async function openBookMan(sel, editing = '') {
+  let box = $(sel.id + '-man');
+  if (!box) { box = document.createElement('div'); box.id = sel.id + '-man'; box.className = 'bkman'; sel.closest('.picker').after(box); }
+  const words = await store.words(), texts = await store.texts();
+  const count = (b) => words.filter((w) => bookOf(w) === b).length + texts.filter((t) => t.book === b).length;
+  const names = pickerNames(sel);
+  box.innerHTML = `<div class="bkhead"><b>Books</b>${iconBtn('x', 'Close', 'data-bk-close', 'sm')}</div><ul>${names.map((b) => b === editing
+    ? `<li data-bk="${esc(b)}"><input data-bk-name value="${esc(b)}" aria-label="New name" autocomplete="off">${iconBtn('check', 'Rename', 'data-bk-ok', 'sm')}${iconBtn('x', 'Cancel', 'data-bk-no', 'sm')}</li>`
+    : `<li data-bk="${esc(b)}"><span>${esc(b)} <span class="muted">· ${count(b)}</span></span>${iconBtn('edit', 'Rename', 'data-bk-edit', 'sm')}${iconBtn('trash', 'Remove', 'data-bk-del', 'sm danger')}</li>`).join('')}</ul>`;
+  const inp = box.querySelector('[data-bk-name]');
+  if (inp) { inp.focus(); inp.select(); }
+  const apply = async (from, to) => {
+    // Matched across every book, not only the ones this picker lists, so a book kept only in texts is joined too.
+    const into = to && [...new Set(words.map((w) => bookOf(w)).concat(texts.map((t) => t.book)))].find((o) => o && o !== from && bookKey(o) === bookKey(to));
+    const name = into || to;
+    await renameBook(from, name);
+    const opt = [...sel.options].find((o) => o.value === from);
+    if (!name || (into && pickerNames(sel).includes(into))) opt.remove(); else { opt.value = name; opt.textContent = name; }
+    if (sel.dataset.prev === from) { sel.value = name || ''; sel.dataset.prev = sel.value; }
+    else sel.value = sel.dataset.prev || '';
+    if (!pickerNames(sel).length) { const m = sel.querySelector(`option[value="${MANAGE_OPT}"]`); if (m) m.remove(); return closeBookMan(sel); }
+    openBookMan(sel);
+  };
+  box.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    e.preventDefault();
+    if (b.hasAttribute('data-bk-close')) return closeBookMan(sel);
+    const from = b.closest('[data-bk]').dataset.bk;
+    if (b.hasAttribute('data-bk-edit')) return openBookMan(sel, from);
+    if (b.hasAttribute('data-bk-no')) return openBookMan(sel);
+    if (b.hasAttribute('data-bk-ok')) { const to = box.querySelector('[data-bk-name]').value.trim(); return to && to !== from ? apply(from, to) : openBookMan(sel); }
+    if (b.hasAttribute('data-bk-del')) { const n = count(from); if (confirm(`Remove the book “${from}”? ${n === 1 ? 'Its item stays' : `Its ${n} items stay`}, with no book.`)) apply(from, ''); }
+  };
+  if (inp) inp.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); box.querySelector('[data-bk-ok]').click(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openBookMan(sel); }
+  };
+}
 document.addEventListener('keydown', (e) => {
   const inp = e.target.closest && e.target.closest('input[id$="-new"]');
   if (!inp) return;
@@ -1739,8 +1801,14 @@ function editWord(w0, li) {
       $('edit-form').onpaste = null;
       $('ed-imgurl').onchange = null;
     }
-    const done = (ok) => { dlg.hidden = true; resolve(ok); };
+    const done = (ok) => { closeBookMan($('ed-book')); dlg.hidden = true; resolve(ok); };
     $('ed-cancel').onclick = () => done(false);
+    $('ed-del').onclick = async () => {
+      if (!confirm(`Delete “${isSentW ? (w.surface || w.word).slice(0, 80) : shownWord(w)}”?`)) return;
+      await store.deleteWord(w.id);
+      refreshBadge();
+      done(true);
+    };
     $('edit-form').onsubmit = async (e) => {
       e.preventDefault();
       const nw = $('ed-word').value.trim();
@@ -2088,23 +2156,22 @@ async function paintCatMan(mode = '') {
   if (box.hidden) return;
   const n = (await store.words()).filter((w) => tabWord(w) && w.book === c).length;
   if (mode === 'rename') {
-    box.innerHTML = `<input id="catman-name" value="${esc(c)}" aria-label="New name"><button class="primary" id="catman-ok">Rename</button><button id="catman-no">Cancel</button>`;
+    box.innerHTML = `<input id="catman-name" value="${esc(c)}" aria-label="New name" autocomplete="off">${iconBtn('check', 'Rename', 'id="catman-ok"', 'sm')}${iconBtn('x', 'Cancel', 'id="catman-no"', 'sm')}`;
     $('catman-name').focus();
     $('catman-name').select();
-  } else if (mode === 'remove') {
-    box.innerHTML = `<span class="muted">Remove “${esc(c)}”? The ${n} word${n === 1 ? '' : 's'} stay${n === 1 ? 's' : ''}, with no category.</span><button class="danger" id="catman-ok">Remove</button><button id="catman-no">Cancel</button>`;
   } else {
-    box.innerHTML = `<span class="muted">${n} word${n === 1 ? '' : 's'}</span><button id="catman-rename">Rename</button><button class="danger" id="catman-remove">Remove</button>`;
+    box.innerHTML = `<span class="muted">${n} word${n === 1 ? '' : 's'}</span>${iconBtn('edit', 'Rename category', 'id="catman-rename"', 'sm')}${iconBtn('trash', 'Remove category', 'id="catman-remove"', 'sm danger')}`;
   }
   const go = async (to) => {
-    for (const w of (await store.words()).filter((x) => tabWord(x) && x.book === c)) { w.book = to; await store.updateWord(w); }
+    if (mode === 'rename' && (!to || to === c)) return paintCatMan();
+    for (const w of (await store.words()).filter((x) => tabWord(x) && x.book === c)) { w.book = to || null; await store.updateWord(w); }
     koCat = to;
     try { localStorage.setItem('wb-kocat', koCat); } catch {}
     await renderKoRecent();
     paintCatMan();
   };
   if ($('catman-rename')) $('catman-rename').onclick = () => paintCatMan('rename');
-  if ($('catman-remove')) $('catman-remove').onclick = () => paintCatMan('remove');
+  if ($('catman-remove')) $('catman-remove').onclick = () => { if (confirm(`Remove the category “${c}”? ${n === 1 ? 'Its word stays' : `Its ${n} words stay`}, with no category.`)) go(''); };
   if ($('catman-no')) $('catman-no').onclick = () => paintCatMan();
   if ($('catman-ok')) $('catman-ok').onclick = () => go(mode === 'rename' ? $('catman-name').value.trim() : '');
   if ($('catman-name')) $('catman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('catman-ok').click(); } if (e.key === 'Escape') paintCatMan(); });
@@ -2170,7 +2237,7 @@ const wordLi = (w) => {
   const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-act="aiw"') : ''}${toolBtn('edit', 'Type', 'data-act="edit"')}${toolLink('globe', 'Web', refSearchUrl(w.surface || w.word))}</div>`
     : !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found${src}</div>${foundPicks(w, true)}<div class="acts2"><button data-act="use" class="primary">Use ticked</button><button data-act="nofit">None fit</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
   const st = w.stats || {};
-  const stat = !sent && (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
+  const stat = sent ? `<span class="s">${sentWhen(w)}</span>` : (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
     hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent || w.pending ? '' : iconBtn('similar', 'Similar words', 'data-act="sim"', 'sm'),
@@ -2190,6 +2257,26 @@ const wordLi = (w) => {
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
 
+function sentWhen(w, now = Date.now()) {
+  const r = reviewState(w, now);
+  if (r === 'new') return 'Not reviewed yet';
+  if (r === 'due') return 'Due for review';
+  if (!r) return '';
+  const d = Math.round((w.srs.due - now) / 86400000);
+  return d <= 0 ? 'Next review today' : d === 1 ? 'Next review tomorrow' : `Next review in ${d} days`;
+}
+const STATES = [['new', 'Not reviewed yet'], ['due', 'Due for review'], ['later', 'Reviewing'], ['nodrill', 'No explanation', true], ['stale', 'Explanation out of date', true]];
+const stateOf = (w, k) => k === 'nodrill' ? w.kind === 'sent' && !hasLong(w, 'drill') : k === 'stale' ? w.kind === 'sent' && !!w.drillStale : reviewState(w) === k;
+// Topics are mostly kept out of review and the ones to look up are not in it yet: the filter is for words and sentences.
+function paintStateFilter(base, kind) {
+  const sel = $('w-state');
+  sel.hidden = kind === 'pending' || kind === 'ref';
+  if (sel.hidden) { sel.value = ''; return; }
+  const cur = sel.value;
+  const n = new Map(STATES.map(([k]) => [k, base.filter((w) => stateOf(w, k)).length]));
+  sel.innerHTML = `<option value="">Any review state</option>` + STATES.filter(([k, , sentOnly]) => (!sentOnly || kind === 'sent') && (n.get(k) || k === cur)).map(([k, l]) => `<option value="${k}">${l} (${n.get(k)})</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '';
+}
 const noteIndex = () => (notesKept = notesKept || store.notes().catch(() => { notesKept = null; return new Map(); }));
 const PAGE = 300;
 let wShown = PAGE;
@@ -2204,9 +2291,10 @@ async function renderWords() {
   const bv = $('w-book').value, cv = $('w-chap').value;
   const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
   const notes = q ? await noteIndex() : null;
-  const list = words
-    .filter((w) => (!lang || w.lang === lang) && kindOk(w) && (rt === '*' || (w.rtype || '-') === rt) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)))
-    .sort((a, b) => b.createdAt - a.createdAt);
+  const base = words.filter((w) => (!lang || w.lang === lang) && kindOk(w) && (rt === '*' || (w.rtype || '-') === rt) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)));
+  paintStateFilter(base, kind);
+  const sv = $('w-state').value;
+  const list = base.filter((w) => !sv || stateOf(w, sv)).sort((a, b) => b.createdAt - a.createdAt);
   wMatch = list.map((w) => w.id);
   const shown = Math.min(wShown, list.length);
   $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (shown < list.length ? ` · newest ${shown} shown` : '');
@@ -2569,16 +2657,21 @@ async function paintWMan(mode = '') {
   const items = (await store.words()).filter((w) => inScope(w, bv, isChap ? cv : '*'));
   const n = items.length;
   if (mode === 'rename') {
-    box.innerHTML = `<input id="wman-name" value="${esc(label)}" aria-label="New name"><button class="primary" id="wman-ok">Rename</button><button id="wman-no">Cancel</button>`;
+    box.innerHTML = `<input id="wman-name" value="${esc(label)}" aria-label="New name" autocomplete="off">${iconBtn('check', 'Rename', 'id="wman-ok"', 'sm')}${iconBtn('x', 'Cancel', 'id="wman-no"', 'sm')}`;
     $('wman-name').focus();
     $('wman-name').select();
-  } else if (mode === 'remove') {
-    box.innerHTML = `<span class="muted">Remove the ${noun} “${esc(label)}”? The ${n} word${n === 1 ? '' : 's'} stay${n === 1 ? 's' : ''}, with no ${noun}.</span><button class="danger" id="wman-ok">Remove</button><button id="wman-no">Cancel</button>`;
   } else {
-    box.innerHTML = `<span class="muted">${esc(label)} · ${n} item${n === 1 ? '' : 's'}</span><button id="wman-rename">Rename</button><button class="danger" id="wman-remove">Remove</button>`;
+    box.innerHTML = `<span class="muted">${esc(label)} · ${n} item${n === 1 ? '' : 's'}</span>${iconBtn('edit', `Rename ${noun}`, 'id="wman-rename"', 'sm')}${iconBtn('trash', `Remove ${noun}`, 'id="wman-remove"', 'sm danger')}`;
   }
   const go = async (to) => {
     if (mode === 'rename' && (!to || to === label)) return paintWMan();
+    if (isBook) {
+      const into = to && [...new Set((await store.words()).map((w) => bookOf(w)).concat((await store.texts()).map((t) => t.book)))].find((b) => b && b !== label && bookKey(b) === bookKey(to));
+      await renameBook(label, into || to);
+      fillScope($('w-book'), $('w-chap'), await store.words());
+      $('w-book').value = into || to ? 'b:' + (into || to) : '*'; $('w-chap').value = '*';
+      return renderWords();
+    }
     for (const w of items) {
       if (isChap) { w.chapter = to || null; delete w.group; } else w.book = to || null;
       await store.updateWord(w);
@@ -2596,13 +2689,14 @@ async function paintWMan(mode = '') {
     renderWords();
   };
   if ($('wman-rename')) $('wman-rename').onclick = () => paintWMan('rename');
-  if ($('wman-remove')) $('wman-remove').onclick = () => paintWMan('remove');
+  if ($('wman-remove')) $('wman-remove').onclick = () => { if (confirm(`Remove the ${noun} “${label}”? ${n === 1 ? 'Its item stays' : `Its ${n} items stay`}, with no ${noun}.`)) go(''); };
   if ($('wman-no')) $('wman-no').onclick = () => paintWMan();
   if ($('wman-ok')) $('wman-ok').onclick = () => go(mode === 'rename' ? $('wman-name').value.trim() : '');
   if ($('wman-name')) $('wman-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('wman-ok').click(); } if (e.key === 'Escape') paintWMan(); });
 }
 const refilter = () => { wShown = PAGE; if (wSel) wSel = new Set(); renderWords(); };
 $('w-rtype').addEventListener('change', refilter);
+$('w-state').addEventListener('change', refilter);
 $('w-search').addEventListener('input', refilter);
 $('w-lang').addEventListener('change', refilter);
 $('w-kind').addEventListener('change', refilter);
@@ -3138,7 +3232,8 @@ function sentCard(card) {
   $('r-sedit').onclick = async () => {
     if (!(await editWord(card))) return;
     const cur = (await store.words()).find((x) => x.id === card.id);
-    if (!cur || state.session !== s || s.cur.card !== card) return;
+    if (state.session !== s || s.cur.card !== card) return;
+    if (!cur) { s.cur.graded = true; s.queue.shift(); s.total--; return nextCard(); }
     for (const f of ['drill', 'memo']) delete card[f];
     Object.assign(card, await store.withLong(cur));
     $('r-card').querySelector('.sq').innerHTML = markParts(card.surface, card.focus, esc);
@@ -3222,6 +3317,8 @@ async function grade(g, ok) {
   // Examples fetched while the card was shown are kept.
   const cur = (await view('words')).find((x) => x.id === card.id);
   if (cur) { card.examples = [...new Set([...(cur.examples || []), ...(card.examples || [])])].slice(0, 6); if (cur.exTried) card.exTried = cur.exTried; }
+  // Deleted while it was shown: writing it would bring it back.
+  if (!cur) { s.queue.shift(); s.total--; return nextCard(); }
   await store.updateWord(card);
   await store.logReview(now);
   s.queue.shift();
@@ -3397,7 +3494,18 @@ async function foldCtx() {
 }
 // 0.112.0 folded Brand, Style and Other into the eight types.
 // 0.114.0 stopped cutting a capitalised topic to a dictionary base form, so Hons saved as "hon" goes back to "hons".
+// 0.121.0 joined book names that differ only in their quote marks.
+async function joinBookSpellings() {
+  const ws = await view('words'), ts = await view('texts');
+  const alias = bookAliases([...ws.map((w) => w.book), ...ts.map((t) => t.book)]);
+  if (!alias.size) return;
+  const moved = ws.filter((w) => alias.has(w.book)).map((w) => ({ ...w, book: alias.get(w.book) }));
+  if (moved.length) await putQuiet(moved);
+  for (const t of ts) if (alias.has(t.book)) await store.saveText({ ...t, book: alias.get(t.book) });
+  scheduleSync();
+}
 async function upgradeOld() {
+  await joinBookSpellings();
   const rd = await readingMeta();
   const wrong = wrongReads(rd, await store.texts());
   if (wrong.length) {

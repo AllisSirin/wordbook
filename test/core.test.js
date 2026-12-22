@@ -2139,3 +2139,39 @@ describe('looking up a word as it is spelled', () => {
     expect(r.forms.every((f) => ['polished', 'polish'].includes(f))).toBe(true);
   });
 });
+
+import { bookKey, bookAliases } from '../src/store.js';
+import { reviewState } from '../src/srs.js';
+describe('book names', () => {
+  test('names that differ only in quote marks or spaces are one book', () => {
+    expect(bookKey('Emily Wilde’s')).toBe(bookKey("Emily Wilde's"));
+    expect(bookKey('  The  Last Party ')).toBe('The Last Party');
+    expect(bookKey('the last party')).not.toBe(bookKey('The Last Party'));
+  });
+  test('each other spelling goes to the one used most, or to plain quotes when even', () => {
+    const many = [...Array(5).fill("Emily Wilde's"), 'Emily Wilde’s', 'Emily Wilde’s', 'The Last Party', '', null];
+    expect([...bookAliases(many)]).toEqual([['Emily Wilde’s', "Emily Wilde's"]]);
+    expect([...bookAliases(['A’s', 'A’s', 'A’s', "A's"])]).toEqual([["A's", 'A’s']]);
+    expect([...bookAliases(['A’s', "A's"])]).toEqual([['A’s', "A's"]]);
+    expect(bookAliases(['One', 'Two']).size).toBe(0);
+  });
+});
+describe('review state of a saved item', () => {
+  const now = 1797900000000;
+  const card = (srs, extra = {}) => ({ word: 'x', srs: { ease: 2.5, interval: 0, reps: 0, lapses: 0, due: now - 1, ...srs }, ...extra });
+  test('never shown, due again, or waiting', () => {
+    expect(reviewState(card({}), now)).toBe('new');
+    expect(reviewState(card({ reps: 2, due: now - 5 }), now)).toBe('due');
+    expect(reviewState(card({ reps: 2, due: now + 5 }), now)).toBe('later');
+  });
+  test('a card missed once is not new again', () => {
+    expect(reviewState(card({ reps: 0, lapses: 1, due: now + 5 }), now)).toBe('later');
+  });
+  test('sentences count; ones to look up and topics left out of review do not', () => {
+    expect(reviewState(card({}, { kind: 'sent', surface: 'A b.' }), now)).toBe('new');
+    expect(reviewState(card({}, { pending: true }), now)).toBe('');
+    expect(reviewState(card({}, { kind: 'ref' }), now)).toBe('');
+    expect(reviewState(card({}, { kind: 'ref', review: true }), now)).toBe('new');
+    expect(reviewState({ word: 'x' }, now)).toBe('');
+  });
+});

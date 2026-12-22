@@ -38,6 +38,14 @@ export function isDue(card, now = Date.now()) {
 
 export const inReview = (w) => !w.pending && w.kind !== 'sent' && (w.kind !== 'ref' || !!w.review);
 
+// Where a saved item stands in its review: never shown yet, due again, or waiting for its day. Not in any review: ''.
+export function reviewState(w, now = Date.now()) {
+  if (!w.srs || !(inReview(w) || (w.kind === 'sent' && w.surface))) return '';
+  // Again sets reps back to 0, so a card missed once counts its lapse to stay out of the never-shown ones.
+  if (!w.srs.reps && !w.srs.lapses) return 'new';
+  return isDue(w.srs, now) ? 'due' : 'later';
+}
+
 export function dueWords(words, now = Date.now(), limit = Infinity) {
   return words
     .filter((w) => w.srs && inReview(w) && isDue(w.srs, now))
