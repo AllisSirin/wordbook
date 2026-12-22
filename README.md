@@ -10,6 +10,7 @@
 - `src/srs.js` 복습 간격 · `src/lemma.js` 영어 어형→기본형 후보 · `src/text.js` 단어 쪼개기·문장 찾기
 - `src/dict.js` 사전 조회(영어: dictionaryapi.dev, 한국어: ko.wiktionary) · 네이버 링크 · AI 질문 만들기
 - `src/quiz.js` 문제 만들기 · `src/store.js` IndexedDB 저장·내보내기 · `src/app.js` 화면
+- `src/freq.txt` 자주 쓰는 영어 단어 3만 개(많이 쓰는 순, 모르는 단어 고르기에 씀). [wordfreq](https://github.com/rspeer/wordfreq) 3.1.1(Robyn Speer)에서 뽑음, 자료 라이선스 CC BY-SA 4.0 — 이 파일도 같은 라이선스.
 
 ## 알려진 한계
 - Gemini 키를 설정하면 문맥 한국어 뜻·한국어 뜻 자동·바로 번역이 켜진다. 키가 없으면 영영 사전 + 구글 번역 공개 주소로 대신한다.

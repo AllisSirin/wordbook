@@ -114,6 +114,35 @@ export function wordCounts(text) {
   return map;
 }
 
+// Words of a text worth a look, picked the way Kindle's Word Wise picks its hints: the more common a word is in English,
+// the more likely it is known. rank(word) is its place in a list of English words by frequency (Infinity when it is not
+// in it); the `hide` most common are left out and the rest come rarest first. A word with a capital everywhere except
+// at the start of a sentence is listed apart as a name.
+export function unknownWords(text, { rank, skip = () => false, hide = 10000, max = 60 }) {
+  const seen = new Map();
+  let starts = true;
+  for (const t of tokenize(text)) {
+    if (t.type !== 'word') { if (t.start > 0) starts = /([.!?…:]['"’”)\]]*\s|\n)['"‘“(\[\s]*$/.test(t.text); continue; }
+    const k = t.text.toLowerCase().replace(/’/g, "'");
+    const e = seen.get(k) || { n: 0, low: 0, cap: 0 };
+    e.n++;
+    if (t.text[0] !== t.text[0].toUpperCase()) e.low++;
+    else if (!starts) e.cap++;
+    seen.set(k, e);
+    starts = false;
+  }
+  const words = [], names = [];
+  for (const [k, e] of seen) {
+    if (k.length < 3 || skip(k)) continue;
+    const r = rank(k);
+    if (r < hide) continue;
+    (e.low === 0 && e.cap > 0 ? names : words).push({ word: k, n: e.n, r });
+  }
+  words.sort((a, b) => b.r - a.r || b.n - a.n || a.word.localeCompare(b.word));
+  names.sort((a, b) => b.n - a.n || a.word.localeCompare(b.word));
+  return { words: words.slice(0, max), names: names.slice(0, max) };
+}
+
 export function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }

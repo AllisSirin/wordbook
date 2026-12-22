@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2223,5 +2223,28 @@ describe('finding a saved item in its text', () => {
     const s = t.indexOf('Three'), e = s + 'Three three three.'.length;
     expect(contextAround(t, s, e, 6, 2)).toBe('Two two. Three three three. Four.');
     expect(contextAround(t, 0, 4, 600, 0)).toBe('One.');
+  });
+});
+
+describe('unknown words of a text', () => {
+  const R = { the: 0, walked: 500, path: 900, said: 50, was: 5, wet: 2000, slept: 4000, emily: 3000, keeper: 6900, wheeled: 18000, shingle: 29000, came: 40 };
+  const rank = (w) => R[w] ?? Infinity;
+  const body = 'Emily walked the shingle path. "Keeper," said Wendell. Wendell wheeled. The keeper slept. Shingle was wet.\n\nOrrin came.';
+  test('the most common are hidden and the rest come rarest first', () => {
+    const { words } = unknownWords(body, { rank, hide: 5000 });
+    expect(words.map((x) => x.word)).toEqual(['orrin', 'shingle', 'wheeled', 'keeper']);
+    expect(words.find((x) => x.word === 'shingle').n).toBe(2);
+  });
+  test('more hidden at a higher setting', () => {
+    expect(unknownWords(body, { rank, hide: 20000 }).words.map((x) => x.word)).toEqual(['orrin', 'shingle']);
+  });
+  test('a capital everywhere but at a sentence start makes a name; only at sentence starts does not', () => {
+    const { names, words } = unknownWords(body, { rank, hide: 5000 });
+    expect(names.map((x) => x.word)).toEqual(['wendell']);
+    expect(words.some((x) => x.word === 'orrin')).toBe(true);
+  });
+  test('saved words and short words are skipped', () => {
+    const { words } = unknownWords('An ox saw the shingle.', { rank, hide: 0, skip: (w) => w === 'shingle' });
+    expect(words.map((x) => x.word)).toEqual(['saw', 'the']);
   });
 });

@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -228,10 +228,16 @@ $('nav').addEventListener('click', (e) => {
 });
 
 /* ---------- sheet ---------- */
+// The page keeps room under the text for the sheet, and a find in the page stops short of it (--sheet-sp).
+// Not while text is selected: the browser then scrolls the moving end of the selection clear of that room,
+// the text slides under the finger and the selection runs on.
 function syncSheetPad() {
   const sh = $('sheet');
   const h = sh.hidden ? 0 : Math.ceil($('sheet-body').getBoundingClientRect().height);
-  document.documentElement.style.setProperty('--sheet-h', h + 'px');
+  const sel = window.getSelection && window.getSelection();
+  const st = document.documentElement.style;
+  st.setProperty('--sheet-h', h + 'px');
+  st.setProperty('--sheet-sp', (sel && !sel.isCollapsed ? 0 : h) + 'px');
 }
 async function saveSentence(sentence, focus, note = '') {
   const a = firstVisible();
@@ -306,6 +312,7 @@ function closeSheet() {
   koCardHome();
   const sel = window.getSelection && window.getSelection();
   if (sel && !sel.isCollapsed && $('reader').contains(sel.anchorNode)) sel.removeAllRanges();
+  document.documentElement.classList.remove('selmove');
   $('sheet').hidden = true;
   syncSheetPad();
   document.querySelectorAll('.w.on').forEach((n) => n.classList.remove('on'));
@@ -609,8 +616,10 @@ async function readingMeta() {
 
 // Opened at a to-do from the Words tab, the text is only looked into: the reading place and the read mark stay as they were,
 // until you read on past where you had got to and past the spot it opened at.
+let readingNow = null;
 async function openReader(t, { resume = false, quiet = false, at = null } = {}) {
   state.peek = at != null;
+  if (!state.peek) readingNow = t.id;
   if (!state.peek) wBack = false;
   state.text = t;
   state.restoring = true;
@@ -701,6 +710,10 @@ async function savePos() {
   if (!state.text || $('read-view').hidden || $('tab-read').hidden || state.restoring || !measurable()) return;
   // Measured before waiting: the screen can change under the await.
   const id = state.text.id;
+  if (state.otherPlace) {
+    if (state.otherPlace.id === id && lastMoveAt < state.otherPlace.at) return;
+    state.otherPlace = null;
+  }
   const { pos, off } = firstVisible();
   const seen = lastSeen();
   const end = endInView();
@@ -912,9 +925,9 @@ async function leaveReader() {
 async function doLeave() {
   await savePos();
   const rd = await readingMeta();
-  // A text only looked into leaves the one being read where it was, open in the Read tab.
-  const was = state.peek && rd.open && (await store.texts()).find((x) => x.id === rd.open);
-  if (!state.peek) { rd.open = null; await store.setMeta('reading', rd); }
+  // A text only looked into leaves the one being read where it was, open in the Read tab, if one was open there.
+  const was = state.peek && readingNow && (await store.texts()).find((x) => x.id === readingNow);
+  if (!state.peek) { rd.open = null; readingNow = null; await store.setMeta('reading', rd); }
   closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
@@ -944,22 +957,49 @@ window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(
 $('btn-edit').addEventListener('click', () => openCompose({ text: state.text, from: 'reader' }));
 
 $('btn-todo').addEventListener('click', () => gotoNextTodo(-1));
-$('btn-preview').addEventListener('click', async () => {
+// English words, most common first (src/freq.txt, from wordfreq). A word is as common as its most common form: ran as run.
+let freqP = null;
+function freqRanks() {
+  if (!freqP) {
+    freqP = fetch('src/freq.txt').then((r) => (r.ok ? r.text() : null)).then((t) => {
+      if (!t) return null;
+      const m = new Map();
+      for (const l of t.split('\n')) if (l && l[0] !== '#') m.set(l.trim(), m.size);
+      return m;
+    }).catch(() => null);
+    freqP.then((m) => { if (!m) freqP = null; });
+  }
+  return freqP;
+}
+const rankIn = (m) => (w) => {
+  let best = Infinity;
+  for (const c of candidates(w)) { const x = m.get(c); if (x !== undefined && x < best) best = x; }
+  return best;
+};
+const HIDE_STEPS = [2000, 5000, 10000, 20000, 30000];
+async function openUnknown() {
   await refreshSaved();
-  const counts = [...wordCounts(state.text.body)]
-    .filter(([w]) => w.length > 2 && !STOP.has(w) && !isKnown(w))
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 60);
-  openSheet(`<div class="row between"><b>Unknown words (${counts.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <p class="muted">Words from this text that are not saved yet, most frequent first. Tap one to look it up.</p>
-    <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Skipped: words with 1 or 2 letters, very common words (the, and, of...), and anything you saved, including other forms (run, ran, running). Names are included. Shows up to 60. Yellow in the text means saved.</p></details>
-    <div class="pv">${counts.map(([w, n]) => `<span><a href="#" data-preview="${esc(w)}">${esc(w)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>
-    ${counts.length ? `<div class="row"><button id="pv-off">${ic('download')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
+  const m = await freqRanks();
+  const hide = HIDE_STEPS.includes(state.settings.unkHide) ? state.settings.unkHide : 10000;
+  const { words, names } = unknownWords(state.text.body, { rank: m ? rankIn(m) : () => Infinity, skip: (w) => STOP.has(w) || !!isKnown(w), hide: m ? hide : 0 });
+  const chips = (l) => l.map(({ word, n }) => `<span><a href="#" data-preview="${esc(word)}">${esc(word)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('');
+  openSheet(`<div class="row between"><b>Unknown words (${words.length + names.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    <p class="muted">Words from this text that are not saved yet, rarest first. Tap one to look it up.</p>
+    ${m ? `<label class="rng"><span>Common words hidden</span><input type="range" id="pv-hide" min="0" max="${HIDE_STEPS.length - 1}" step="1" value="${HIDE_STEPS.indexOf(hide)}"><output id="pv-hide-o">${hide.toLocaleString('en')}</output></label>` : ''}
+    <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Hidden: the most common English words, as many as set above (counted in the wordfreq list), words with 1 or 2 letters, and anything you saved. A word counts in any of its forms: ran is as common as run, and saving run hides ran and running. Words written with a capital letter except at the start of a sentence are listed as names. Shows up to 60 of each. Yellow in the text means saved.</p></details>
+    <div class="pv">${chips(words)}</div>${words.length ? '' : '<p class="muted">None at this setting.</p>'}
+    ${names.length ? `<div class="fl">Names</div><div class="pv">${chips(names)}</div>` : ''}
+    ${words.length ? `<div class="row"><button id="pv-off">${ic('download')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
+  if ($('pv-hide')) {
+    $('pv-hide').oninput = () => { $('pv-hide-o').textContent = HIDE_STEPS[$('pv-hide').value].toLocaleString('en'); };
+    $('pv-hide').onchange = async () => { state.settings.unkHide = HIDE_STEPS[$('pv-hide').value]; await store.setMeta('settings', state.settings); openUnknown(); };
+  }
   if ($('pv-off')) {
-    $('pv-off').onclick = () => (prep ? (prep.stop = true) : prepareOffline(counts.map(([w]) => w)));
+    $('pv-off').onclick = () => (prep ? (prep.stop = true) : prepareOffline(words.map((x) => x.word)));
     paintPrep();
   }
-});
+}
+$('btn-preview').addEventListener('click', openUnknown);
 
 /* ---------- save looked-up words on this device ---------- */
 let prep = null;
@@ -982,6 +1022,8 @@ async function prepareOffline(words) {
     if (p.stop) { p.note = 'Stopped.'; break; }
     if (!navigator.onLine) { p.note = 'Lost the connection.'; break; }
     if (await cget('en:' + w)) { p.done++; paintPrep(); continue; }
+    const d = state.dictOn ? await dictLookup(w).catch(() => null) : null;
+    if (d && d.ko) { p.done++; paintPrep(); continue; }
     const r = await lookupEnglish(w);
     if (r && r.ok) { p.done++; miss = 0; }
     else if (r && r.error === 'notfound') p.done++;
@@ -1025,13 +1067,18 @@ $('sheet-body').addEventListener('click', (e) => {
 let selTimer;
 let selKey = '';
 let lastScrollAt = 0;
+let selDown = false;
 window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
+// A mouse still held down is still choosing. A finger moving the handles sends the page nothing, so only the pause counts there.
+$('reader').addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') selDown = true; });
+window.addEventListener('pointerup', () => { selDown = false; }, true);
 // The selection stays, so its handles can still widen or narrow it; the sheet follows once they rest.
 // The AI is not asked for a selection by itself: each change of it would be a paid request.
 function handleSelection(wait, tries = 0) {
   clearTimeout(selTimer);
   selTimer = setTimeout(() => {
-    if (Date.now() - lastScrollAt < 500 && tries < 8) return handleSelection(wait, tries + 1);
+    if ((selDown || Date.now() - lastScrollAt < 500) && tries < 8) return handleSelection(wait, tries + 1);
+    document.documentElement.classList.remove('selmove');
     const sel = window.getSelection();
     const reader = $('reader');
     if (!sel || sel.isCollapsed || !reader.contains(sel.anchorNode) || !reader.contains(sel.focusNode)) return;
@@ -1069,7 +1116,18 @@ function handleSelection(wait, tries = 0) {
   }, wait);
 }
 $('reader').addEventListener('pointerup', () => handleSelection(120));
-document.addEventListener('selectionchange', () => { if (!$('read-view').hidden && window.getSelection && !window.getSelection().isCollapsed) handleSelection(500); });
+// While the selection in the text changes, the sheet steps aside as a phone's copy menu does while its handles move,
+// and the tab bar lets the text under it be picked: over either, a handle reached into them and the selection jumped
+// to the end of the page.
+document.addEventListener('selectionchange', () => {
+  syncSheetPad();
+  const sel = window.getSelection && window.getSelection();
+  const cl = document.documentElement.classList;
+  if (!sel || sel.isCollapsed) { cl.remove('selmove'); return; }
+  if ($('read-view').hidden || !$('reader').contains(sel.anchorNode)) return;
+  cl.add('selmove');
+  handleSelection(500);
+});
 $('reader').addEventListener('click', (e) => {
   const span = e.target.closest('.w');
   if (!span) { if (window.getSelection().isCollapsed && !$('sheet').hidden) closeSheet(); return; }
@@ -3455,6 +3513,20 @@ async function grade(g, ok) {
 }
 
 /* ---------- sync ---------- */
+// Another device read this open text to somewhere else. As Kindle asks before going to the furthest page read,
+// the place is offered, not jumped to; until you move, this device does not send its own place over it.
+let lastMoveAt = 0;
+['touchstart', 'wheel', 'keydown', 'mousedown'].forEach((e) => window.addEventListener(e, () => { lastMoveAt = Date.now(); }, { passive: true, capture: true }));
+async function offerOtherPlace(id, before) {
+  const rd = await readingMeta();
+  const pos = rd.pos[id];
+  if (pos == null || pos === before || pos === firstVisible().pos) return;
+  state.otherPlace = { id, at: Date.now() };
+  toast(`Another device is at ${readProgress(rd, state.text).pct}% of this text.`, { label: 'Go there', run: () => {
+    state.otherPlace = null;
+    scrollToPos(pos, (rd.off && rd.off[id]) || 84);
+  } });
+}
 let syncTimer, syncing = false, syncAgain = false;
 const canSync = () => !!(state.settings.gistToken && state.settings.gistToken.trim());
 function scheduleSync(delay = 12000) {
@@ -3485,6 +3557,8 @@ async function syncNow({ quiet = true } = {}) {
   syncing = true;
   syncStatus('Syncing…');
   try {
+    const openId = state.text && !$('read-view').hidden ? state.text.id : null;
+    const placeBefore = openId ? (await readingMeta()).pos[openId] : null;
     const muteStore = { ...store, applySnapshot: async (...a) => { muted = true; try { return await store.applySnapshot(...a); } finally { muted = false; } } };
     const r = await runSync({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: muteStore });
     state.settings.gistId = r.gistId;
@@ -3499,6 +3573,7 @@ async function syncNow({ quiet = true } = {}) {
       if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
       if (!$('tab-words').hidden) renderWords();
       if (!$('tab-review').hidden && $('review-run').hidden) renderReviewHome();
+      if (openId && state.text && state.text.id === openId && !$('read-view').hidden) await offerOtherPlace(openId, placeBefore);
     }
     syncStatus(r.created ? 'Sync created. Connect your other devices with the same token.' : r.pulled ? 'Synced. Updates from another device were applied.' : 'Synced just now.');
   } catch (e) {
@@ -3579,9 +3654,14 @@ $('dict-remove').addEventListener('click', async () => {
   paintDictInfo();
 });
 paintDictInfo();
-function paintOnline() { $('offline-bar').hidden = navigator.onLine; }
+// The reader's bar sticks below the offline bar; on top of each other, the bar's buttons could not be reached.
+function paintOnline() {
+  $('offline-bar').hidden = navigator.onLine;
+  document.documentElement.style.setProperty('--offh', navigator.onLine ? '0px' : $('offline-bar').offsetHeight + 'px');
+}
 window.addEventListener('online', paintOnline);
 window.addEventListener('offline', paintOnline);
+window.addEventListener('resize', paintOnline);
 paintOnline();
 
 /* ---------- boot ---------- */
@@ -3709,11 +3789,8 @@ async function basePhrases() {
   let last = 'read';
   try { last = localStorage.getItem('wb-tab') || 'read'; } catch {}
   if (last !== 'read' && $('tab-' + last)) showTab(last);
-  const rd = await readingMeta();
-  if (rd.open) {
-    const t = (await store.texts()).find((x) => x.id === rd.open);
-    if (t) await openReader(t, { resume: true, quiet: last !== 'read' });
-  }
+  // The Read tab starts on the library, not the text read last: that one may be at an older place than another device
+  // got to, and reading on from it would send the older place back.
   keepStorage().then((s) => { keepState = s; paintOffInfo(); });
   setTimeout(() => ctrim(), 8000);
   paintOffInfo();

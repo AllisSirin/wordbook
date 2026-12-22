@@ -19,7 +19,7 @@
 @media (pointer: coarse) and (min-width: 600px) and (min-height: 600px) { :root { --uz: 1.2; } }
 svg.ic { zoom: var(--uz); }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: calc(16px * var(--uz))/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
-html { overflow-anchor: none; scroll-padding-bottom: calc(80px * var(--uz) + var(--sheet-h, 0px)); }
+html { overflow-anchor: none; scroll-padding-bottom: calc(80px * var(--uz) + var(--sheet-sp, 0px)); }
 main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(80px * var(--uz) + env(safe-area-inset-bottom) + var(--sheet-h, 0px)); }
 
 /* ---------- text ---------- */
@@ -109,7 +109,7 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .bar h1 { flex: 1; min-width: 0; margin: 0; font-size: calc(18px * var(--uz)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tab-words .bar h1 { font-size: calc(22px * var(--uz)); }
-.rbar { position: sticky; top: 0; z-index: 4; background: var(--bg); padding: 6px 0 4px; margin: 0 0 4px; }
+.rbar { position: sticky; top: var(--offh, 0px); z-index: 4; background: var(--bg); padding: 6px 0 4px; margin: 0 0 4px; }
 .prog { height: 3px; margin: 6px 0 0; background: var(--line); border-radius: 2px; }
 .prog i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
 #r-progress { flex: 1; }
@@ -242,6 +242,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .modes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 
 /* ---------- bottom sheet (look up, ask AI, text settings) ---------- */
+.selmove .sheet { visibility: hidden; }
+.selmove nav { pointer-events: none; }
 .sheet { position: fixed; left: 0; right: 0; bottom: calc(56px * var(--uz) + env(safe-area-inset-bottom)); z-index: 5; display: flex; justify-content: center; pointer-events: none; }
 .sheet-body { overscroll-behavior: contain; pointer-events: auto; width: 100%; max-width: 760px; max-height: 52vh; overflow: auto; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.12); }
 .sheet-body.folded > :not(:first-child) { display: none; }
