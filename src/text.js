@@ -77,6 +77,28 @@ export function paragraphAt(text, index, max = 1800) {
   return para.replace(/\s+/g, ' ').trim();
 }
 
+// The sentences around a passage, for an AI that explains it: a few before, where the meaning is set up, and one or two after.
+export function contextAround(text, start, end, before = 600, after = 300) {
+  const a = sentenceBounds(text, Math.max(0, start - before))[0];
+  const b = sentenceBounds(text, Math.max(0, Math.min(text.length - 1, end + after)))[1];
+  return text.slice(Math.min(a, start), Math.max(b, end)).replace(/\s+/g, ' ').trim();
+}
+
+// Where a saved sentence, or a word inside it, is in a text. Saved sentences have their spaces joined, so any run of spaces matches.
+export function locate(body, sentence, part = '') {
+  const flex = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  let s = 0, len = body.length;
+  if (sentence && sentence.trim()) {
+    const m = new RegExp(flex(sentence)).exec(body) || new RegExp(flex(sentence), 'i').exec(body);
+    if (!m) return null;
+    s = m.index; len = m[0].length;
+  }
+  if (!part || !part.trim() || part.trim() === (sentence || '').trim()) return sentence ? { index: s, length: len, exact: true } : null;
+  const m = new RegExp('(^|[^A-Za-z])(' + flex(part) + ')(?![A-Za-z])', 'i').exec(body.slice(s, s + len));
+  if (!m) return sentence ? { index: s, length: len, exact: false } : null;
+  return { index: s + m.index + m[1].length, length: m[2].length, exact: true };
+}
+
 export function isPassage(phrase) {
   const words = phrase.trim().split(/\s+/).length;
   return words >= 4 || phrase.length > 40;

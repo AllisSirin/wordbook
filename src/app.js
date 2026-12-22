@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, wordCounts, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -14,7 +14,7 @@ import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, SyncError } from './sync.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
 import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
-import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState } from './srs.js';
+import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState, stageOf } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
@@ -607,7 +607,11 @@ async function readingMeta() {
   return r && r.pos ? r : { open: null, pos: {} };
 }
 
-async function openReader(t, { resume = false, quiet = false } = {}) {
+// Opened at a to-do from the Words tab, the text is only looked into: the reading place and the read mark stay as they were,
+// until you read on past where you had got to and past the spot it opened at.
+async function openReader(t, { resume = false, quiet = false, at = null } = {}) {
+  state.peek = at != null;
+  if (!state.peek) wBack = false;
   state.text = t;
   state.restoring = true;
   if (!quiet && !(history.state && history.state.reader)) history.pushState({ reader: 1 }, '');
@@ -617,18 +621,19 @@ async function openReader(t, { resume = false, quiet = false } = {}) {
   $('read-title').textContent = t.book ? `${t.book} · ${t.title}` : t.title;
   renderReader();
   const rd = await readingMeta();
-  rd.open = t.id;
-  await store.setMeta('reading', rd);
-  const pos = rd.pos[t.id] || 0;
-  const off = (rd.off && rd.off[t.id]) || 84;
+  if (!state.peek) { rd.open = t.id; await store.setMeta('reading', rd); }
+  const pos = state.peek ? at : rd.pos[t.id] || 0;
+  const off = state.peek ? Math.round(window.innerHeight * 0.25) : (rd.off && rd.off[t.id]) || 84;
   state.hold = { pos, off };
   if (!quiet) {
     window.scrollTo(0, 0);
     if (pos > 0) {
       scrollToPos(pos, off);
-      if (!resume) toast('Resumed where you left off.');
+      if (!resume && !state.peek) toast('Resumed where you left off.');
     }
   }
+  // Landing there scrolls the page too; only reading on from it counts.
+  state.peekSeen = state.peek ? lastSeen() : 0;
   updateProgress();
   setTimeout(() => { state.restoring = false; }, 200);
 }
@@ -703,10 +708,17 @@ async function savePos() {
   state.hold = { pos, off };
   updateProgress();
   const rd = await readingMeta();
+  let keepDone = false;
+  if (state.peek) {
+    const before = Math.max(rd.seen && rd.seen[id] != null ? rd.seen[id] : (rd.pos && rd.pos[id]) || 0, state.peekSeen || 0);
+    if (seen <= before) return;
+    state.peek = false;
+    keepDone = true;
+  }
   const was = !!(rd.done && rd.done[id]);
   // A sheet over the last line does not take the mark off; leaving the text in its middle does.
   const mark = end && !was;
-  const unmark = was && gone;
+  const unmark = was && gone && !keepDone;
   if (mark) { rd.done = rd.done || {}; rd.done[id] = Date.now(); }
   if (unmark) { delete rd.done[id]; rd.undone = rd.undone || {}; rd.undone[id] = Date.now(); }
   if (mark || unmark) scheduleSync();
@@ -900,12 +912,32 @@ async function leaveReader() {
 async function doLeave() {
   await savePos();
   const rd = await readingMeta();
-  rd.open = null;
-  await store.setMeta('reading', rd);
+  // A text only looked into leaves the one being read where it was, open in the Read tab.
+  const was = state.peek && rd.open && (await store.texts()).find((x) => x.id === rd.open);
+  if (!state.peek) { rd.open = null; await store.setMeta('reading', rd); }
   closeSheet();
   $('read-view').hidden = true;
   $('read-input').hidden = false;
   showCompose(false);
+  state.peek = false;
+  if (wBack) { wBack = false; showTab('words'); }
+  if (was) await openReader(was, { resume: true, quiet: true });
+}
+// Back from a to-do opened in its text goes back to the list it was opened from.
+let wBack = false;
+async function openInText(w) {
+  const at = whereKeptIn(w, await store.texts());
+  if (!at) return toast('Its text is not in the library any more.');
+  showTab('read');
+  await openReader(at.text, { at: at.index });
+  wBack = true;
+  if (w.kind === 'sent') return openSentSheet(w);
+  openLookup({ phrase: at.exact ? at.text.body.slice(at.index, at.index + at.length).replace(/\s+/g, ' ') : w.surface || w.word, index: at.index, todo: true });
+}
+function openSentSheet(w) {
+  openSheet(`<div class="sh-top"><div class="row between"><b>Saved sentence</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>
+    <div class="sent">${markParts(w.surface, w.focus, esc)}</div>${w.note ? `<p class="muted">Your question: ${esc(w.note)}</p>` : ''}<div id="ss-one"></div>`);
+  drillInto($('ss-one'), w);
 }
 $('btn-back').addEventListener('click', leaveReader);
 window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(); });
@@ -1163,16 +1195,21 @@ function bindDrillTools(box, out, w) {
   if (da) da.onclick = () => askDrill(out, w);
   box.querySelector('[data-dq]').onclick = () => copyDrill(out, w);
 }
+// Asked away from the text too, the AI gets the sentences around it, found in the library.
+async function drillQ(w) {
+  const at = whereIn(w, await store.texts());
+  return drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '', context: at ? contextAround(at.text.body, at.index, at.index + at.length) : '' });
+}
 async function copyDrill(out, w) {
-  const prompt = forPaste(drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
+  const prompt = forPaste(await drillQ(w));
   let ok = true;
   try { await navigator.clipboard.writeText(prompt); } catch { ok = false; }
-  pasteDrill(out, w, ok ? 'Copied. Ask any AI and paste its answer here.' : 'Could not copy. Copy the question from below.', { tools: false, showQ: !ok });
+  pasteDrill(out, w, ok ? 'Copied. Ask any AI and paste its answer here.' : 'Could not copy. Copy the question from below.', { tools: false, showQ: !ok, q: prompt });
 }
 
 async function askDrill(out, w) {
   if (!navigator.onLine) { toast('You are offline. Copy the question and ask later.'); return false; }
-  const t = await streamInto(out, drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
+  const t = await streamInto(out, await drillQ(w));
   if (!t.trim()) {
     const part = out.partial;
     pasteDrill(out, w, part ? 'The answer stopped partway and was not saved. What arrived is in the box as it came; save it or ask again.' : `${out.textContent} You can ask an AI yourself and paste the answer here.`, { draft: part });
@@ -1190,13 +1227,12 @@ async function keepDrill(w, t) {
 }
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
-function pasteDrill(out, w, msg, { tools = true, showQ = false, draft = '' } = {}) {
-  const prompt = forPaste(drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '' }));
+function pasteDrill(out, w, msg, { tools = true, showQ = false, draft = '', q = '' } = {}) {
   out.hidden = false;
   out.classList.add('md');
   out.innerHTML = `<p>${esc(msg)}</p>
     ${tools ? `<div class="tools">${drillTools()}</div>` : ''}
-    ${showQ ? `<pre class="pvw">${esc(prompt)}</pre>` : ''}
+    ${showQ ? `<pre class="pvw">${esc(q)}</pre>` : ''}
     <textarea data-dt rows="5" placeholder="Paste the answer here" style="margin-top:8px">${esc(draft || w.drill || '')}</textarea>
     <div class="row"><button class="primary" data-ds>${ic('check')}<span>Save answer</span></button></div>`;
   if (tools) bindDrillTools(out, out, w);
@@ -1214,7 +1250,9 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
   const context = paragraphAt(body, at);
-  const sentence = body.slice(sentenceBounds(body, at)[0], sentenceBounds(body, Math.min(body.length - 1, at + text.length - 1))[1]).replace(/\s+/g, ' ').trim().slice(0, 1500);
+  const s0 = sentenceBounds(body, at)[0], s1 = sentenceBounds(body, Math.min(body.length - 1, at + text.length - 1))[1];
+  const sentence = body.slice(s0, s1).replace(/\s+/g, ' ').trim().slice(0, 1500);
+  const around = contextAround(body, s0, s1);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     <div class="tools">${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
@@ -1233,7 +1271,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   let wantPaste = true;
   const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
   const build = () => cur === 'drill'
-    ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : '' })
+    ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : around })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
   const toCopy = () => forPaste(build());
   // A Break it down answer is the sentence's explanation: it is saved with the sentence and comes up in review.
@@ -1331,7 +1369,7 @@ async function paintSentStrip(el, sentence) {
   const list = clean ? (await store.words()).filter((w) => w.kind === 'sent' && w.lang === 'en' && w.surface && (clean.includes(w.surface) || w.surface.includes(clean))) : [];
   if (!el.isConnected) return;
   el.hidden = !list.length;
-  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : ''}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div></div>`).join('');
+  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : iconBtn('sparkle', 'Get an explanation', 'data-ss-show', 'sm')}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div></div>`).join('');
   el.onclick = async (e) => {
     const b = e.target.closest('button');
     const box = b && b.closest('[data-sid]');
@@ -2239,6 +2277,7 @@ const wordLi = (w) => {
   const st = w.stats || {};
   const stat = sent ? `<span class="s">${sentWhen(w)}</span>` : (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
   const acts = [
+    wWhere.has(w.id) ? iconBtn('book', 'Open in text', 'data-act="intext"', 'sm') : '',
     hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent || w.pending ? '' : iconBtn('similar', 'Similar words', 'data-act="sim"', 'sm'),
     sent ? iconBtn('sparkle', hasLong(w, 'drill') ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
@@ -2252,6 +2291,7 @@ const wordLi = (w) => {
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
     ${sent && hasLong(w, 'drill') ? `<details class="pvw drill" data-long="drill"><summary>Explanation</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${sent && !hasLong(w, 'drill') ? '<div class="s">No explanation yet.</div>' : ''}
+    ${sent && hasLong(w, 'drill') && w.drillStale ? '<div class="s">You added a part or a question after the explanation was saved.</div>' : ''}
     ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
@@ -2265,18 +2305,53 @@ function sentWhen(w, now = Date.now()) {
   const d = Math.round((w.srs.due - now) / 86400000);
   return d <= 0 ? 'Next review today' : d === 1 ? 'Next review tomorrow' : `Next review in ${d} days`;
 }
-const STATES = [['new', 'Not reviewed yet'], ['due', 'Due for review'], ['later', 'Reviewing'], ['nodrill', 'No explanation', true], ['stale', 'Explanation out of date', true]];
-const stateOf = (w, k) => k === 'nodrill' ? w.kind === 'sent' && !hasLong(w, 'drill') : k === 'stale' ? w.kind === 'sent' && !!w.drillStale : reviewState(w) === k;
-// Topics are mostly kept out of review and the ones to look up are not in it yet: the filter is for words and sentences.
-function paintStateFilter(base, kind) {
-  const sel = $('w-state');
-  sel.hidden = kind === 'pending' || kind === 'ref';
-  if (sel.hidden) { sel.value = ''; return; }
-  const cur = sel.value;
-  const n = new Map(STATES.map(([k]) => [k, base.filter((w) => stateOf(w, k)).length]));
-  sel.innerHTML = `<option value="">Any review state</option>` + STATES.filter(([k, , sentOnly]) => (!sentOnly || kind === 'sent') && (n.get(k) || k === cur)).map(([k, l]) => `<option value="${k}">${l} (${n.get(k)})</option>`).join('');
-  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '';
+const stage = (w) => stageOf(w, hasLong(w, 'drill'));
+const STAGES = [['', 'Not known yet'], ['todo', 'To do'], ['learning', 'Learning'], ['known', 'Known'], ['all', 'All stages']];
+// Kept apart from the select, whose options are drawn again with their counts: a stage asked for from elsewhere waits here.
+let wStage = '';
+function paintStageFilter(base) {
+  const n = { todo: 0, learning: 0, known: 0 };
+  for (const w of base) n[stage(w)]++;
+  const cnt = { '': n.todo + n.learning, todo: n.todo, learning: n.learning, known: n.known, all: base.length };
+  // A stage emptied by settling its last item, or asked for by a jump, shows what is left rather than an empty list.
+  if (wStage && !cnt[wStage]) wStage = '';
+  const sel = $('w-stage');
+  sel.innerHTML = STAGES.filter(([k]) => k === wStage || k === '' || (k === 'all' ? n.known : cnt[k])).map(([k, l]) => `<option value="${k}">${l} (${cnt[k]})</option>`).join('');
+  sel.value = wStage;
+  return n;
 }
+// Finding each to-do in the texts again on every keystroke of a search froze a phone; it is found again only when the item or a text changes.
+const whereKept = new Map();
+function whereKeptIn(w, texts) {
+  const k = `${w.updatedAt || w.createdAt}|${texts.map((t) => t.id + ':' + t.updatedAt).join(',')}`;
+  const hit = whereKept.get(w.id);
+  if (hit && hit.k === k) return hit.at;
+  const at = whereIn(w, texts);
+  whereKept.set(w.id, { k, at });
+  return at;
+}
+// Where a saved item is in its text: the text it was saved from first, then its chapter, its book, and the rest.
+function whereIn(w, texts) {
+  const sent = w.kind === 'sent' ? w.surface : ((w.sentences || []).find((s) => s.text) || {}).text || w.sentence || '';
+  if (!sent) return null;
+  const part = w.kind === 'sent' ? '' : w.surface || w.word;
+  const ids = new Set((w.sentences || []).map((s) => s.textId).filter(Boolean));
+  const b = bookOf(w), c = chapterOf(w);
+  const rank = (t) => (ids.has(t.id) ? 0 : (t.book || '') === b && t.title === c ? 1 : (t.book || '') === b ? 2 : 3);
+  for (const t of texts.slice().sort((x, y) => rank(x) - rank(y))) {
+    const at = locate(t.body, sent, part);
+    if (at) return { text: t, ...at };
+  }
+  return null;
+}
+// The order of the library: books by name, each book's chapters in reading order.
+function textOrder(texts) {
+  const order = new Map();
+  const books = [...new Set(texts.map((t) => t.book || ''))].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y, undefined, { numeric: true }));
+  for (const b of books) for (const t of chapterOrder(texts.filter((x) => (x.book || '') === b))) order.set(t.id, order.size);
+  return order;
+}
+let wWhere = new Map();
 const noteIndex = () => (notesKept = notesKept || store.notes().catch(() => { notesKept = null; return new Map(); }));
 const PAGE = 300;
 let wShown = PAGE;
@@ -2289,15 +2364,24 @@ async function renderWords() {
   paintTypeFilter(words, kind);
   const rt = kind === 'ref' ? $('w-rtype').value : '*';
   const bv = $('w-book').value, cv = $('w-chap').value;
-  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : kind === 'ref' ? w.kind === 'ref' : !!w.pending);
+  const kindOk = (w) => !kind || (kind === 'word' ? w.kind !== 'ref' && w.kind !== 'sent' : kind === 'sent' ? w.kind === 'sent' : w.kind === 'ref');
   const notes = q ? await noteIndex() : null;
   const base = words.filter((w) => (!lang || w.lang === lang) && kindOk(w) && (rt === '*' || (w.rtype || '-') === rt) && inScope(w, bv, cv) && (!q || w.word.includes(q) || w.meaning.toLowerCase().includes(q) || (notes.get(w.id) || '').toLowerCase().includes(q)));
-  paintStateFilter(base, kind);
-  const sv = $('w-state').value;
-  const list = base.filter((w) => !sv || stateOf(w, sv)).sort((a, b) => b.createdAt - a.createdAt);
+  const n = paintStageFilter(base);
+  const sv = wStage;
+  const list = base.filter((w) => sv === 'all' || (sv ? stage(w) === sv : stage(w) !== 'known'));
+  const texts = await store.texts();
+  wWhere = new Map();
+  for (const w of list) if (stage(w) === 'todo') { const at = whereKeptIn(w, texts); if (at) wWhere.set(w.id, at); }
+  // What is left to do goes in reading order, so each one is settled with the ones around it.
+  if (sv === 'todo') {
+    const order = textOrder(texts);
+    list.sort((a, b) => { const x = wWhere.get(a.id), y = wWhere.get(b.id); return x && y ? order.get(x.text.id) - order.get(y.text.id) || x.index - y.index : x ? -1 : y ? 1 : b.createdAt - a.createdAt; });
+  } else list.sort((a, b) => b.createdAt - a.createdAt);
   wMatch = list.map((w) => w.id);
   const shown = Math.min(wShown, list.length);
-  $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (shown < list.length ? ` · newest ${shown} shown` : '');
+  $('w-count').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}` + (!sv && n.known ? ` · ${n.known} known not shown` : '') + (shown < list.length ? ` · ${sv === 'todo' ? 'first' : 'newest'} ${shown} shown` : '');
+  paintSum(base, bv, cv);
   $('w-list').innerHTML = list.length ? list.slice(0, shown).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
   $('w-more-row').hidden = shown >= list.length;
   $('w-more').textContent = `Show ${Math.min(PAGE, list.length - shown)} more`;
@@ -2310,6 +2394,44 @@ async function renderWords() {
   paintWMan();
   paintBulk();
 }
+// Each book, or each chapter of the book chosen: how much is saved there and how much still needs you.
+let sumOpen = false;
+function paintSum(words, bv, cv) {
+  const box = $('w-sum');
+  const byBook = bv === '*';
+  const rows = new Map();
+  for (const w of words) {
+    if (!byBook && !bookMatch(w, bv)) continue;
+    const k = byBook ? bookOf(w) : chapterOf(w);
+    const r = rows.get(k) || { words: 0, sents: 0, todo: 0, known: 0 };
+    if (w.kind === 'sent') r.sents++; else r.words++;
+    const s = stage(w);
+    if (s === 'todo') r.todo++;
+    if (s === 'known') r.known++;
+    rows.set(k, r);
+  }
+  box.hidden = cv !== '*' || rows.size < 2;
+  if (box.hidden) return;
+  const keys = [...rows.keys()].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y, undefined, { numeric: true }));
+  let todo = 0, known = 0;
+  for (const r of rows.values()) { todo += r.todo; known += r.known; }
+  const cell = (k) => {
+    const name = k || (byBook ? 'No book' : 'No chapter');
+    const pick = k ? (byBook ? 'b:' : 'c:') + k : byBook ? '-' : '';
+    return pick ? `<button class="chip place" data-pick="${esc(pick)}">${esc(name)}</button>` : `<span class="muted">${name}</span>`;
+  };
+  box.innerHTML = `<summary>${byBook ? 'By book' : 'By chapter'} <span class="muted">· ${todo} to do · ${known} known</span></summary><table class="bsum"><thead><tr><th></th><th>Words</th><th>Sentences</th><th>To do</th><th>Known</th></tr></thead><tbody>${keys.map((k) => { const r = rows.get(k); return `<tr><td>${cell(k)}</td><td>${r.words}</td><td>${r.sents}</td><td>${r.todo}</td><td>${r.known}</td></tr>`; }).join('')}</tbody></table>`;
+  box.open = sumOpen;
+}
+$('w-sum').addEventListener('toggle', () => { sumOpen = $('w-sum').open; });
+$('w-sum').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pick]');
+  if (!b) return;
+  const p = b.dataset.pick;
+  if (p.startsWith('c:')) $('w-chap').value = p;
+  else { $('w-book').value = p; $('w-chap').value = '*'; }
+  refilter();
+});
 function paintTypeFilter(words, kind) {
   const sel = $('w-rtype');
   sel.hidden = kind !== 'ref';
@@ -2559,17 +2681,14 @@ $('w-dup').addEventListener('click', async (e) => {
 });
 // The notice shows only what one tap can still do: look up the ones not tried yet, or go to the ones that need you.
 function paintPending(words) {
-  const pend = words.filter((w) => w.pending);
-  const fresh = pend.filter((w) => !w.found && !w.noAuto && !w.tryAt);
-  const yours = pend.length - fresh.length;
+  const fresh = words.filter((w) => w.pending && !w.found && !w.noAuto && !w.tryAt);
+  const todo = words.filter((w) => stage(w) === 'todo').length;
   const box = $('w-pend');
   const canFetch = fresh.length && (navigator.onLine || state.dictOn);
-  const showing = $('w-kind').value === 'pending';
-  box.hidden = !canFetch && (!yours || showing);
+  const showing = wStage === 'todo';
+  box.hidden = !canFetch && (!todo || showing);
   if (box.hidden) return;
-  box.innerHTML = canFetch
-    ? `<span class="muted">${fresh.length} to look up${!navigator.onLine ? ' (offline: words from the dictionary file now, names when you are back online)' : ''}</span><button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>`
-    : `<span class="muted">${yours} waiting for you to pick or type a meaning</span><button id="w-pshow">Show them</button>`;
+  box.innerHTML = `<span class="muted">${todo} to do${canFetch ? ` · ${fresh.length} not looked up yet${!navigator.onLine ? ' (offline: words from the dictionary file now, names when you are back online)' : ''}` : ''}</span>${showing ? '' : '<button id="w-pshow">Show them</button>'}${canFetch ? `<button id="w-fetch"${fetching ? ' disabled' : ''}>${fetching ? 'Looking up…' : 'Look up all'}</button>` : ''}`;
 }
 // Look one waiting word up and keep the answer on it. Names go to Wikipedia, plain words to the dictionary.
 async function fillFound(w) {
@@ -2630,7 +2749,7 @@ async function fetchPending(all = false) {
   return n;
 }
 $('w-pend').addEventListener('click', async (e) => {
-  if (e.target.closest('#w-pshow')) { $('w-kind').value = 'pending'; return refilter(); }
+  if (e.target.closest('#w-pshow')) { $('w-kind').value = ''; wStage = 'todo'; return refilter(); }
   if (!e.target.closest('#w-fetch')) return;
   const left = (await store.words()).filter((w) => w.pending && !w.found).length;
   paintPending(await store.words());
@@ -2696,7 +2815,7 @@ async function paintWMan(mode = '') {
 }
 const refilter = () => { wShown = PAGE; if (wSel) wSel = new Set(); renderWords(); };
 $('w-rtype').addEventListener('change', refilter);
-$('w-state').addEventListener('change', refilter);
+$('w-stage').addEventListener('change', () => { wStage = $('w-stage').value; refilter(); });
 $('w-search').addEventListener('input', refilter);
 $('w-lang').addEventListener('change', refilter);
 $('w-kind').addEventListener('change', refilter);
@@ -2727,6 +2846,7 @@ $('w-list').addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.closest('li').dataset.id;
   const w = (await store.words()).find((x) => x.id === id);
+  if (btn.dataset.act === 'intext') return openInText(w);
   if (btn.dataset.act === 'say') return say(w.kind === 'sent' ? w.surface : w.word, w.lang, w.kind === 'sent' ? '' : w.phonetic);
   if (btn.dataset.act === 'sim') { const li = btn.closest('li'); const open = li.querySelector('.simbox'); btn.setAttribute('aria-expanded', String(!open)); return open ? open.remove() : showSimilar(li, w); }
   if (btn.dataset.act === 'drill' || btn.dataset.act === 'redrill' || btn.dataset.act === 'dq') {
@@ -3024,6 +3144,7 @@ $('btn-ahead').addEventListener('click', () => startRound('ahead'));
 $('r-nodrill').addEventListener('click', (e) => {
   if (!e.target.closest('#r-nodrill-go')) return;
   $('w-kind').value = 'sent';
+  wStage = 'todo';
   wShown = PAGE;
   showTab('words');
 });

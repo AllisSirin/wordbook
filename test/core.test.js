@@ -2175,3 +2175,53 @@ describe('review state of a saved item', () => {
     expect(reviewState({ word: 'x' }, now)).toBe('');
   });
 });
+import { stageOf, KNOWN_DAYS } from '../src/srs.js';
+import { locate, contextAround } from '../src/text.js';
+describe('stage of a saved item', () => {
+  const srs = (o = {}) => ({ ease: 2.5, interval: 0, reps: 0, lapses: 0, due: 0, ...o });
+  test('to do: a meaning to pick, a sentence with no explanation or one it no longer covers', () => {
+    expect(stageOf({ word: 'x', pending: true, srs: srs() }, false)).toBe('todo');
+    expect(stageOf({ kind: 'sent', surface: 'A b.', srs: srs() }, false)).toBe('todo');
+    expect(stageOf({ kind: 'sent', surface: 'A b.', drillStale: true, srs: srs({ reps: 3, interval: 40 }) }, true)).toBe('todo');
+    expect(stageOf({ kind: 'sent', surface: 'A b.', srs: srs() }, true)).toBe('learning');
+  });
+  test('known from three weeks between reviews', () => {
+    expect(stageOf({ word: 'x', srs: srs({ reps: 4, interval: KNOWN_DAYS }) }, false)).toBe('known');
+    expect(stageOf({ word: 'x', srs: srs({ reps: 4, interval: KNOWN_DAYS - 1 }) }, false)).toBe('learning');
+    expect(stageOf({ kind: 'sent', surface: 'A b.', srs: srs({ reps: 3, interval: 30 }) }, true)).toBe('known');
+  });
+  test('a topic kept out of review is never known', () => {
+    expect(stageOf({ kind: 'ref', review: false, srs: srs({ reps: 4, interval: 60 }) }, false)).toBe('learning');
+    expect(stageOf({ word: 'x' }, false)).toBe('learning');
+  });
+});
+describe('finding a saved item in its text', () => {
+  const body = 'He ran.\n\nThe officer   snapped his gum, which was rude. She sniffed. Then the officer left.';
+  test('a sentence saved with its spaces joined', () => {
+    const at = locate(body, 'The officer snapped his gum, which was rude.');
+    expect(body.slice(at.index, at.index + at.length)).toBe('The officer   snapped his gum, which was rude.');
+  });
+  test('a word inside its sentence, not an earlier one', () => {
+    const at = locate(body, 'Then the officer left.', 'officer');
+    expect(at.index).toBe(body.lastIndexOf('officer'));
+    const sn = locate(body, 'She sniffed.', 'Sniffed');
+    expect(body.slice(sn.index, sn.index + sn.length)).toBe('sniffed');
+    expect(sn.exact).toBe(true);
+  });
+  test('a word saved in another form than its sentence has: the sentence, marked as not the word', () => {
+    const at = locate(body, 'He ran.', 'run');
+    expect(body.slice(at.index, at.index + at.length)).toBe('He ran.');
+    expect(at.exact).toBe(false);
+  });
+  test('not in this text', () => {
+    expect(locate(body, 'Nobody came.')).toBe(null);
+    expect(locate(body, '', 'zebra')).toBe(null);
+    expect(locate(body, '', 'gum').index).toBe(body.indexOf('gum'));
+  });
+  test('the words around a sentence, cut at sentence ends', () => {
+    const t = 'One. Two two. Three three three. Four. Five.';
+    const s = t.indexOf('Three'), e = s + 'Three three three.'.length;
+    expect(contextAround(t, s, e, 6, 2)).toBe('Two two. Three three three. Four.');
+    expect(contextAround(t, 0, 4, 600, 0)).toBe('One.');
+  });
+});

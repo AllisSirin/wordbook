@@ -46,6 +46,15 @@ export function reviewState(w, now = Date.now()) {
   return isDue(w.srs, now) ? 'due' : 'later';
 }
 
+// Anki calls a card mature from three weeks between reviews; here that is known, and it leaves the everyday list.
+export const KNOWN_DAYS = 21;
+// To do is what still needs you: a meaning not picked yet, a sentence with no explanation or one that no longer covers it.
+export function stageOf(w, hasDrill) {
+  if (w.pending) return 'todo';
+  if (w.kind === 'sent' && (!hasDrill || w.drillStale)) return 'todo';
+  return reviewState(w) && (w.srs.interval || 0) >= KNOWN_DAYS ? 'known' : 'learning';
+}
+
 export function dueWords(words, now = Date.now(), limit = Infinity) {
   return words
     .filter((w) => w.srs && inReview(w) && isDue(w.srs, now))

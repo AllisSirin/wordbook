@@ -126,6 +126,11 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .notes > .catman > span { flex: 1 1 0; min-width: 0; }
 .notes > .catman:not([hidden]) ~ .catman:not([hidden]) { border-top: 1px solid var(--line); }
 .catman input { flex: 1 1 140px; min-width: 0; }
+#w-sum { margin: 0 0 8px; }
+.bsum { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.bsum th, .bsum td { padding: 4px 6px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+.bsum th { color: var(--muted); font-weight: 400; border-top: 0; }
+.bsum th:first-child, .bsum td:first-child { width: 100%; text-align: left; white-space: normal; }
 /* the book names under a book picker, each to rename or remove */
 .bkman { margin: 6px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .bkman ul { margin: 0; padding: 0; list-style: none; }
