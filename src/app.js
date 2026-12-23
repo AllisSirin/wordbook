@@ -939,7 +939,12 @@ async function renderEnd() {
   $('end-back').onclick = leaveReader;
   $('end-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   if (next) $('end-next').onclick = async () => { await savePos(); openReader(next); };
-  if (prev) $('end-prev').onclick = async () => { await savePos(); openReader(prev); };
+  const toPrev = async () => { await savePos(); openReader(prev); };
+  if (prev) $('end-prev').onclick = toPrev;
+  const top = $('btn-prev');
+  top.hidden = !prev;
+  top.onclick = prev ? toPrev : null;
+  if (prev) { top.title = `Previous: ${prev.title}`; top.setAttribute('aria-label', top.title); }
 }
 
 async function leaveReader() {
