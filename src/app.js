@@ -79,9 +79,11 @@ const NOISY = new Set(['settings', 'reading']);
 // The rows are kept in memory, frozen so nothing changes them without saving; store.words() still hands out copies.
 const KEPT = new Set(['words', 'texts']);
 const kept = new Map();
+// Counts changes to the texts, so a result worked out from them can tell it is out of date without comparing every text.
+let textsVer = 0;
 let notesKept = null;
 const keptBus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wb-store') : null;
-const forget = (st, tell) => { if (st === 'meta') { notesKept = null; if (tell && keptBus) keptBus.postMessage(st); return; } if (!KEPT.has(st)) return; kept.delete(st); if (tell && keptBus) keptBus.postMessage(st); };
+const forget = (st, tell) => { if (st === 'meta') { notesKept = null; if (tell && keptBus) keptBus.postMessage(st); return; } if (!KEPT.has(st)) return; if (st === 'texts') textsVer++; kept.delete(st); if (tell && keptBus) keptBus.postMessage(st); };
 if (keptBus) keptBus.onmessage = (e) => forget(e.data, false);
 const deepFreeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 function view(st) {
@@ -99,6 +101,7 @@ async function written(st, job, change) {
   try {
     const r = await job();
     const cur = KEPT.has(st) && kept.get(st);
+    if (st === 'texts') textsVer++;
     if (cur) {
       const next = cur.then((rows) => Object.freeze(change(rows)));
       kept.set(st, next);
@@ -119,11 +122,14 @@ const putRows = (st, vs) => (rows) => {
   const out = rows.map((x) => { const k = keyOf(st, x); const v = next.get(k); next.delete(k); return v || x; });
   return [...out, ...next.values()];
 };
+// Callers change a row and its lists (sentences.push, w.srs = ...) but nothing deeper, and copying every row whole took most of a tab's time once the list grew.
+const thaw = (v) => (Array.isArray(v) ? v.slice() : v && typeof v === 'object' ? { ...v } : v);
+const copyRow = (r) => { const o = {}; for (const k in r) o[k] = thaw(r[k]); return o; };
 const dropRows = (st, ks) => { const gone = new Set(ks); return (rows) => rows.filter((x) => !gone.has(keyOf(st, x))); };
 const cached = (st, ks) => st !== 'meta' || ks.some((k) => String(k).startsWith('long:'));
 const backend = {
   ...rawBackend,
-  all: (st) => (KEPT.has(st) ? view(st).then((rows) => structuredClone(rows)) : rawBackend.all(st)),
+  all: (st) => (KEPT.has(st) ? view(st).then((rows) => rows.map(copyRow)) : rawBackend.all(st)),
   put: async (st, v) => { const r = await (st === 'meta' && !String(v.key).startsWith('long:') ? rawBackend.put(st, v) : written(st, () => rawBackend.put(st, v), putRow(st, v))); if (!muted && !(st === 'meta' && (NOISY.has(v.key) || String(v.key).startsWith('img:')))) scheduleSync(); return r; },
   delete: async (st, k) => { const r = await (st === 'meta' && !String(k).startsWith('long:') ? rawBackend.delete(st, k) : written(st, () => rawBackend.delete(st, k), dropRow(st, k))); if (!muted) scheduleSync(); return r; },
   putMany: async (st, vs) => { if (!vs.length) return; const r = await (cached(st, vs.map((v) => keyOf(st, v))) ? written(st, () => rawBackend.putMany(st, vs), putRows(st, vs)) : rawBackend.putMany(st, vs)); if (!muted) scheduleSync(); return r; },
@@ -939,7 +945,8 @@ async function doLeave() {
 // Back from a to-do opened in its text goes back to the list it was opened from.
 let wBack = false;
 async function openInText(w) {
-  const at = whereKeptIn(w, await store.texts());
+  const ver = textsVer;
+  const at = whereKeptIn(w, await store.texts(), ver);
   if (!at) return toast('Its text is not in the library any more.');
   showTab('read');
   await openReader(at.text, { at: at.index });
@@ -2380,8 +2387,9 @@ function paintStageFilter(base) {
 }
 // Finding each to-do in the texts again on every keystroke of a search froze a phone; it is found again only when the item or a text changes.
 const whereKept = new Map();
-function whereKeptIn(w, texts) {
-  const k = `${w.updatedAt || w.createdAt}|${texts.map((t) => t.id + ':' + t.updatedAt).join(',')}`;
+// `ver` is read before the texts are, so a text saved in between leaves the result marked old.
+function whereKeptIn(w, texts, ver) {
+  const k = `${w.updatedAt || w.createdAt}|${ver}`;
   const hit = whereKept.get(w.id);
   if (hit && hit.k === k) return hit.at;
   const at = whereIn(w, texts);
@@ -2396,7 +2404,10 @@ function whereIn(w, texts) {
   const ids = new Set((w.sentences || []).map((s) => s.textId).filter(Boolean));
   const b = bookOf(w), c = chapterOf(w);
   const rank = (t) => (ids.has(t.id) ? 0 : (t.book || '') === b && t.title === c ? 1 : (t.book || '') === b ? 2 : 3);
-  for (const t of texts.slice().sort((x, y) => rank(x) - rank(y))) {
+  // Grouped in one pass: sorting every text for every item froze the to-do list once there were many texts.
+  const tiers = [[], [], [], []];
+  for (const t of texts) tiers[rank(t)].push(t);
+  for (const t of tiers.flat()) {
     const at = locate(t.body, sent, part);
     if (at) return { text: t, ...at };
   }
@@ -2428,9 +2439,10 @@ async function renderWords() {
   const n = paintStageFilter(base);
   const sv = wStage;
   const list = base.filter((w) => sv === 'all' || (sv ? stage(w) === sv : stage(w) !== 'known'));
+  const ver = textsVer;
   const texts = await store.texts();
   wWhere = new Map();
-  for (const w of list) if (stage(w) === 'todo') { const at = whereKeptIn(w, texts); if (at) wWhere.set(w.id, at); }
+  for (const w of list) if (stage(w) === 'todo') { const at = whereKeptIn(w, texts, ver); if (at) wWhere.set(w.id, at); }
   // What is left to do goes in reading order, so each one is settled with the ones around it.
   if (sv === 'todo') {
     const order = textOrder(texts);
