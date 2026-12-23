@@ -1,6 +1,7 @@
 import { inReview } from './srs.js';
 import { shownWord } from './store.js';
-import { irregularOf, phraseWords } from './lemma.js';
+import { irregularOf, phraseWords, candidates, baseForms } from './lemma.js';
+import { normPos } from './pos.js';
 
 export function normalize(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
@@ -36,6 +37,7 @@ export function phraseCloze(sentence, phrase) {
     let sep = '';
     const blank = [];
     let g = 0;
+    const slots = [];
     for (const w of ws) {
       if (SLOT_GAP.has(w)) { sep = `\\s+(?:[\\w'’-]+\\s+){0,${4 + extra}}`; continue; }
       const part = SLOT_OWN.test(w) ? OWN : w === 'oneself' ? SELF : w === 'a' || w === 'an' ? 'an?' : `(?:${[...new Set([w, ...inflections(w), ...irregularOf(w)])].sort((a, b) => b.length - a.length).map(rx).join('|')})`;
@@ -43,13 +45,16 @@ export function phraseCloze(sentence, phrase) {
       src += (src ? sep || `\\s+(?:[\\w'’-]+\\s+){0,${extra}}` : '') + `(${part})`;
       g++;
       if (!own) blank.push(g);
+      slots.push(own ? '' : w);
       sep = '';
     }
     const m = new RegExp(`(?<![\\w'’])${src}(?![\\w'’])`, 'id').exec(sentence);
     if (!m) continue;
     let text = sentence;
     for (const i of blank.slice().reverse()) { const [a, b] = m.indices[i]; text = text.slice(0, a) + '_____' + text.slice(b); }
-    return { text, answer: m[0] };
+    let fill = '';
+    blank.forEach((i, k) => { fill += (k ? (/\S/.test(sentence.slice(m.indices[blank[k - 1]][1], m.indices[i][0])) ? ' … ' : ' ') : '') + sentence.slice(...m.indices[i]); });
+    return { text, answer: m[0], fill, head: [slots.find(Boolean), sentence.slice(...m.indices[blank[0]])] };
   }
   return null;
 }
@@ -64,6 +69,30 @@ export function inflections(word) {
   if (/[^aeiou][aeiou][^aeiouwxy]$/.test(w)) { out.add(w + w.slice(-1) + 'ed'); out.add(w + w.slice(-1) + 'ing'); }
   if (/f$|fe$/.test(w)) out.add(w.replace(/fe?$/, 'ves'));
   return [...out];
+}
+
+const TAGS = ['s', 'ed', 'ing', 'er', 'est', 'ly'];
+
+// One syllable ending consonant, vowel, consonant doubles its last letter (stop, stopped; big, bigger).
+// dbl: a longer word known to double from how it was read (abet, abetted).
+export function inflect(word, tag, dbl = false) {
+  const w = String(word || '').toLowerCase();
+  const cy = /[^aeiou]y$/.test(w);
+  const doubles = (x) => dbl || /^[^aeiou]*[aeiou][^aeiouwxy]$/.test(x);
+  if (tag === 's') return /(s|x|z|ch|sh)$/.test(w) ? w + 'es' : cy ? w.slice(0, -1) + 'ies' : w + 's';
+  if (tag === 'ed') return w.endsWith('e') ? w + 'd' : cy ? w.slice(0, -1) + 'ied' : doubles(w) ? w + w.slice(-1) + 'ed' : w + 'ed';
+  if (tag === 'ing') return w.endsWith('ie') ? w.slice(0, -2) + 'ying' : /[^aeioy]e$/.test(w) ? w.slice(0, -1) + 'ing' : doubles(w) ? w + w.slice(-1) + 'ing' : w + 'ing';
+  if (tag === 'er' || tag === 'est') return w.endsWith('e') ? w + tag.slice(1) : cy ? w.slice(0, -1) + 'i' + tag : doubles(w) ? w + w.slice(-1) + tag : w + tag;
+  if (tag === 'ly') return cy ? w.slice(0, -1) + 'ily' : /[^aeiou]le$/.test(w) ? w.slice(0, -1) + 'y' : w.endsWith('ic') ? w + 'ally' : w.endsWith('ll') ? w + 'y' : w + 'ly';
+  return w;
+}
+
+// How a base word was changed in a sentence: '' as saved, a tag such as 'ed', or null when it cannot be told.
+export function formTag(base, form) {
+  const b = String(base || '').toLowerCase(), f = String(form || '').toLowerCase();
+  if (b === f) return '';
+  if (irregularOf(b).includes(f)) return /^(man|woman|child|foot|tooth)$/.test(b) ? 's' : 'ed';
+  return TAGS.find((t) => inflect(b, t) === f) || ['ing', 'ed', 'est', 'er', 'ly', 's'].find((t) => f.length > t.length + 1 && f.endsWith(t)) || null;
 }
 
 const formsOf = (card) => [card.surface, card.word, ...inflections(card.word)];
@@ -93,6 +122,75 @@ function pickDistractors(card, all, key, n, rng) {
   return shuffle(uniq, rng).slice(0, n);
 }
 
+const isPhrase = (w) => /\s/.test(w.word);
+const SLOT_WORD = (w) => SLOT_GAP.has(w) || SLOT_OWN.test(w) || w === 'oneself';
+
+const SAME_PAST = new Set('bet bid burst cast cost cut fit hit hurt let put quit rid set shed shut slit split spread thrust upset'.split(' '));
+
+// A word as the blank needs it: its own form from a sentence you read if there is one, else made by rule.
+// An irregular verb in the past is left out rather than guessed (runned).
+function wordIn(w, tag, card) {
+  if (!tag) return w;
+  const read = card ? [card.surface, ...sentencePool(card).map((x) => clozeOf(x.text, card).answer)].filter(Boolean).map((x) => x.toLowerCase()) : [];
+  const own = read.find((x) => formTag(w, x) === tag);
+  if (own) return own;
+  // Saved as it was read ("yelped"): fits only a blank of that same form.
+  const b = baseForms(w).find((x) => formTag(x, w));
+  if (b) return formTag(b, w) === tag ? w : null;
+  if (tag === 's' && /^(man|woman|child|foot|tooth)$/.test(w)) return irregularOf(w)[0];
+  if (tag === 'ed' && (irregularOf(w).length || SAME_PAST.has(w))) return null;
+  // Already ending so (decreed, bring): it may be that form already, which no rule can tell.
+  if (((tag === 'ed' || tag === 'ing' || tag === 'ly') && w.endsWith(tag)) || (card && normPos(card.pos) === 'v.' && /(ed|ing)$/.test(w))) return null;
+  // More than one syllable takes "more": supremer, oafisher.
+  if ((tag === 'er' || tag === 'est') && (w.replace(/e$/, '').match(/[aeiouy]+/g) || []).length > (w.endsWith('y') ? 2 : 1)) return null;
+  return inflect(w, tag, read.some((x) => x.startsWith(w + w.slice(-1))));
+}
+
+// Only a verb takes -ed and -ing, only a describing word -ly: "proned" or "lording" would give the answer away.
+// An idiom is left out: its first word may not be a verb at all ("shot to hell", "in the clear").
+function fits(w, tag, cardPos) {
+  const p = normPos(w.pos);
+  if (isPhrase(w)) return !/^(ed|ing|s)$/.test(tag) || p === 'phr. v.' || p === 'v.';
+  if (tag === 'ed' || tag === 'ing') return p === 'v.';
+  if (tag === 's') return cardPos === 'n.' || cardPos === 'v.' ? p === cardPos : p === 'n.' || p === 'v.';
+  return p === 'adj.';
+}
+
+// "make oneself scarce" in the past is shown as the blanks are: "made … scarce".
+function phraseIn(card, tag) {
+  const out = [];
+  let head = true;
+  for (const w of phraseWords(card.word)) {
+    if (SLOT_WORD(w)) { if (out.length && out.at(-1) !== '…') out.push('…'); continue; }
+    const f = head ? wordIn(w, tag) : w;
+    if (f === null) return null;
+    out.push(f);
+    head = false;
+  }
+  if (out.at(-1) === '…') out.pop();
+  return out.join(' ');
+}
+
+// The choices of a blank in the form the sentence needs (the sentence says "hesitated", so does every choice),
+// taken from words of the same part of speech and shape first so that the form gives nothing away.
+function clozeOptions(card, all, c, rng) {
+  const phrase = isPhrase(card);
+  const tag = phrase ? (c.head ? formTag(...c.head) : null) : formTag(card.word, c.answer);
+  const keepCase = /\p{Lu}/u.test(shownWord(card));
+  const answer = phrase && c.fill ? (keepCase ? c.fill : c.fill.toLowerCase()) : tag ? (keepCase ? c.answer : c.answer.toLowerCase()) : shownWord(card);
+  const pos = normPos(card.pos);
+  const rank = (w) => (isPhrase(w) !== phrase ? 2 : 0) + (!pos || !normPos(w.pos) ? 0.5 : normPos(w.pos) === pos ? 0 : 1);
+  const pool = shuffle(all.filter((w) => w.id !== card.id && w.lang === card.lang && inReview(w) && w.word && w.word !== card.word && (!tag || fits(w, tag, pos))), rng).sort((a, b) => rank(a) - rank(b));
+  const seen = new Set([normalize(answer)]);
+  const picked = [];
+  for (const w of pool) {
+    if (picked.length === 3) break;
+    const f = !tag ? (phrase && isPhrase(w) ? phraseIn(w, '') : shownWord(w)) : isPhrase(w) ? phraseIn(w, tag) : wordIn(w.word, tag, w);
+    if (f && !seen.has(normalize(f))) { seen.add(normalize(f)); picked.push(f); }
+  }
+  return { answer, options: shuffle([answer, ...picked], rng) };
+}
+
 export function availableTypes(card, all) {
   const types = [];
   const enough = pickDistractors(card, all, 'word', 3, () => 0).length >= 3;
@@ -110,8 +208,8 @@ export function buildQuestion(card, all, type, rng = Math.random) {
     const fresh = pool.filter((x) => x.text !== card.lastSent);
     const pick = (fresh.length ? fresh : pool)[Math.floor(rng() * (fresh.length || pool.length))];
     const c = clozeOf(pick.text, card);
-    const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
-    return { type: t, prompt: c.text, hint: card.meaning, answer: shownWord(card), accept: [card.word, c.answer], options: opts.map(shownWord), sentence: pick.text, src: pick.src };
+    const { answer, options } = clozeOptions(card, all, c, rng);
+    return { type: t, prompt: c.text, hint: card.meaning, answer, accept: [card.word, c.answer, answer], options, sentence: pick.text, src: pick.src };
   }
   if (t === 'def2word') {
     const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
@@ -123,6 +221,23 @@ export function buildQuestion(card, all, type, rng = Math.random) {
   }
   return { type: 'typing', prompt: card.meaning, answer: shownWord(card), accept: [card.word, card.surface].filter(Boolean), options: null };
 }
+
+// Another word you saved, typed for this card's meaning: told apart, not counted wrong (glower for scowl).
+export function savedOther(card, all, given) {
+  const g = normalize(given);
+  if (!g) return null;
+  const forms = new Set([g, ...(card.lang === 'en' ? candidates(g) : [])]);
+  const same = (w) => [w.word, w.surface].some((x) => x && forms.has(normalize(x)));
+  if (same(card)) return null;
+  return all.find((w) => w.id !== card.id && w.lang === card.lang && w.kind !== 'sent' && w.word && same(w)) || null;
+}
+
+// The first letters of every word, one more each time it is asked for: "g _ _ _ _ _", then "g l _ _ _ _".
+export function hintOf(answer, n) {
+  return String(answer).trim().split(/\s+/).map((w) => [...w].map((ch, i) => (i < n || !/\p{L}/u.test(ch) ? ch : '_')).join(' ')).join('   ');
+}
+// Another letter can be asked for until a word would be spelt out whole.
+export const hintMore = (answer, n) => String(answer).split(/\s+/).some((w) => [...w].filter((ch) => /\p{L}/u.test(ch)).length > n + 1);
 
 export function isCorrect(q, given) {
   const g = normalize(given);

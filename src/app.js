@@ -16,7 +16,7 @@ import { buildCandidates, joinMeanings, tagOf } from './cands.js';
 import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState, stageOf } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
-import { buildQuestion, pickType, isCorrect, sentencePool } from './quiz.js';
+import { buildQuestion, pickType, isCorrect, sentencePool, savedOther, hintOf, hintMore, normalize } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
 import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
@@ -3516,13 +3516,28 @@ async function nextCard() {
   const hint = q.type === 'cloze' && q.hint ? `<div class="muted">Meaning: ${esc(q.hint)}</div>` : '';
   $('r-card').innerHTML = `<div class="muted">${label}</div><div class="q">${esc(q.prompt)}</div>${hint}
     ${q.options ? `<div class="opts">${q.options.map((o, i) => `<button data-i="${i}">${esc(o)}</button>`).join('')}</div>`
-      : `<div class="row" style="margin-top:12px"><input id="r-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your answer"><button class="primary" id="r-ok">${ic('check')}<span>Check</span></button></div>`}
-    <div style="margin-top:12px"><button id="r-skip">I don't know</button></div>`;
+      : `<p class="muted" id="r-hintv"></p><div class="row" style="margin-top:12px"><input id="r-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your answer"><button class="primary" id="r-ok">${ic('check')}<span>Check</span></button></div><p class="muted" id="r-other"></p>`}
+    <div class="row wrap" style="margin-top:12px"><button id="r-skip">I don't know</button>${q.options ? '' : '<button id="r-hint">Hint</button>'}</div>`;
   $('r-skip').onclick = () => reveal(false, null);
   if (q.options) {
     $('r-card').querySelectorAll('.opts button').forEach((b) => (b.onclick = () => reveal(isCorrect(q, q.options[Number(b.dataset.i)]), q.options[Number(b.dataset.i)])));
   } else {
-    const submit = () => { const v = $('r-input').value; if (v.trim()) reveal(isCorrect(q, v), v); };
+    const submit = () => {
+      const v = $('r-input').value;
+      if (!v.trim()) return;
+      const other = !isCorrect(q, v) && savedOther(card, words, v);
+      if (!other) return reveal(isCorrect(q, v), v);
+      const m = String(other.meaning || '');
+      $('r-other').textContent = `You also saved ${shownWord(other)}${m ? ` (${m.length > 100 ? m.slice(0, 100) + '…' : m})` : ''}. This card is a different word.`;
+      $('r-input').value = '';
+      $('r-input').focus();
+    };
+    $('r-hint').onclick = () => {
+      s.cur.hints = (s.cur.hints || 0) + 1;
+      $('r-hintv').textContent = hintOf(q.answer, s.cur.hints);
+      $('r-hint').disabled = !hintMore(q.answer, s.cur.hints);
+      $('r-input').focus();
+    };
     $('r-ok').onclick = submit;
     // Without preventDefault the same Enter press also clicks the grade button that reveal() focuses, skipping the answer.
     $('r-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
@@ -3596,9 +3611,11 @@ function reveal(ok, given) {
     if (b.textContent === q.answer) b.classList.add('right');
     else if (b.textContent === given) b.classList.add('wrong');
   });
-  $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input').forEach((n) => (n.disabled = true));
+  $('r-card').querySelectorAll('#r-skip,#r-ok,#r-input,#r-hint').forEach((n) => (n.disabled = true));
   const fullSentence = card.sentence ? `<div class="sent muted">“${esc(card.sentence)}”</div>` : '';
-  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(shownWord(card))}</span></p>
+  // A blank asked "hesitated": that is the answer, with the word as saved beside it.
+  const asIn = q.type === 'cloze' && normalize(q.answer) !== normalize(shownWord(card));
+  const verdict = `<p class="verdict ${ok ? 'ok' : 'no'}">${ok ? 'Correct' : given === null ? 'Answer' : 'Not quite'} <span style="color:var(--fg)">${esc(asIn ? q.answer : shownWord(card))}</span>${asIn ? ` <span class="muted">${esc(shownWord(card))}</span>` : ''}</p>
     <div>${esc(card.meaning)}</div>${fullSentence}${hasVoice(card.lang) ? '<div style="margin-top:8px">' + iconBtn('speaker', 'Listen', 'data-rsay', 'sm') + '</div>' : ''}`;
   const wrap = document.createElement('div');
   if (ok) {
@@ -3616,7 +3633,8 @@ function reveal(ok, given) {
   if (rs) rs.onclick = () => say(card.word, card.lang, card.phonetic);
   if (rs && state.settings.autoSay) say(card.word, card.lang, card.phonetic);
   wrap.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => grade(b.dataset.g, ok)));
-  wrap.querySelector('[data-g]:last-child, [data-g="good"]')?.focus();
+  // Found with a hint: Enter gives Hard, not Good.
+  wrap.querySelector(s.cur.hints && ok ? '[data-g="hard"]' : '[data-g]:last-child, [data-g="good"]')?.focus();
 }
 
 async function grade(g, ok) {

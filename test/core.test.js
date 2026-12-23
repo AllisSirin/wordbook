@@ -6,7 +6,7 @@ import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters } from '../src/text.js';
-import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
+import { makeCloze, buildQuestion, isCorrect, availableTypes, savedOther, hintOf, hintMore, inflect, formTag } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
 import { renderMd } from '../src/md.js';
@@ -151,6 +151,70 @@ describe('quiz', () => {
     const all = [mkWord('1', 'a', 'x'), mkWord('2', 'b', 'y'), mkWord('3', 'c', 'z'), mkWord('4', 'd', 'w'), ko];
     const q = buildQuestion(all[0], all, 'def2word', () => 0.5);
     expect(q.options).not.toContain('사과');
+  });
+});
+
+describe('blank choices in the form of the sentence', () => {
+  const v = (id, word, extra = {}) => ({ id, lang: 'en', word, surface: word, meaning: 'm' + id, pos: 'v.', ...extra });
+  const card = v('c', 'hesitate', { meaning: '망설이다', sentence: 'She hesitated at the door.' });
+  test('a past tense blank has every choice in the past tense', () => {
+    const all = [card, v('1', 'glower'), v('2', 'stop'), v('3', 'carry'), { ...v('4', 'apple'), pos: 'n.' }];
+    const q = buildQuestion(card, all, 'cloze', () => 0.5);
+    expect(q.answer).toBe('hesitated');
+    expect(q.options.sort()).toEqual(['carried', 'glowered', 'hesitated', 'stopped']);
+    expect(isCorrect(q, 'hesitated')).toBe(true);
+    expect(isCorrect(q, 'stopped')).toBe(false);
+  });
+  test('a form read in a sentence is used over a rule; an irregular past is not guessed', () => {
+    const all = [card, v('1', 'abet', { surface: 'abetted' }), v('2', 'run'), v('3', 'glower'), v('4', 'stop')];
+    const q = buildQuestion(card, all, 'cloze', () => 0.5);
+    expect(q.options).toContain('abetted');
+    expect(q.options).not.toContain('runned');
+    expect(q.options.length).toBe(4);
+  });
+  test('the start of a sentence does not make the choice a capital', () => {
+    const c = { ...card, sentence: 'Hesitated, she turned.' };
+    expect(buildQuestion(c, [c, v('1', 'glower'), v('2', 'stop'), v('3', 'carry')], 'cloze', () => 0.5).answer).toBe('hesitated');
+  });
+  test('a blank in the saved form keeps the saved forms', () => {
+    const c = { ...card, sentence: 'Do not hesitate to ask.' };
+    const q = buildQuestion(c, [c, v('1', 'glower'), v('2', 'stop'), v('3', 'carry')], 'cloze', () => 0.5);
+    expect(q.options.sort()).toEqual(['carry', 'glower', 'hesitate', 'stop']);
+  });
+  test('a phrase blank shows the blanks as written, other phrases in the same form', () => {
+    const p = { id: 'p', lang: 'en', word: 'make oneself scarce', surface: 'make oneself scarce', meaning: '자리를 피하다', pos: 'idiom', sentence: 'They made themselves scarce.' };
+    const all = [p, { ...v('1', 'ask after'), pos: 'phr. v.' }, { ...v('2', 'cap off'), pos: 'phr. v.' }, { ...v('3', 'carve up'), pos: 'phr. v.' }, v('4', 'glower')];
+    const q = buildQuestion(p, all, 'cloze', () => 0.5);
+    expect(q.prompt).toBe('They _____ themselves _____.');
+    expect(q.answer).toBe('made … scarce');
+    expect(q.options.sort()).toEqual(['asked after', 'capped off', 'carved up', 'made … scarce']);
+  });
+  test('forms by rule', () => {
+    expect(['stop', 'carry', 'bake', 'glower'].map((w) => inflect(w, 'ed'))).toEqual(['stopped', 'carried', 'baked', 'glowered']);
+    expect(['lie', 'bake', 'see', 'run'].map((w) => inflect(w, 'ing'))).toEqual(['lying', 'baking', 'seeing', 'running']);
+    expect(['box', 'city', 'day'].map((w) => inflect(w, 's'))).toEqual(['boxes', 'cities', 'days']);
+    expect(['happy', 'gentle', 'basic', 'grim'].map((w) => inflect(w, 'ly'))).toEqual(['happily', 'gently', 'basically', 'grimly']);
+    expect([formTag('run', 'ran'), formTag('abet', 'abetted'), formTag('child', 'children'), formTag('run', 'run'), formTag('fuzzy', 'fuzz')]).toEqual(['ed', 'ed', 's', '', null]);
+  });
+});
+
+describe('typing the word for a meaning', () => {
+  const w = (id, word, meaning, lang = 'en') => ({ id, lang, word, surface: word, meaning });
+  const card = w('1', 'scowl', '노려보다');
+  const all = [card, w('2', 'glower', '노려보다'), w('3', 'drab', '칙칙한'), w('4', 'glower', '노려보다', 'ko')];
+  test('another saved word is told apart, in any form', () => {
+    expect(savedOther(card, all, 'glower').id).toBe('2');
+    expect(savedOther(card, all, ' Glowered ').id).toBe('2');
+    expect(savedOther(card, all, 'scowl')).toBeNull();
+    expect(savedOther(card, all, 'frown')).toBeNull();
+    expect(savedOther(w('5', '노려보다', 'x', 'ko'), [w('5', '노려보다', 'x', 'ko'), w('6', '쏘아보다', 'y', 'ko')], '쏘아보다').id).toBe('6');
+  });
+  test('a hint shows the first letters of each word, one more each time', () => {
+    expect(hintOf('glower', 1)).toBe('g _ _ _ _ _');
+    expect(hintOf('glower', 2)).toBe('g l _ _ _ _');
+    expect(hintOf('cut a figure', 1)).toBe('c _ _   a   f _ _ _ _ _');
+    expect(hintOf("o'clock", 1)).toBe("o ' _ _ _ _ _");
+    expect([hintMore('glower', 4), hintMore('glower', 5)]).toEqual([true, false]);
   });
 });
 
@@ -1939,8 +2003,8 @@ describe('phrases in their dictionary form', () => {
     expect(r.ko.text).toBe('끄다');
   });
   test('a sentence blank finds the phrase in the form it was read', () => {
-    expect(phraseCloze('The candle was snuffed out.', 'snuff out')).toEqual({ text: 'The candle was _____ _____.', answer: 'snuffed out' });
-    expect(phraseCloze('We polished it off in an hour.', 'polish off')).toEqual({ text: 'We _____ it _____ in an hour.', answer: 'polished it off' });
+    expect(phraseCloze('The candle was snuffed out.', 'snuff out')).toMatchObject({ text: 'The candle was _____ _____.', answer: 'snuffed out', fill: 'snuffed out' });
+    expect(phraseCloze('We polished it off in an hour.', 'polish off')).toMatchObject({ text: 'We _____ it _____ in an hour.', answer: 'polished it off', fill: 'polished … off' });
     expect(phraseCloze('He was cutting an impressive figure.', 'cut a figure').text).toBe('He was _____ _____ impressive _____.');
     expect(phraseCloze('We should make ourselves scarce.', 'make oneself scarce').answer).toBe('make ourselves scarce');
     expect(phraseCloze('They fell into step behind us.', 'fall into step').answer).toBe('fell into step');
