@@ -783,6 +783,8 @@ const bestKind = (list) => list.reduce((a, b) => ((KIND_RANK[b] || 0) > (KIND_RA
 function wordKind(tk, hits, i) {
   return bestKind([isKnown(tk.text), ...(hits.get(i) || []).map((h) => h.kind)]);
 }
+// Punctuation between two words of a stuck part is not part of it: "said, “It" is marked as said and It.
+const PUNCT = /[^\s\-\u2010\u2011'’]/;
 function gapKind(tokens, hits, i) {
   let p = i - 1;
   let n = i + 1;
@@ -791,7 +793,8 @@ function gapKind(tokens, hits, i) {
   const a = hits.get(p);
   const b = hits.get(n);
   if (!a || !b) return '';
-  return bestKind(a.filter((x) => b.some((y) => y.id === x.id)).map((x) => x.kind));
+  const cut = PUNCT.test(tokens[i].text);
+  return bestKind(a.filter((x) => b.some((y) => y.id === x.id) && !(cut && x.kind === 'foc')).map((x) => x.kind));
 }
 const KCLS = { word: ' known', topic: ' topic', pend: ' pend', sent: ' sent', foc: ' foc' };
 // A saved sentence is drawn as a line under it, also under the saved words inside it, whose own color wins.
@@ -956,8 +959,11 @@ async function openInText(w) {
 }
 function openSentSheet(w) {
   openSheet(`<div class="sh-top"><div class="row between"><b>Saved sentence</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>
-    <div class="sent">${markParts(w.surface, w.focus, esc)}</div>${w.note ? `<p class="muted">Your question: ${esc(w.note)}</p>` : ''}<div id="ss-one"></div>`);
+    <div class="sent">${markParts(w.surface, w.focus, esc)}</div>${w.note ? `<p class="muted">Your question: ${esc(w.note)}</p>` : ''}<div id="ss-one"></div><div id="ss-ans"></div>${noteBox('ss-note', true)}`);
   drillInto($('ss-one'), w);
+  paintAnswers($('ss-ans'), w);
+  wireNote($('ss-note'), (m) => keepMemo(w.id, m));
+  fillNote($('ss-note'), w);
 }
 $('btn-back').addEventListener('click', leaveReader);
 window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(); });
@@ -1214,6 +1220,7 @@ async function sendToAi(prompt) {
 // On failure the part that arrived stays on `out.partial`, in its own form, so the paste box can start from it instead of a copy of the screen.
 async function streamInto(out, prompt) {
   out.partial = '';
+  out.cut = '';
   out.hidden = false;
   out.classList.add('md');
   out.textContent = 'Writing the answer…';
@@ -1221,9 +1228,10 @@ async function streamInto(out, prompt) {
   let latest = '';
   const paint = () => { raf = 0; out.innerHTML = renderMd(latest); };
   try {
-    await aiAsk(state.settings, prompt, (t) => { latest = t; if (!raf) raf = setTimeout(paint, 60); });
+    const r = await aiAsk(state.settings, prompt, (t) => { latest = t; if (!raf) raf = setTimeout(paint, 60); });
     clearTimeout(raf);
     paint();
+    out.cut = r.cut;
     return latest;
   } catch (e) {
     // A paint still waiting would put the cut-off answer back over the error, as if it had arrived whole.
@@ -1233,6 +1241,55 @@ async function streamInto(out, prompt) {
     else out.textContent = e.message;
     return '';
   }
+}
+
+// An answer is kept only when you say so. One that stopped before its end says so, and can still be kept.
+function offerSave(out, save, discard) {
+  const box = document.createElement('div');
+  box.innerHTML = `${out.cut ? '<p class="muted">The AI stopped before the end of this answer.</p>' : ''}<div class="row"><button class="primary" data-ks>${ic('check')}<span>Save answer</span></button><button data-kd>Discard</button></div>`;
+  out.appendChild(box);
+  box.querySelector('[data-ks]').onclick = async () => { box.remove(); await save(); };
+  box.querySelector('[data-kd]').onclick = () => { box.remove(); discard(); };
+}
+
+const modeLabel = (m) => (m === 'drill' ? 'Break it down' : (ASK_MODES[m] && ASK_MODES[m].label) || 'Answer');
+const answersHtml = (list, del = false) => (list || []).map((a) => {
+  const about = a.q || a.part || '';
+  return `<details class="pvw ans1" data-at="${a.at}"><summary>${esc(modeLabel(a.mode))}${about ? ': ' + esc(about.length > 80 ? about.slice(0, 80) + '…' : about) : ''}</summary><div class="md">${renderMd(a.text)}</div>${del ? `<div class="tools">${toolBtn('trash', 'Delete', 'data-ans-del')}</div>` : ''}</details>`;
+}).join('');
+// The other answers kept with a sentence, under its explanation.
+async function paintAnswers(box, w) {
+  if (!box) return;
+  const list = !hasLong(w, 'answers') ? [] : Array.isArray(w.answers) ? w.answers : (await store.withLong(w)).answers || [];
+  if (box.isConnected) box.innerHTML = answersHtml(list);
+}
+async function keepOther(w, a) {
+  const cur = (await store.words()).find((x) => x.id === w.id);
+  if (!cur) return;
+  const have = (await store.withLong(cur)).answers || [];
+  await store.updateWord({ ...cur, answers: [...have, { ...a, at: Date.now() }] });
+}
+
+// A note written while reading is the Note of Edit.
+const noteBox = (id, canSave) => `<details class="pvw note" id="${id}"><summary>Note</summary><textarea rows="3" aria-label="Note"></textarea><div class="row"${canSave ? '' : ' hidden'}><button data-note-save>${ic('check')}<span>Save note</span></button></div></details>`;
+const noteText = (box) => box.querySelector('textarea').value.replace(/^(\s*\n)+/, '').trimEnd();
+const noteTouched = (box) => !!(box && box.querySelector('textarea').dataset.touched);
+function wireNote(box, save) {
+  const ta = box.querySelector('textarea');
+  ta.oninput = () => { ta.dataset.touched = '1'; };
+  box.querySelector('[data-note-save]').onclick = async () => { if (await save(noteText(box))) { ta.dataset.touched = ''; toast('Note saved.'); } };
+}
+async function fillNote(box, w) {
+  if (!box || !w || !hasLong(w, 'memo')) return;
+  const memo = typeof w.memo === 'string' ? w.memo : (await store.withLong(w)).memo || '';
+  const ta = box.querySelector('textarea');
+  if (!ta.dataset.touched && !ta.value && memo) { ta.value = memo; box.open = true; }
+}
+async function keepMemo(id, memo) {
+  const cur = (await store.words()).find((x) => x.id === id);
+  if (!cur) return false;
+  await store.updateWord({ ...cur, memo });
+  return true;
 }
 
 // The explanation of a saved sentence: the saved one when there is one, otherwise asked once and kept,
@@ -1280,7 +1337,7 @@ async function askDrill(out, w) {
     pasteDrill(out, w, part ? 'The answer stopped partway and was not saved. What arrived is in the box as it came; save it or ask again.' : `${out.textContent} You can ask an AI yourself and paste the answer here.`, { draft: part });
     return false;
   }
-  await keepDrill(w, t);
+  offerSave(out, async () => { await keepDrill(w, t); toast('Saved. It opens here and in review from now on.'); }, () => drillInto(out, w));
   return true;
 }
 
@@ -1328,32 +1385,34 @@ function openAsk({ text, index, mode = 'grammar' }) {
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
     <div id="ask-out" class="sent" hidden></div>
     <div id="ask-paste" hidden><textarea id="ask-pt" rows="4" placeholder="Paste the AI's answer here to keep it with the sentence"></textarea><div class="row"><button id="ask-keep">${ic('check')}<span>Save answer</span></button></div></div>
+    ${noteBox('ask-note', true)}
     <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${canBePhrase(text) ? `<button id="ask-pend" title="Save only the words and look them up later">${ic('clock')}<span>Later</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
   let cur = mode;
   let sel = text;
-  // The paste box is for an answer from another AI app, which may have been asked before this window opened;
-  // an answer given here is saved by itself.
+  // The paste box is for an answer from another AI app, which may have been asked before this window opened.
   let wantPaste = true;
   const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
   const build = () => cur === 'drill'
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : around })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
   const toCopy = () => forPaste(build());
-  // A Break it down answer is the sentence's explanation: it is saved with the sentence and comes up in review.
-  const keepAnswer = async (t) => {
-    const k = await keepSentence(sentence, part().join(' '), $('ask-q').value);
+  // A Break it down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it.
+  const keepAnswer = async (t, mode, q) => {
+    const k = await keepSentence(sentence, part().join(' '), mode === 'drill' ? q : '');
     if (!k) return toast('No sentence found here.');
-    await keepDrill(k.w, t);
+    if (mode === 'drill') await keepDrill(k.w, t);
+    else await keepOther(k.w, { mode, q: String(q || '').trim(), part: part().join(' '), text: t });
     await refreshSaved(); refreshKnown(); refreshBadge();
     paintSentStrip($('ask-sent'), sentence);
-    toast('Saved with the sentence. It comes up in review.');
+    toast(mode === 'drill' ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
   };
+  const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; wantPaste = true; refresh(); };
   const refresh = () => {
     $('ask-pre').textContent = toCopy();
-    $('ask-paste').hidden = cur !== 'drill' || !wantPaste;
+    $('ask-paste').hidden = !wantPaste;
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
-  document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
+  document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { if (cur !== b.dataset.mode) wantPaste = true; cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
   $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value);
@@ -1385,7 +1444,11 @@ function openAsk({ text, index, mode = 'grammar' }) {
     out.hidden = false;
     if (!navigator.onLine) { out.textContent = 'You are offline. Translating needs a connection. Copy the prompt and ask later.'; return; }
     out.textContent = 'Translating…';
-    if (hasKey(state.settings)) return streamInto(out, aiPrompt({ text: text.slice(0, 3000), sentence, context, mode: 'translate' }));
+    if (hasKey(state.settings)) {
+      const t = await streamInto(out, aiPrompt({ text: text.slice(0, 3000), sentence, context, mode: 'translate' }));
+      if (t.trim()) offerSave(out, () => keepAnswer(t, 'translate', ''), hideOut);
+      return;
+    }
     const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
     out.textContent = r ? r.text : 'Could not translate. Try again or ask an AI.';
   };
@@ -1393,23 +1456,32 @@ function openAsk({ text, index, mode = 'grammar' }) {
     const out = $('ask-out');
     out.hidden = false;
     if (!navigator.onLine) { out.textContent = 'You are offline. The AI answer needs a connection. Copy the prompt and ask later.'; return; }
+    const mode = cur, q = $('ask-q').value;
     const t = await streamInto(out, build());
-    if (cur !== 'drill') return;
     wantPaste = !t.trim();
     refresh();
-    if (!t.trim() && out.partial) $('ask-pt').value = out.partial;
-    if (t.trim()) await keepAnswer(t);
+    if (!t.trim()) { if (out.partial) $('ask-pt').value = out.partial; return; }
+    offerSave(out, () => keepAnswer(t, mode, q), hideOut);
   };
   $('ask-keep').onclick = async () => {
     const t = unfence($('ask-pt').value);
     if (!t) return toast('Paste the answer first.');
-    await keepAnswer(t);
+    await keepAnswer(t, cur, $('ask-q').value);
     const out = $('ask-out');
     out.hidden = false;
     out.classList.add('md');
     out.innerHTML = renderMd(t);
     $('ask-paste').hidden = true;
   };
+  wireNote($('ask-note'), async (m) => {
+    const k = await keepSentence(sentence, part().join(' '), '');
+    if (!k) { toast('No sentence found here.'); return false; }
+    await keepMemo(k.w.id, m);
+    await refreshSaved(); refreshKnown(); refreshBadge();
+    paintSentStrip($('ask-sent'), sentence);
+    return true;
+  });
+  store.words().then((ws) => fillNote($('ask-note'), ws.find((w) => w.kind === 'sent' && w.lang === 'en' && w.surface === sentence)));
   refresh();
   paintSentStrip($('ask-sent'), sentence);
 }
@@ -1434,7 +1506,7 @@ async function paintSentStrip(el, sentence) {
   const list = clean ? (await store.words()).filter((w) => w.kind === 'sent' && w.lang === 'en' && w.surface && (clean.includes(w.surface) || w.surface.includes(clean))) : [];
   if (!el.isConnected) return;
   el.hidden = !list.length;
-  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : iconBtn('sparkle', 'Get an explanation', 'data-ss-show', 'sm')}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div></div>`).join('');
+  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : iconBtn('sparkle', 'Get an explanation', 'data-ss-show', 'sm')}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div><div data-ss-ans></div></div>`).join('');
   el.onclick = async (e) => {
     const b = e.target.closest('button');
     const box = b && b.closest('[data-sid]');
@@ -1444,7 +1516,9 @@ async function paintSentStrip(el, sentence) {
     const after = async () => { await refreshSaved(); refreshKnown(); refreshBadge(); paintSentStrip(el, sentence); };
     if (b.hasAttribute('data-ss-show')) {
       const out = box.querySelector('[data-ss-out]');
-      if (!out.hidden) { out.hidden = true; return; }
+      const ans = box.querySelector('[data-ss-ans]');
+      if (!out.hidden) { out.hidden = true; ans.innerHTML = ''; return; }
+      paintAnswers(ans, w);
       return drillInto(out, w);
     }
     if (b.hasAttribute('data-ss-edit')) { if (await editWord(w, box)) after(); return; }
@@ -1505,6 +1579,7 @@ function buildLookupSheet(ctx, data) {
     <div id="lk-sim" class="sim" hidden></div>
     ${ctx.free ? '' : refFields('lk') + picField('lk')}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
+    ${noteBox('lk-note', false)}
     <p id="lk-status" class="muted"></p>
     <div id="lk-ref" class="row" hidden><button id="btn-ref">${ic('sparkle')}<span>${hasKey(state.settings) ? 'Explain this topic in context' : 'Look up this topic'}</span></button></div>
     <div id="lk-aiw" class="row" hidden><button id="btn-aiw">${ic('sparkle')}<span>${ctx.free ? 'Ask AI for the meaning' : 'Write the meaning in context'}</span></button></div>
@@ -1554,12 +1629,17 @@ function buildLookupSheet(ctx, data) {
   const nameAsTyped = (p) => lkRef() && /\p{Lu}/u.test(p);
   const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
   const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
+  // Written before the word is saved, the note goes with Save or Later; on a saved word it can be saved by itself.
+  const savedW = () => (data.saved && data.saved.kind !== 'sent' ? data.saved : null);
+  wireNote($('lk-note'), (m) => (savedW() ? keepMemo(savedW().id, m) : false));
+  const noteWith = (id) => (noteTouched($('lk-note')) ? keepMemo(id, noteText($('lk-note'))) : null);
   if ($('btn-sent')) $('btn-sent').onclick = () => saveSentence(sentence, phrase);
   if ($('btn-drill')) $('btn-drill').onclick = () => openAsk({ text: phrase, index: ctx.index, mode: 'drill' });
   $('btn-later').onclick = async () => {
     const same = lang === 'en' ? sameWordIn(phrase, await store.words()) : null;
     const base = same ? same.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : lang === 'en' && !ctx.multi && !ctx.exact && !hasOwnMeaning(phrase) && !nameAsTyped(phrase) ? await baseOf(phrase) : phrase.toLowerCase();
     const r = await store.saveWord({ lang, word: base, surface: phrase, meaning: '', sentence, textId: ctx.textId, textTitle: ctx.textTitle, book: ctx.book, ref: lkRef() ? { pending: true } : { pending: true, plain: true } });
+    await noteWith(r.word.id);
     await afterSave(r.created ? 'Saved to look up later.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.');
   };
   $('btn-save').onclick = async () => {
@@ -1585,6 +1665,7 @@ function buildLookupSheet(ctx, data) {
       await store.updateWord(r.word);
       replaced = true;
     }
+    await noteWith(r.word.id);
     const stayed = asRef && r.word.kind !== 'ref';
     toast((r.madeRef ? 'Changed to a topic.' : r.created ? 'Saved.' : replaced ? 'Updated the meaning.' : r.addedMeaning ? 'Already saved. Added the new meaning.' : sentence ? 'Already saved. Added the sentence.' : 'Already saved.') + (stayed ? ` It stays a word${picU || img ? ', so the picture was not kept' : ''}.` : imgFail ? ' The picture could not be saved.' : ''));
     await refreshSaved();
@@ -1796,6 +1877,12 @@ function paintLookup(ctx, data) {
   if (data.refBusy) st = 'Explaining the topic…';
   if (data.refsDone && !data.refs?.length && !data.refAi && !data.refBusy && navigator.onLine) st += ' No Wikipedia page found for this topic. Try the web search button, or tap Later.';
   $('lk-status').textContent = st.trim();
+  const nb = $('lk-note');
+  const noteOn = !!(data.saved && data.saved.kind !== 'sent');
+  if (nb) {
+    nb.querySelector('.row').hidden = !noteOn;
+    if (noteOn && nb.dataset.for !== data.saved.id) { nb.dataset.for = data.saved.id; fillNote(nb, data.saved); }
+  }
   const sv = $('lk-saved');
   sv.hidden = !data.saved;
   if (data.saved) {
@@ -1884,6 +1971,17 @@ function editWord(w0, li) {
     $('ed-note').value = w.note || '';
     $('ed-drill').value = w.drill || '';
     $('ed-memo').value = w.memo || '';
+    const ansGone = new Set();
+    $('ed-ans').hidden = !isSentW || !(w.answers || []).length;
+    $('ed-ans-list').innerHTML = isSentW ? answersHtml(w.answers, true) : '';
+    $('ed-ans-list').onclick = (e) => {
+      const b = e.target.closest('[data-ans-del]');
+      if (!b) return;
+      const d = b.closest('[data-at]');
+      ansGone.add(Number(d.dataset.at));
+      d.remove();
+      $('ed-ans').hidden = !$('ed-ans-list').children.length;
+    };
     let isRef = w.kind === 'ref';
     const paintKind = () => {
       $('ed-title').textContent = isSentW ? 'Edit sentence' : isRef ? 'Edit topic' : w.lang === 'ko' ? 'Edit Korean word' : 'Edit word';
@@ -1933,6 +2031,7 @@ function editWord(w0, li) {
         u.note = $('ed-note').value.trim();
         const d = unfence($('ed-drill').value);
         u.drill = d;
+        if (ansGone.size) { u.answers = (w.answers || []).filter((a) => !ansGone.has(a.at)); u.ansGone = [...(w.ansGone || []), ...ansGone].slice(-50); }
         if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
       } else if (nw && nw !== shownWord(w)) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; if (nw !== u.word) u.cased = true; else delete u.cased; }
       if (!isSentW) {
@@ -2357,6 +2456,7 @@ const wordLi = (w) => {
     ${sent && hasLong(w, 'drill') ? `<details class="pvw drill" data-long="drill"><summary>Explanation</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${sent && !hasLong(w, 'drill') ? '<div class="s">No explanation yet.</div>' : ''}
     ${sent && hasLong(w, 'drill') && w.drillStale ? '<div class="s">You added a part or a question after the explanation was saved.</div>' : ''}
+    ${sent && hasLong(w, 'answers') ? '<details class="pvw ans" data-long="answers"><summary>Other answers</summary><div class="md"></div></details>' : ''}
     ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
@@ -2896,7 +2996,9 @@ $('w-list').addEventListener('toggle', async (e) => {
   if (!d.open || !d.dataset || !d.dataset.long || d.dataset.done) return;
   d.dataset.done = '1';
   const w = (await view('words')).find((x) => x.id === d.closest('li').dataset.id);
-  if (w) d.querySelector('.md').innerHTML = renderMd((await store.withLong(w))[d.dataset.long] || '');
+  if (!w) return;
+  const full = await store.withLong(w);
+  d.querySelector('.md').innerHTML = d.dataset.long === 'answers' ? answersHtml(full.answers) : renderMd(full[d.dataset.long] || '');
 }, true);
 $('w-more').addEventListener('click', () => { wShown += PAGE; renderWords(); });
 $('w-list').addEventListener('click', async (e) => {
@@ -3418,18 +3520,19 @@ function sentCard(card) {
     ${card.note ? `<div class="muted" style="margin-top:8px">Your question: ${esc(card.note)}</div>` : ''}
     ${(card.textTitle || bookOf(card)) ? `<div class="muted" style="margin-top:4px">${esc(bookOf(card) || card.textTitle)}</div>` : ''}
     <div class="row wrap" style="margin-top:12px"><button class="primary" id="r-show">${ic('sparkle')}<span>Show explanation</span></button>${canSpeak() ? iconBtn('speaker', 'Listen', 'id="r-ssay"') : ''}<button id="r-sedit" hidden>${ic('edit')}<span>Edit</span></button></div>
-    <div id="r-drill" hidden></div>`;
+    <div id="r-drill" hidden></div><div id="r-ans"></div>`;
   if ($('r-ssay')) $('r-ssay').onclick = () => say(card.surface.slice(0, 600), 'en');
   $('r-sedit').onclick = async () => {
     if (!(await editWord(card))) return;
     const cur = (await store.words()).find((x) => x.id === card.id);
     if (state.session !== s || s.cur.card !== card) return;
     if (!cur) { s.cur.graded = true; s.queue.shift(); s.total--; return nextCard(); }
-    for (const f of ['drill', 'memo']) delete card[f];
+    for (const f of ['drill', 'memo', 'answers']) delete card[f];
     Object.assign(card, await store.withLong(cur));
     $('r-card').querySelector('.sq').innerHTML = markParts(card.surface, card.focus, esc);
     if (card.drill) $('r-drill').innerHTML = renderMd(card.drill);
     paintMemo($('r-drill'), card, true);
+    paintAnswers($('r-ans'), card);
   };
   $('r-show').onclick = async () => {
     $('r-show').disabled = true;
@@ -3438,6 +3541,7 @@ function sentCard(card) {
     $('r-show').hidden = true;
     $('r-sedit').hidden = false;
     await paintMemo($('r-drill'), card, true);
+    await paintAnswers($('r-ans'), card);
     const pv = previewIntervals(card.srs);
     const wrap = document.createElement('div');
     wrap.innerHTML = `<div class="grades g4">

@@ -26,6 +26,11 @@ const BACKUP_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const BACKUP_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
 
 export async function backupCall(cfg, prompt, opts = {}, fetchFn = fetch) {
+  return (await backupAnswer(cfg, prompt, opts, fetchFn)).text;
+}
+
+// `cut` is why an answer stopped short of its end (a length limit, a stream that just ended), or '' when it finished.
+async function backupAnswer(cfg, prompt, opts, fetchFn) {
   if (!hasBackup(cfg)) throw new LlmError('nokey', 'No backup AI key.');
   const models = (cfg.backupModel || '').trim() ? [cfg.backupModel.trim()] : BACKUP_MODELS;
   let last = null;
@@ -41,9 +46,10 @@ export async function backupCall(cfg, prompt, opts = {}, fetchFn = fetch) {
     if (res.status === 401 || res.status === 403) throw new LlmError('badkey', 'The backup AI key is not valid.');
     if (res.status === 404 || res.status === 429 || res.status === 400) { last = res.status; continue; }
     if (!res.ok) throw new LlmError('http', `Backup AI request failed (${res.status})`);
-    const text = String((await res.json())?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    const c = (await res.json())?.choices?.[0];
+    const text = String(c?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     if (!text) throw new LlmError('empty', 'Empty answer. Try again.');
-    return text;
+    return { text, cut: c?.finish_reason && c.finish_reason !== 'stop' ? c.finish_reason : '' };
   }
   throw new LlmError(last === 429 ? 'quota' : 'http', last === 429 ? 'The backup AI free quota is reached too. Try again later.' : 'The backup AI could not answer. Check its key and model in Settings.');
 }
@@ -132,6 +138,7 @@ function bodyOf(prompt, { json = false, max } = {}) {
 }
 
 const textOf = (data) => (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+const cutOf = (finish) => (finish === 'STOP' ? '' : finish || 'none');
 
 export async function geminiCall(cfg, prompt, opts = {}, fetchFn = fetch) {
   if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
@@ -146,30 +153,34 @@ export async function geminiCall(cfg, prompt, opts = {}, fetchFn = fetch) {
 export async function geminiStream(cfg, prompt, onText, fetchFn = fetch) {
   if (!hasKey(cfg)) throw new LlmError('nokey', 'No API key.');
   return withBackup(cfg, () => geminiStreamOnly(cfg, prompt, onText, fetchFn), async () => {
-    const t = await backupCall(cfg, prompt, { timeout: 30000 }, fetchFn);
-    onText(t);
-    return t;
+    const r = await backupAnswer(cfg, prompt, { timeout: 30000 }, fetchFn);
+    onText(r.text);
+    return r;
   });
 }
 
 async function geminiStreamOnly(cfg, prompt, onText, fetchFn) {
   const res = await post(cfg, 'streamGenerateContent?alt=sse', bodyOf(prompt), fetchFn, 20000, { stream: true });
   if (!res.body || !res.body.getReader) {
-    const t = textOf(await res.json()).trim();
+    const data = await res.json();
+    const t = textOf(data).trim();
     if (!t) throw new LlmError('empty', 'Empty answer. Try again.');
     onText(t);
-    return t;
+    return { text: t, cut: cutOf(data?.candidates?.[0]?.finishReason) };
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
   let full = '';
+  let finish = '';
   const eat = (line) => {
     if (!line.startsWith('data:')) return;
     const payload = line.slice(5).trim();
     if (!payload || payload === '[DONE]') return;
     try {
-      const t = textOf(JSON.parse(payload));
+      const data = JSON.parse(payload);
+      const t = textOf(data);
+      finish = data?.candidates?.[0]?.finishReason || finish;
       if (t) { full += t; onText(full); }
     } catch {}
   };
@@ -191,7 +202,7 @@ async function geminiStreamOnly(cfg, prompt, onText, fetchFn) {
   }
   if (buf) eat(buf.replace(/\r$/, ''));
   if (!full.trim()) throw new LlmError('empty', 'Empty answer. Try again.');
-  return full;
+  return { text: full, cut: cutOf(finish) };
 }
 
 export function parseJson(text) {

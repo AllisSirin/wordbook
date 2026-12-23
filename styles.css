@@ -282,9 +282,11 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .md { line-height: 1.7; }
 .list li .md li { display: list-item; margin: 2px 0; padding: 0; background: none; border: 0; border-radius: 0; }
 mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4px; }
-.list li .drill, .list li .memo { flex: 1 0 100%; margin-top: 4px; }
-.list li .drill > summary, .list li .memo > summary { min-height: calc(32px * var(--uz)); display: list-item; line-height: 32px; cursor: pointer; font-weight: 600; }
-.list li .drill .md, .list li .memo .md { margin: 4px 0 8px; font-size: calc(16px * var(--uz)); }
+.list li .drill, .list li .memo, .list li .ans { flex: 1 0 100%; margin-top: 4px; }
+.list li .drill > summary, .list li .memo > summary, .list li .ans > summary { min-height: calc(32px * var(--uz)); display: list-item; line-height: 32px; cursor: pointer; font-weight: 600; }
+.list li .drill .md, .list li .memo .md, .list li .ans .md { margin: 4px 0 8px; font-size: calc(16px * var(--uz)); }
+#ed-ans details { font-weight: 400; }
+.pvw.note textarea { margin-top: 6px; }
 #r-card .sq { font-size: calc(18px * var(--uz)); line-height: 1.7; }
 #r-card .md { margin-top: 12px; padding-top: 12px; font-size: calc(16px * var(--uz)); border-top: 1px solid var(--line); }
 .grades.g4 { grid-template-columns: repeat(4, 1fr); }

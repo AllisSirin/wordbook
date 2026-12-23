@@ -1,6 +1,6 @@
 import { newCard, dayKey } from './srs.js';
 import { normPos } from './pos.js';
-import { meaningParts, stable } from './sync.js';
+import { meaningParts, stable, joinAnswers } from './sync.js';
 
 // The meanings taken out by hand are remembered, so a copy on another device does not bring them back; one put back is forgotten.
 function noteDropped(w, before) {
@@ -108,17 +108,20 @@ export const chapterOf = (w) => w.chapter === null ? '' : w.chapter || w.group |
 // An explanation or a memo can be long. Kept apart from the word, reading every word stays quick as the list grows;
 // the word only says which it has. A record read here carries `long`: a field it leaves out is kept as it was.
 // A record without `long` (a new one, one from sync or a backup) is whole: a field it leaves out is none.
-const LONG_FIELDS = ['drill', 'memo'];
+// `answers` is a list of the AI answers kept with a sentence besides its explanation.
+const LONG_FIELDS = ['drill', 'memo', 'answers'];
 const longKey = (id) => 'long:' + id;
-export const hasLong = (w, f) => (typeof w[f] === 'string' ? !!w[f] : !!(w.long && w.long[f]));
+const given = (v) => typeof v === 'string' || Array.isArray(v);
+const filled = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
+export const hasLong = (w, f) => (given(w[f]) ? filled(w[f]) : !!(w.long && w.long[f]));
 
 function splitLong(raw) {
   const putWord = async (w) => {
-    const given = LONG_FIELDS.filter((f) => typeof w[f] === 'string');
-    if (w.long && !given.length) return raw.put('words', w);
+    const here = LONG_FIELDS.filter((f) => given(w[f]));
+    if (w.long && !here.length) return raw.put('words', w);
     const old = (await raw.get('meta', longKey(w.id)))?.value || {};
     const body = w.long ? { ...old } : {};
-    for (const f of given) if (w[f]) body[f] = w[f]; else delete body[f];
+    for (const f of here) if (filled(w[f])) body[f] = w[f]; else delete body[f];
     const rec = { ...w, long: Object.fromEntries(Object.keys(body).map((f) => [f, true])) };
     for (const f of LONG_FIELDS) delete rec[f];
     if (Object.keys(body).length) await raw.put('meta', { key: longKey(w.id), value: body });
@@ -127,7 +130,7 @@ function splitLong(raw) {
   };
   // Rows read here carry `long` and are written as they are. A whole row with no long text has none kept; one with long text goes one by one.
   const putWords = async (ws) => {
-    const plain = ws.filter((w) => !LONG_FIELDS.some((f) => typeof w[f] === 'string'));
+    const plain = ws.filter((w) => !LONG_FIELDS.some((f) => given(w[f])));
     const bare = plain.filter((w) => !w.long);
     if (bare.length) await raw.deleteMany('meta', bare.map((w) => longKey(w.id)));
     await raw.putMany('words', plain.map((w) => (w.long ? w : { ...w, long: {} })));
@@ -155,7 +158,7 @@ export function createStore(backend0, now = () => Date.now()) {
     if (!w || !w.long || !Object.keys(w.long).length) return w ? { ...w } : w;
     const { long, ...r } = w;
     const body = (await backend.get('meta', longKey(w.id)))?.value || {};
-    for (const f of LONG_FIELDS) if (typeof r[f] !== 'string' && body[f]) r[f] = body[f];
+    for (const f of LONG_FIELDS) if (!given(r[f]) && body[f]) r[f] = body[f];
     return { ...r, long };
   };
   // Whole records, as sync and backups carry them.
@@ -271,6 +274,7 @@ export function createStore(backend0, now = () => Date.now()) {
       const kl = await withLong(k), dl = await withLong(d);
       if (dl.memo) merged.memo = [kl.memo, dl.memo].filter(Boolean).join('\n\n');
       if (!kl.drill && dl.drill) merged.drill = dl.drill;
+      if (dl.answers) merged.answers = joinAnswers(kl.answers, dl.answers);
       if (meaning) { merged.pending = false; delete merged.found; }
       await backend.put('words', merged);
       await this.deleteWord(dropId);

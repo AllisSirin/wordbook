@@ -29,6 +29,13 @@ export function sameDoc(a, b) {
 
 export const meaningParts = (m) => String(m || '').split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
 
+// Answers are told apart by when they were asked; one deleted on either side (`ansGone`) stays deleted.
+export function joinAnswers(a = [], b = [], gone = new Set()) {
+  const by = new Map();
+  for (const x of [...a, ...b]) if (x && !gone.has(x.at) && !by.has(x.at)) by.set(x.at, x);
+  return [...by.values()].sort((x, y) => x.at - y.at);
+}
+
 function mergeSentences(w, other) {
   const seen = new Set((w.sentences || []).map((s) => s.text));
   const extra = (other.sentences || []).filter((s) => !seen.has(s.text));
@@ -48,6 +55,12 @@ function mergeWord(win, lose) {
   }
   const dropped = [...gone].filter((x) => !have.includes(x) && !extra.includes(x)).slice(-30);
   if (stable(dropped) !== stable(w.dropped || [])) w = dropped.length ? { ...w, dropped } : (({ dropped: _, ...rest }) => rest)(w);
+  if (win.answers || lose.answers || win.ansGone || lose.ansGone) {
+    const gone = [...new Set([...(win.ansGone || []), ...(lose.ansGone || [])])].sort((x, y) => x - y).slice(-50);
+    const answers = joinAnswers(win.answers, lose.answers, new Set(gone));
+    w = { ...w, answers };
+    if (gone.length) w.ansGone = gone;
+  }
   if (w.stats || lose.stats) {
     const stats = { ...(lose.stats || {}), ...(w.stats || {}) };
     for (const [k, v] of Object.entries(lose.stats || {})) if (typeof v === 'number') stats[k] = Math.max(stats[k] || 0, v);

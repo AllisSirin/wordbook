@@ -490,7 +490,7 @@ describe('읽기 좋은 결과 · 뜻 고르기 · 빠른 응답', () => {
     const seen = [];
     const full = await geminiStream({ key: 'K' }, 'x', (t) => seen.push(t), f);
     expect(seen).toEqual(['안', '안녕']);
-    expect(full).toBe('안녕');
+    expect(full.text).toBe('안녕');
   });
 });
 
@@ -2246,5 +2246,80 @@ describe('unknown words of a text', () => {
   test('saved words and short words are skipped', () => {
     const { words } = unknownWords('An ox saw the shingle.', { rank, hide: 0, skip: (w) => w === 'shingle' });
     expect(words.map((x) => x.word)).toEqual(['saw', 'the']);
+  });
+});
+describe('an answer that did not reach its end', () => {
+  const enc = new TextEncoder();
+  const sse = (chunks) => async () => { let i = 0; return { ok: true, status: 200, body: { getReader: () => ({ read: async () => (i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true }), cancel: async () => {} }) } }; };
+  const part = (t, fin) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] }, ...(fin ? { finishReason: fin } : {}) }] })}\n\n`;
+  test('one that finished says so', async () => {
+    expect(await geminiStream({ key: 'K' }, 'x', () => {}, sse([part('A'), part('B', 'STOP')]))).toEqual({ text: 'AB', cut: '' });
+  });
+  test('one stopped at the length limit is marked', async () => {
+    expect(await geminiStream({ key: 'K' }, 'x', () => {}, sse([part('A'), part('B', 'MAX_TOKENS')]))).toEqual({ text: 'AB', cut: 'MAX_TOKENS' });
+  });
+  test('one whose stream ended with no finish is marked', async () => {
+    expect(await geminiStream({ key: 'K' }, 'x', () => {}, sse([part('A'), part('B')]))).toEqual({ text: 'AB', cut: 'none' });
+  });
+  test('the backup AI: out of room is marked, a finished one is not', async () => {
+    const groq = (fin) => async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'half' }, finish_reason: fin }] }) });
+    expect(await geminiStream({ backupKey: 'G' }, 'x', () => {}, groq('length'))).toEqual({ text: 'half', cut: 'length' });
+    expect(await geminiStream({ backupKey: 'G' }, 'x', () => {}, groq('stop'))).toEqual({ text: 'half', cut: '' });
+  });
+});
+describe('other answers kept with a sentence', () => {
+  const mk = () => { const b = memoryBackend(); return { b, s: createStore(b, () => 1000) }; };
+  const sent = async (s) => (await s.saveWord({ lang: 'en', word: 'It rained all day.', surface: 'It rained all day.', meaning: '', ref: { sent: true } })).word;
+  const A = (at, mode = 'explain', text = 'answer ' + at) => ({ mode, q: '', text, at });
+  test('kept apart like an explanation, read back whole, and an empty list clears them', async () => {
+    const { b, s } = mk();
+    const w = await sent(s);
+    await s.updateWord({ ...w, answers: [A(1), A(2, 'translate')] });
+    const [raw] = await b.all('words');
+    expect(raw.answers).toBeUndefined();
+    expect(hasLong(raw, 'answers')).toBe(true);
+    expect((await s.withLong(raw)).answers.map((a) => a.mode)).toEqual(['explain', 'translate']);
+    await s.updateWord({ ...(await s.words())[0], note: 'why?' });
+    expect((await s.withLong((await s.words())[0])).answers.length).toBe(2);
+    await s.updateWord({ ...(await s.words())[0], answers: [] });
+    expect(hasLong((await s.words())[0], 'answers')).toBe(false);
+    expect((await s.withLong((await s.words())[0])).answers).toBeUndefined();
+  });
+  test('sync and backups carry them', async () => {
+    const { s } = mk();
+    const w = await sent(s);
+    await s.updateWord({ ...w, answers: [A(1)] });
+    expect((await s.snapshot()).words[0].answers).toEqual([A(1)]);
+    const t = createStore(memoryBackend(), () => 1000);
+    await t.importJson(await s.exportJson());
+    expect((await t.withLong((await t.words())[0])).answers).toEqual([A(1)]);
+  });
+  test('two devices each adding one keep both, in the order asked', () => {
+    const W = (updatedAt, extra) => ({ id: 'x', key: 'en:s', word: 's', kind: 'sent', meaning: '', createdAt: 1, updatedAt, sentences: [], ...extra });
+    const D = (w) => ({ v: 1, words: [w], texts: [], log: {}, pos: {}, tomb: {} });
+    const a = D(W(10, { answers: [A(1), A(5)] }));
+    const b = D(W(20, { answers: [A(1), A(3)] }));
+    for (const m of [mergeDocs(a, b, 100), mergeDocs(b, a, 100)]) expect(m.words[0].answers.map((x) => x.at)).toEqual([1, 3, 5]);
+  });
+  test('one deleted on one device does not come back from the other', () => {
+    const W = (updatedAt, extra) => ({ id: 'x', key: 'en:s', word: 's', kind: 'sent', meaning: '', createdAt: 1, updatedAt, sentences: [], ...extra });
+    const D = (w) => ({ v: 1, words: [w], texts: [], log: {}, pos: {}, tomb: {} });
+    const here = D(W(30, { answers: [A(3)], ansGone: [1] }));
+    const there = D(W(20, { answers: [A(1), A(3), A(4)] }));
+    for (const m of [mergeDocs(here, there, 100), mergeDocs(there, here, 100)]) {
+      expect(m.words[0].answers.map((x) => x.at)).toEqual([3, 4]);
+      expect(m.words[0].ansGone).toEqual([1]);
+    }
+    const older = D(W(40, { answers: [A(1), A(3)] }));
+    expect(mergeDocs(here, older, 100).words[0].answers.map((x) => x.at)).toEqual([3]);
+  });
+  test('joining two saved copies keeps the answers of both', async () => {
+    const { s } = mk();
+    const a = (await s.saveWord({ lang: 'en', word: 'run', meaning: '달리다' })).word;
+    const c = (await s.saveWord({ lang: 'en', word: 'runs', meaning: '달리다' })).word;
+    await s.updateWord({ ...a, answers: [A(1)] });
+    await s.updateWord({ ...c, answers: [A(2)] });
+    const m = await s.mergeInto(a.id, c.id);
+    expect((await s.withLong(m)).answers.map((x) => x.at)).toEqual([1, 2]);
   });
 });
