@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -932,15 +932,14 @@ function closeKeepingPlace(anchor) {
 
 async function renderEnd() {
   const t = state.text;
-  const texts = await store.texts();
-  const list = chapterOrder(texts.filter((x) => (x.book || '') === (t.book || '')));
-  const next = t.book ? list[list.findIndex((x) => x.id === t.id) + 1] : null;
+  const { prev, next } = nearChapters(await store.texts(), t);
   let box = $('read-end');
   if (!box) { box = document.createElement('div'); box.id = 'read-end'; box.className = 'row wrap'; $('reader').after(box); }
-  box.innerHTML = `${next ? `<button class="primary" id="end-next">${ic('play')}<span>Next: ${esc(next.title)}</span></button>` : ''}<button id="end-back" ${next ? '' : 'class="primary"'}>${ic('back')}<span>Back to library</span></button>${iconBtn('up', 'Back to top', 'id="end-top"')}`;
+  box.innerHTML = `${prev ? `<button id="end-prev">${ic('playback')}<span>Previous: ${esc(prev.title)}</span></button>` : ''}${next ? `<button class="primary" id="end-next">${ic('play')}<span>Next: ${esc(next.title)}</span></button>` : ''}<button id="end-back" ${next ? '' : 'class="primary"'}>${ic('back')}<span>Back to library</span></button>${iconBtn('up', 'Back to top', 'id="end-top"')}`;
   $('end-back').onclick = leaveReader;
   $('end-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   if (next) $('end-next').onclick = async () => { await savePos(); openReader(next); };
+  if (prev) $('end-prev').onclick = async () => { await savePos(); openReader(prev); };
 }
 
 async function leaveReader() {

@@ -237,6 +237,14 @@ export function chapterOrder(texts) {
     : texts.slice().sort((x, y) => addedAt(x) - addedAt(y));
 }
 
+// A text outside a book has no chapters either side.
+export function nearChapters(texts, t) {
+  if (!t.book) return { prev: null, next: null };
+  const list = chapterOrder(texts.filter((x) => x.book === t.book));
+  const i = list.findIndex((x) => x.id === t.id);
+  return { prev: list[i - 1] || null, next: list[i + 1] || null };
+}
+
 // Not finished is every text without the read mark: the ones not started and the ones left halfway.
 export function shownBy(rd, t, show) {
   const st = readProgress(rd, t).state;

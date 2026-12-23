@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2037,6 +2037,16 @@ describe('read chapters in the list', () => {
     expect(t.filter((x) => shownBy(rd, x, 'done')).map((x) => x.title)).toEqual(['B', 'D']);
     expect(t.filter((x) => shownBy(rd, x, 'reading')).map((x) => x.title)).toEqual(['C']);
     expect(t.filter((x) => shownBy(rd, x, 'new')).map((x) => x.title)).toEqual(['A', 'E']);
+  });
+  test('the chapters either side of one, in reading order, only within its book', () => {
+    const b = [['c3', 'Chapter 3'], ['c1', 'Chapter 1'], ['c2', 'Chapter 2']].map(([id, title]) => ({ id, title, book: 'X', body: '' }));
+    const all = [...b, { id: 'o', title: 'Other', book: 'Y', body: '' }, { id: 'n', title: 'Loose', book: '', body: '' }];
+    const at = (id) => { const r = nearChapters(all, all.find((x) => x.id === id)); return [r.prev && r.prev.id, r.next && r.next.id]; };
+    expect(at('c2')).toEqual(['c1', 'c3']);
+    expect(at('c1')).toEqual([null, 'c2']);
+    expect(at('c3')).toEqual(['c2', null]);
+    expect(at('o')).toEqual([null, null]);
+    expect(at('n')).toEqual([null, null]);
   });
   test('nothing read leaves the order alone', () => {
     expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
