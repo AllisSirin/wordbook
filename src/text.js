@@ -237,6 +237,12 @@ export function chapterOrder(texts) {
     : texts.slice().sort((x, y) => addedAt(x) - addedAt(y));
 }
 
+// Not finished is every text without the read mark: the ones not started and the ones left halfway.
+export function shownBy(rd, t, show) {
+  const st = readProgress(rd, t).state;
+  return show === 'all' || (show === 'notdone' ? st !== 'done' : st === show);
+}
+
 // Read texts sink below the rest of their book; each part keeps the order it came in.
 export function readLast(rd, texts) {
   const done = (t) => (readProgress(rd, t).state === 'done' ? 1 : 0);

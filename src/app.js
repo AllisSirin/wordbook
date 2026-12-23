@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -388,7 +388,7 @@ async function renderTextList() {
   $('lib-sort').value = sortBy;
   $('lib-show').value = showOnly;
   const stateOf = (t) => readProgress(rd, t).state;
-  const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && (showOnly === 'all' || stateOf(t) === showOnly));
+  const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && shownBy(rd, t, showOnly));
   const when = (t) => (sortBy === 'added' ? addedAt(t) : t.updatedAt || 0);
   const groups = new Map();
   const totals = new Map();

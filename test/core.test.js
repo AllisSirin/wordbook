@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2029,6 +2029,14 @@ describe('read chapters in the list', () => {
   test('only a mark counts as read, not a place near the end', () => {
     expect(readLast({ pos: { A: 99 }, seen: { A: 100 } }, t).map((x) => x.title)).toEqual(['A', 'B', 'C', 'D', 'E']);
     expect(readLast({ pos: { A: 99 }, done: { A: 5 } }, t).map((x) => x.title)).toEqual(['B', 'C', 'D', 'E', 'A']);
+  });
+  test('Not finished shows new and half-read texts, not read ones', () => {
+    const rd = { done: { B: 1, D: 1 }, pos: { C: 40 } };
+    expect(t.filter((x) => shownBy(rd, x, 'notdone')).map((x) => x.title)).toEqual(['A', 'C', 'E']);
+    expect(t.filter((x) => shownBy(rd, x, 'all')).length).toBe(5);
+    expect(t.filter((x) => shownBy(rd, x, 'done')).map((x) => x.title)).toEqual(['B', 'D']);
+    expect(t.filter((x) => shownBy(rd, x, 'reading')).map((x) => x.title)).toEqual(['C']);
+    expect(t.filter((x) => shownBy(rd, x, 'new')).map((x) => x.title)).toEqual(['A', 'E']);
   });
   test('nothing read leaves the order alone', () => {
     expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
