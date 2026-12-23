@@ -2,16 +2,18 @@
 // and the words it is easily mixed up with. Kept apart from the saved words: a set's words need not be saved.
 // A set is written and read as plain text, so a list made elsewhere, or an AI's answer, can be pasted in.
 
-const SHAPE = [
-  '## 얼굴로',
-  'smirk: 우쭐하거나 깔보며 입꼬리만 비틀어 웃다',
-  '- 예: He smirked when I got the answer wrong.',
-  '- sneer: sneer 는 경멸이 더 세고 말로도 비웃는다',
+// The sample is on another topic and grouped by meaning: a sample on the topic itself, grouped by how
+// the feeling shows, made the AI copy that split for every word.
+export const SHAPE = [
+  '## 조금 짜증 나다',
+  'annoyed: 일이 뜻대로 안 되어 조금 짜증이 나다',
+  '- 예: I was annoyed by the noise.',
+  '- irritated: irritated 는 짜증이 계속 쌓이는 느낌이다',
   '',
-  '## 말로',
-  'deride (formal): 가치 없다며 대놓고 깎아내리고 비웃다',
-  '- 예: Critics derided the film as boring.',
-  '- ridicule: ridicule 은 웃음거리로 만드는 쪽이고 덜 딱딱하다',
+  '## 옳지 않은 일에 분개하다',
+  'indignant (formal): 부당한 대우에 분개하다',
+  '- 예: She was indignant at the unfair decision.',
+  '- angry: angry 는 까닭을 가리지 않는 보통 말이다',
 ].join('\n');
 
 export const LOOK_ROW = '꼴이 닮은 말';
@@ -117,12 +119,14 @@ export function makePrompt(topic) {
     `말: ${String(topic).trim()}`,
     '',
     '- 실제로 자주 쓰는 것만 15~25개. 비슷한 말이 적으면 더 적어도 됩니다. 영어 말이면 그 말도 넣으세요.',
-    '- 한 가지 기준(예: 얼굴·소리·말·태도처럼 어떻게 드러내는지)으로 3~5줄로 나누고, 줄 이름은 한국어로 짧게.',
+    '- 먼저 이 말이 쓰이는 뜻을 3~5갈래로 나누고, 한 갈래를 한 줄로 쓰세요. 줄 이름은 그 줄 말들이 함께 가진 뜻을 한국어로 짧게.',
+    '- 같은 줄 말끼리는 적어도 한 문장에서 서로 바꿔 써도 뜻이 통해야 합니다. 바꿔 쓸 수 없으면 다른 줄로 옮기세요. 품사나 철자로 줄을 나누지 마세요.',
+    '- 말 하나는 한 줄에만 쓰고, 여러 뜻에 걸치면 가장 자주 쓰는 뜻의 줄에 두세요.',
     '- 줄 안에서는 가벼운 말부터 센 말 순서로.',
     '- 말마다: 한국어 뜻 한 줄, 쉬운 영어 예문 하나, 가장 헷갈리는 말 1~3개와 그 차이 한 줄(한국어).',
     '- 딱딱한 말은 말 뒤에 (formal), 편한 말은 (informal).',
     `- 뜻은 다른데 꼴이 닮아 헷갈리는 말이 있으면 맨 끝 「## ${LOOK_ROW}」 에 같은 꼴로 따로 쓰세요.`,
-    '- 아래 꼴 그대로 쓰고, 다른 말은 쓰지 마세요.',
+    '- 아래 꼴 그대로 쓰고, 다른 말은 쓰지 마세요. 아래 예는 「화나다」로 든 것이니 그 말들은 가져오지 마세요.',
     '',
     SHAPE,
   ].join('\n');

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseSet, setText, fillSet, findIn, lacking, makePrompt, fillPrompt, allWords } from '../src/nuance.js';
+import { parseSet, setText, fillSet, findIn, lacking, makePrompt, fillPrompt, allWords, SHAPE } from '../src/nuance.js';
 import { createStore, memoryBackend } from '../src/store.js';
 import { mergeDocs, sameDoc } from '../src/sync.js';
 
@@ -105,6 +105,10 @@ describe('similar word sets', () => {
   });
 
   test('질문: 새 목록은 말을, 채우기는 지금 목록을 담는다', () => {
+    const sample = parseSet(SHAPE);
+    expect(sample.left).toEqual([]);
+    expect(sample.rows.map((r) => r.words.map((w) => [w.w, w.tag || '', !!w.ex, w.cf.length]))).toEqual([[['annoyed', '', true, 1]], [['indignant', 'formal', true, 1]]]);
+    expect(makePrompt('비웃다')).toContain(SHAPE);
     expect(makePrompt('비웃다')).toContain('말: 비웃다');
     expect(makePrompt('비웃다')).toContain('## 꼴이 닮은 말');
     const q = fillPrompt(parseSet(OWN));
