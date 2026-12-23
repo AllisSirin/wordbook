@@ -83,7 +83,7 @@ export function inflect(word, tag, dbl = false) {
   if (tag === 'ed') return w.endsWith('e') ? w + 'd' : cy ? w.slice(0, -1) + 'ied' : doubles(w) ? w + w.slice(-1) + 'ed' : w + 'ed';
   if (tag === 'ing') return w.endsWith('ie') ? w.slice(0, -2) + 'ying' : /[^aeioy]e$/.test(w) ? w.slice(0, -1) + 'ing' : doubles(w) ? w + w.slice(-1) + 'ing' : w + 'ing';
   if (tag === 'er' || tag === 'est') return w.endsWith('e') ? w + tag.slice(1) : cy ? w.slice(0, -1) + 'i' + tag : doubles(w) ? w + w.slice(-1) + tag : w + tag;
-  if (tag === 'ly') return cy ? w.slice(0, -1) + 'ily' : /[^aeiou]le$/.test(w) ? w.slice(0, -1) + 'y' : w.endsWith('ic') ? w + 'ally' : w.endsWith('ll') ? w + 'y' : w + 'ly';
+  if (tag === 'ly') return cy ? w.slice(0, -1) + 'ily' : /[^aeiou]le$/.test(w) ? w.slice(0, -1) + 'y' : w.endsWith('ue') ? w.slice(0, -1) + 'ly' : w.endsWith('ic') ? w + 'ally' : w.endsWith('ll') ? w + 'y' : w + 'ly';
   return w;
 }
 
@@ -125,44 +125,68 @@ function pickDistractors(card, all, key, n, rng) {
 const isPhrase = (w) => /\s/.test(w.word);
 const SLOT_WORD = (w) => SLOT_GAP.has(w) || SLOT_OWN.test(w) || w === 'oneself';
 
+const NO_FORM = new Set(['daresay', 'beware']);
 const SAME_PAST = new Set('bet bid burst cast cost cut fit hit hurt let put quit rid set shed shut slit split spread thrust upset'.split(' '));
 
 // A word as the blank needs it: its own form from a sentence you read if there is one, else made by rule.
 // An irregular verb in the past is left out rather than guessed (runned).
-function wordIn(w, tag, card) {
+const readForms = (card) => [card.surface, ...sentencePool(card).map((x) => clozeOf(x.text, card).answer)].filter(Boolean).map((x) => x.toLowerCase());
+
+function wordIn(w, tag, card, common) {
   if (!tag) return w;
-  const read = card ? [card.surface, ...sentencePool(card).map((x) => clozeOf(x.text, card).answer)].filter(Boolean).map((x) => x.toLowerCase()) : [];
+  const read = card ? readForms(card) : [];
   const own = read.find((x) => formTag(w, x) === tag);
   if (own) return own;
-  // Saved as it was read ("yelped"): fits only a blank of that same form.
-  const b = baseForms(w).find((x) => formTag(x, w));
+  // Saved as it was read ("yelped"): fits only a blank of that same form. The base must be a word: "shred" is not "shre" + d.
+  const b = common && baseForms(w).find((x) => common.has(x) && formTag(x, w));
   if (b) return formTag(b, w) === tag ? w : null;
   if (tag === 's' && /^(man|woman|child|foot|tooth)$/.test(w)) return irregularOf(w)[0];
-  if (tag === 'ed' && (irregularOf(w).length || SAME_PAST.has(w))) return null;
+  if (NO_FORM.has(w) || (tag === 'ed' && (irregularOf(w).length || SAME_PAST.has(w)))) return null;
+  // Plurals no rule gets right: footman (footmen), stomach (stomachs), nuptials (already plural), uncaring (not a noun).
+  if (tag === 's' && (/man$|s$|ing$/.test(w) || (/[^t]ch$/.test(w) && !(card && normPos(card.pos) === 'v.')))) return null;
   // Already ending so (decreed, bring): it may be that form already, which no rule can tell.
   if (((tag === 'ed' || tag === 'ing' || tag === 'ly') && w.endsWith(tag)) || (card && normPos(card.pos) === 'v.' && /(ed|ing)$/.test(w))) return null;
   // More than one syllable takes "more": supremer, oafisher.
   if ((tag === 'er' || tag === 'est') && (w.replace(/e$/, '').match(/[aeiouy]+/g) || []).length > (w.endsWith('y') ? 2 : 1)) return null;
-  return inflect(w, tag, read.some((x) => x.startsWith(w + w.slice(-1))));
+  const f = inflect(w, tag, read.some((x) => x.startsWith(w + w.slice(-1))));
+  // Not every describing word takes -ly (ironclad, offhand, outermost): only a form found in the word list is used.
+  return tag !== 'ly' || (common && common.has(f)) ? f : null;
+}
+
+// Real words in -ly from the word list, for a blank in -ly when your own words give too few.
+const lyCache = new WeakMap();
+function lyWords(common) {
+  if (!lyCache.has(common)) {
+    const out = [];
+    for (const [w, r] of common) {
+      if (!/^[a-z]{4,}ly$/.test(w)) continue;
+      const stem = w.slice(0, -2);
+      if ([stem, stem.replace(/i$/, 'y'), stem + 'e', w.slice(0, -1) + 'e'].some((x) => x.length >= 4 && common.has(x))) out.push([w, r]);
+    }
+    lyCache.set(common, out);
+  }
+  return lyCache.get(common);
 }
 
 // Only a verb takes -ed and -ing, only a describing word -ly: "proned" or "lording" would give the answer away.
 // An idiom is left out: its first word may not be a verb at all ("shot to hell", "in the clear").
+// A word saved as a noun but read as "thwarted" is a verb as well: the first meaning a dictionary gives is not the only one.
 function fits(w, tag, cardPos) {
   const p = normPos(w.pos);
   if (isPhrase(w)) return !/^(ed|ing|s)$/.test(tag) || p === 'phr. v.' || p === 'v.';
-  if (tag === 'ed' || tag === 'ing') return p === 'v.';
+  const asVerb = () => readForms(w).some((x) => /^(ed|ing)$/.test(formTag(w.word, x) || ''));
+  if (tag === 'ed' || tag === 'ing') return p === 'v.' || asVerb();
   if (tag === 's') return cardPos === 'n.' || cardPos === 'v.' ? p === cardPos : p === 'n.' || p === 'v.';
-  return p === 'adj.';
+  return p === 'adj.' && !asVerb();
 }
 
 // "make oneself scarce" in the past is shown as the blanks are: "made … scarce".
-function phraseIn(card, tag) {
+function phraseIn(card, tag, common) {
   const out = [];
   let head = true;
   for (const w of phraseWords(card.word)) {
     if (SLOT_WORD(w)) { if (out.length && out.at(-1) !== '…') out.push('…'); continue; }
-    const f = head ? wordIn(w, tag) : w;
+    const f = head ? wordIn(w, tag, null, common) : w;
     if (f === null) return null;
     out.push(f);
     head = false;
@@ -173,7 +197,7 @@ function phraseIn(card, tag) {
 
 // The choices of a blank in the form the sentence needs (the sentence says "hesitated", so does every choice),
 // taken from words of the same part of speech and shape first so that the form gives nothing away.
-function clozeOptions(card, all, c, rng) {
+function clozeOptions(card, all, c, rng, common) {
   const phrase = isPhrase(card);
   const tag = phrase ? (c.head ? formTag(...c.head) : null) : formTag(card.word, c.answer);
   const keepCase = /\p{Lu}/u.test(shownWord(card));
@@ -185,8 +209,19 @@ function clozeOptions(card, all, c, rng) {
   const picked = [];
   for (const w of pool) {
     if (picked.length === 3) break;
-    const f = !tag ? (phrase && isPhrase(w) ? phraseIn(w, '') : shownWord(w)) : isPhrase(w) ? phraseIn(w, tag) : wordIn(w.word, tag, w);
+    const f = !tag ? (phrase && isPhrase(w) ? phraseIn(w, '', common) : shownWord(w)) : isPhrase(w) ? phraseIn(w, tag, common) : wordIn(w.word, tag, w, common);
     if (f && !seen.has(normalize(f))) { seen.add(normalize(f)); picked.push(f); }
+  }
+  // Topped up with -ly words about as rare as the answer, so that none stands out as the common one.
+  if (tag === 'ly' && picked.length < 3 && common) {
+    const at = common.get(normalize(answer)) ?? common.size;
+    const near = lyWords(common).filter(([w]) => !seen.has(w)).sort((a, b) => Math.abs(a[1] - at) - Math.abs(b[1] - at)).slice(0, 12);
+    for (const [w] of shuffle(near, rng)) { if (picked.length === 3) break; seen.add(w); picked.push(w); }
+  }
+  // Too few in the blank's form: the saved forms, as before, rather than made-up words.
+  if (picked.length < 3 && !phrase) {
+    const opts = shuffle([card, ...pickDistractors(card, all, 'word', 3, rng)], rng);
+    return { answer: shownWord(card), options: opts.map(shownWord) };
   }
   return { answer, options: shuffle([answer, ...picked], rng) };
 }
@@ -200,7 +235,8 @@ export function availableTypes(card, all) {
   return types;
 }
 
-export function buildQuestion(card, all, type, rng = Math.random) {
+// common: the word list by how common each word is (word to rank), to tell real -ly words from made-up ones.
+export function buildQuestion(card, all, type, rng = Math.random, common = null) {
   const types = availableTypes(card, all);
   const t = types.includes(type) ? type : types[0];
   if (t === 'cloze') {
@@ -208,7 +244,7 @@ export function buildQuestion(card, all, type, rng = Math.random) {
     const fresh = pool.filter((x) => x.text !== card.lastSent);
     const pick = (fresh.length ? fresh : pool)[Math.floor(rng() * (fresh.length || pool.length))];
     const c = clozeOf(pick.text, card);
-    const { answer, options } = clozeOptions(card, all, c, rng);
+    const { answer, options } = clozeOptions(card, all, c, rng, common);
     return { type: t, prompt: c.text, hint: card.meaning, answer, accept: [card.word, c.answer, answer], options, sentence: pick.text, src: pick.src };
   }
   if (t === 'def2word') {

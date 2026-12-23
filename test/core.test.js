@@ -189,11 +189,45 @@ describe('blank choices in the form of the sentence', () => {
     expect(q.answer).toBe('made … scarce');
     expect(q.options.sort()).toEqual(['asked after', 'capped off', 'carved up', 'made … scarce']);
   });
+  const common = new Map(['viciously', 'vicious', 'gently', 'gentle', 'briskly', 'brisk', 'sternly', 'stern', 'grim', 'grimly', 'yelp', 'shred'].map((w, i) => [w, 20000 + i]));
+  const adj = (id, word, extra = {}) => ({ ...v(id, word), pos: 'adj.', ...extra });
+  test('a -ly blank takes only real -ly words: read ones first, then the word list', () => {
+    const c = adj('c', 'grim', { surface: 'grimly', sentence: 'He smiled grimly.' });
+    const all = [c, adj('1', 'ironclad'), adj('2', 'offhand'), adj('3', 'crude', { surface: 'crudely', sentence: 'It was crudely made.' }), adj('4', 'vicious')];
+    const q = buildQuestion(c, all, 'cloze', () => 0.5, common);
+    expect(q.answer).toBe('grimly');
+    expect(q.options).toContain('crudely');
+    expect(q.options).toContain('viciously');
+    expect(q.options).not.toContain('ironcladly');
+    expect(q.options).not.toContain('offhandly');
+    expect(q.options.length).toBe(4);
+    expect(q.options.every((o) => o.endsWith('ly'))).toBe(true);
+  });
+  test('too few real forms: the saved forms, not made-up ones', () => {
+    const c = adj('c', 'grim', { surface: 'grimly', sentence: 'He smiled grimly.' });
+    const all = [c, adj('1', 'ironclad'), adj('2', 'offhand'), adj('3', 'outermost')];
+    const q = buildQuestion(c, all, 'cloze', () => 0.5, null);
+    expect(q.answer).toBe('grim');
+    expect(q.options.sort()).toEqual(['grim', 'ironclad', 'offhand', 'outermost']);
+    expect(isCorrect(q, 'grimly')).toBe(true);
+  });
+  test('a word saved as a noun but read as a verb is a past tense choice; shred is not a past', () => {
+    const all = [card, { ...v('1', 'thwart'), pos: 'n.', sentence: 'They thwarted him.' }, { ...v('2', 'growl'), pos: 'n.' }, v('3', 'shred'), v('4', 'yelped'), v('5', 'stop'), v('6', 'daresay')];
+    const q = buildQuestion(card, all, 'cloze', () => 0.5, common);
+    expect(q.options.sort()).toEqual(['hesitated', 'stopped', 'thwarted', 'yelped']);
+  });
+  test('a plural blank leaves out plurals no rule gets right', () => {
+    const n = (id, word) => ({ ...v(id, word), pos: 'n.' });
+    const c = { ...n('c', 'peasant'), sentence: 'The peasants fled.' };
+    const all = [c, n('1', 'footman'), n('2', 'stomach'), n('3', 'nuptials'), n('4', 'uncaring'), n('5', 'bard'), n('6', 'crevice'), n('7', 'church'), n('8', 'minstrel')];
+    const q = buildQuestion(c, all, 'cloze', () => 0.5, common);
+    expect(q.options.sort()).toEqual(['bards', 'crevices', 'minstrels', 'peasants']);
+  });
   test('forms by rule', () => {
     expect(['stop', 'carry', 'bake', 'glower'].map((w) => inflect(w, 'ed'))).toEqual(['stopped', 'carried', 'baked', 'glowered']);
     expect(['lie', 'bake', 'see', 'run'].map((w) => inflect(w, 'ing'))).toEqual(['lying', 'baking', 'seeing', 'running']);
     expect(['box', 'city', 'day'].map((w) => inflect(w, 's'))).toEqual(['boxes', 'cities', 'days']);
-    expect(['happy', 'gentle', 'basic', 'grim'].map((w) => inflect(w, 'ly'))).toEqual(['happily', 'gently', 'basically', 'grimly']);
+    expect(['happy', 'gentle', 'basic', 'grim', 'due', 'true'].map((w) => inflect(w, 'ly'))).toEqual(['happily', 'gently', 'basically', 'grimly', 'duly', 'truly']);
     expect([formTag('run', 'ran'), formTag('abet', 'abetted'), formTag('child', 'children'), formTag('run', 'run'), formTag('fuzzy', 'fuzz')]).toEqual(['ed', 'ed', 's', '', null]);
   });
 });

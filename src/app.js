@@ -3501,6 +3501,7 @@ async function nextCard() {
     await Promise.race([prefetchExamples(s.queue[0]), new Promise((r) => setTimeout(r, 300))]);
     for (const id of s.queue.slice(1, 4)) prefetchExamples(id);
   }
+  const common = s.mode === 'sent' ? null : await freqRanks();
   if (state.session !== s) return;
   const words = await view('words');
   s.all = words;
@@ -3508,7 +3509,7 @@ async function nextCard() {
   if (!card) { s.queue.shift(); return nextCard(); }
   if (s.mode === 'sent') return sentCard(card);
   if (card.lang === 'en') warmRec(card.word);
-  const q = buildQuestion(card, words, pickType(card, words));
+  const q = buildQuestion(card, words, pickType(card, words), Math.random, common);
   if (q.sentence && card.lastSent !== q.sentence) { card.lastSent = q.sentence; store.backend.put('words', card).catch(() => {}); }
   s.cur = { card, q };
   $('r-progress').textContent = `${s.done + 1} / ${s.total}`;
