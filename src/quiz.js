@@ -103,7 +103,12 @@ export function sentencePool(card) {
   const own = [...(card.sentences || []).map((s) => s.text), card.sentence].filter(Boolean).map((text) => ({ text, src: 'own' }));
   const more = (card.examples || []).map((x) => (typeof x === 'string' ? { text: x, src: 'dict' } : x));
   const seen = new Set();
-  return [...own, ...more].filter((x) => x.text && !seen.has(x.text) && seen.add(x.text) && clozeOf(x.text, card));
+  // A sentence with "grimly" is not asked for "grim": the blank would want another word than the one saved.
+  return [...own, ...more].filter((x) => {
+    if (!x.text || seen.has(x.text) || !seen.add(x.text)) return false;
+    const c = clozeOf(x.text, card);
+    return c && (/\s/.test(card.word) || formTag(card.word, c.answer) !== 'ly');
+  });
 }
 
 function shuffle(arr, rng) {

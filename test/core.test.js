@@ -191,25 +191,14 @@ describe('blank choices in the form of the sentence', () => {
   });
   const common = new Map(['viciously', 'vicious', 'gently', 'gentle', 'briskly', 'brisk', 'sternly', 'stern', 'grim', 'grimly', 'yelp', 'shred'].map((w, i) => [w, 20000 + i]));
   const adj = (id, word, extra = {}) => ({ ...v(id, word), pos: 'adj.', ...extra });
-  test('a -ly blank takes only real -ly words: read ones first, then the word list', () => {
-    const c = adj('c', 'grim', { surface: 'grimly', sentence: 'He smiled grimly.' });
-    const all = [c, adj('1', 'ironclad'), adj('2', 'offhand'), adj('3', 'crude', { surface: 'crudely', sentence: 'It was crudely made.' }), adj('4', 'vicious')];
+  test('grim read as "grimly" is not asked as a blank: the answer is the word saved', () => {
+    const c = adj('c', 'grim', { surface: 'grimly', sentence: '“Right,” Rachel said grimly.', examples: ['The news was grim for everyone there.'] });
+    const all = [c, adj('1', 'drab'), adj('2', 'vicious'), adj('3', 'crude'), adj('4', 'mulish')];
+    expect(sentencePool(c).map((x) => x.text)).toEqual(['The news was grim for everyone there.']);
     const q = buildQuestion(c, all, 'cloze', () => 0.5, common);
-    expect(q.answer).toBe('grimly');
-    expect(q.options).toContain('crudely');
-    expect(q.options).toContain('viciously');
-    expect(q.options).not.toContain('ironcladly');
-    expect(q.options).not.toContain('offhandly');
-    expect(q.options.length).toBe(4);
-    expect(q.options.every((o) => o.endsWith('ly'))).toBe(true);
-  });
-  test('too few real forms: the saved forms, not made-up ones', () => {
-    const c = adj('c', 'grim', { surface: 'grimly', sentence: 'He smiled grimly.' });
-    const all = [c, adj('1', 'ironclad'), adj('2', 'offhand'), adj('3', 'outermost')];
-    const q = buildQuestion(c, all, 'cloze', () => 0.5, null);
     expect(q.answer).toBe('grim');
-    expect(q.options.sort()).toEqual(['grim', 'ironclad', 'offhand', 'outermost']);
-    expect(isCorrect(q, 'grimly')).toBe(true);
+    expect(q.prompt).toBe('The news was _____ for everyone there.');
+    expect(availableTypes({ ...c, examples: [] }, all)).not.toContain('cloze');
   });
   test('a word saved as a noun but read as a verb is a past tense choice; shred is not a past', () => {
     const all = [card, { ...v('1', 'thwart'), pos: 'n.', sentence: 'They thwarted him.' }, { ...v('2', 'growl'), pos: 'n.' }, v('3', 'shred'), v('4', 'yelped'), v('5', 'stop'), v('6', 'daresay')];
