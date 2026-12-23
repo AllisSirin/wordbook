@@ -221,6 +221,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .w.pend { text-decoration: underline dashed var(--pendl); text-underline-offset: 3px; }
 /* A saved sentence is a line under it, so the saved words inside it keep their own color. */
 .w.sent, .g.sent, .gp.sent, .w.foc, .g.foc, .gp.foc, .w.ins, .g.ins { box-shadow: inset 0 -2px 0 var(--sentl); }
+.g.hq.sent, .g.hq.foc, .g.hq.ins { box-shadow: none; }
+.g.hq.sent > :not(.q), .g.hq.foc > :not(.q), .g.hq.ins > :not(.q) { box-shadow: inset 0 -2px 0 var(--sentl); }
 .w.sent, .w.pend.sent { border-radius: 0; }
 .w.topic, .g.topic, .gp.topic { background: var(--topc); }
 .w.foc, .g.foc, .gp.foc { background: var(--focc); }

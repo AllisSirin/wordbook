@@ -819,12 +819,27 @@ function tailKind(tokens, hits, i) {
   const b = hits.get(n) || [];
   return bestKind(a.filter((x) => x.kind !== 'foc' && !b.some((y) => y.id === x.id)).map((x) => x.kind));
 }
+// Quotation marks are left out of the sentence line, so a line under a quote ends at its last word or period.
+const QUOTES = /["“”„‟«»]+/g;
+const HAS_QUOTE = /["“”„‟«»]/;
+const quoted = (t, cls) => {
+  let out = '', at = 0;
+  for (const m of t.matchAll(QUOTES)) {
+    if (m.index > at) out += `<span class="${cls}">${esc(t.slice(at, m.index))}</span>`;
+    out += `<span class="q">${esc(m[0])}</span>`;
+    at = m.index + m[0].length;
+  }
+  return at < t.length ? out + `<span class="${cls}">${esc(t.slice(at))}</span>` : out;
+};
 function gapHtml(tokens, hits, i) {
   const t = tokens[i].text;
   const m = TAIL.exec(t);
   const tk = m ? tailKind(tokens, hits, i) : '';
-  const head = m ? `<span class="gp${KCLS[tk] || ''}">${esc(m[0])}</span>` : '';
-  return `<span class="g${kcls(gapKind(tokens, hits, i), gapIns(tokens, hits, i))}" data-t="${i}">${head}${esc(m ? t.slice(m[0].length) : t)}</span>`;
+  const gp = `gp${KCLS[tk] || ''}`;
+  const rest = m ? t.slice(m[0].length) : t;
+  const cls = kcls(gapKind(tokens, hits, i), gapIns(tokens, hits, i));
+  if (!HAS_QUOTE.test(t)) return `<span class="g${cls}" data-t="${i}">${m ? `<span class="${gp}">${esc(m[0])}</span>` : ''}${esc(rest)}</span>`;
+  return `<span class="g hq${cls}" data-t="${i}">${m ? quoted(m[0], gp) : ''}${quoted(rest, 'gt')}</span>`;
 }
 
 function renderReader() {
@@ -885,8 +900,9 @@ function refreshKnown() {
     if (tk.type === 'word') return;
     const el = state.gs[g++];
     paint(el, gapKind(tokens, hits, i), gapIns(tokens, hits, i));
-    const gp = el && el.querySelector('.gp');
-    if (gp) paint(gp, tailKind(tokens, hits, i));
+    if (!el) return;
+    const gps = el.getElementsByClassName('gp');
+    if (gps.length) { const kind = tailKind(tokens, hits, i); for (const gp of gps) paint(gp, kind); }
   });
 }
 
