@@ -223,6 +223,18 @@ describe('blank choices in the form of the sentence', () => {
     const q = buildQuestion(c, all, 'cloze', () => 0.5, common);
     expect(q.options.sort()).toEqual(['bards', 'crevices', 'minstrels', 'peasants']);
   });
+  test('an -ly word saved on purpose is its own word: -ly choices, saved -ly words first', () => {
+    const lyCommon = new Map([...common, ['crude', 1], ['crudely', 2], ['easterly', 5], ['east', 6]]);
+    const grimly = { ...v('ly', 'grimly'), pos: 'adv.', sentence: 'He smiled grimly.' };
+    const all = [grimly, adj('g', 'grim'), adj('1', 'crude'), { ...v('2', 'haphazardly'), pos: 'adv.' }, adj('3', 'drab'), adj('4', 'vicious')];
+    const q = buildQuestion(grimly, all, 'cloze', () => 0.5, lyCommon);
+    expect(q.answer).toBe('grimly');
+    expect(q.options.sort()).toEqual(['crudely', 'grimly', 'haphazardly', 'viciously']);
+    const typing = buildQuestion(all[1], all, 'typing');
+    expect(isCorrect(typing, 'grimly')).toBe(false);
+    expect(savedOther(all[1], all, 'grimly').id).toBe('ly');
+    expect(savedOther(grimly, all, 'grim').id).toBe('g');
+  });
   test('forms by rule', () => {
     expect(['stop', 'carry', 'bake', 'glower'].map((w) => inflect(w, 'ed'))).toEqual(['stopped', 'carried', 'baked', 'glowered']);
     expect(['lie', 'bake', 'see', 'run'].map((w) => inflect(w, 'ing'))).toEqual(['lying', 'baking', 'seeing', 'running']);

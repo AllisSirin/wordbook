@@ -132,8 +132,12 @@ const SAME_PAST = new Set('bet bid burst cast cost cut fit hit hurt let put quit
 // An irregular verb in the past is left out rather than guessed (runned).
 const readForms = (card) => [card.surface, ...sentencePool(card).map((x) => clozeOf(x.text, card).answer)].filter(Boolean).map((x) => x.toLowerCase());
 
+// A word saved in -ly on purpose (grimly): its own word, and itself an -ly choice.
+const lyBase = (w, common, pos = '') => /ly$/.test(w) && (normPos(pos) === 'adv.' || (!!common && [w.slice(0, -2), w.slice(0, -3) + 'y', w.slice(0, -1) + 'e', w.slice(0, -2) + 'e'].some((x) => x.length >= 3 && common.has(x) && inflect(x, 'ly') === w)));
+
 function wordIn(w, tag, card, common) {
   if (!tag) return w;
+  if (tag === 'ly' && lyBase(w, common, card && card.pos)) return w;
   const read = card ? readForms(card) : [];
   const own = read.find((x) => formTag(w, x) === tag);
   if (own) return own;
@@ -159,7 +163,7 @@ function lyWords(common) {
   if (!lyCache.has(common)) {
     const out = [];
     for (const [w, r] of common) {
-      if (!/^[a-z]{4,}ly$/.test(w)) continue;
+      if (!/^[a-z]{4,}ly$/.test(w) || /(east|west|north|south|fath|moth|sist|broth|eld|ord)erly$/.test(w)) continue;
       const stem = w.slice(0, -2);
       if ([stem, stem.replace(/i$/, 'y'), stem + 'e', w.slice(0, -1) + 'e'].some((x) => x.length >= 4 && common.has(x))) out.push([w, r]);
     }
@@ -177,7 +181,7 @@ function fits(w, tag, cardPos) {
   const asVerb = () => readForms(w).some((x) => /^(ed|ing)$/.test(formTag(w.word, x) || ''));
   if (tag === 'ed' || tag === 'ing') return p === 'v.' || asVerb();
   if (tag === 's') return cardPos === 'n.' || cardPos === 'v.' ? p === cardPos : p === 'n.' || p === 'v.';
-  return p === 'adj.' && !asVerb();
+  return (p === 'adj.' && !asVerb()) || (tag === 'ly' && /ly$/.test(w.word) && p !== 'n.' && p !== 'v.');
 }
 
 // "make oneself scarce" in the past is shown as the blanks are: "made … scarce".
@@ -199,7 +203,7 @@ function phraseIn(card, tag, common) {
 // taken from words of the same part of speech and shape first so that the form gives nothing away.
 function clozeOptions(card, all, c, rng, common) {
   const phrase = isPhrase(card);
-  const tag = phrase ? (c.head ? formTag(...c.head) : null) : formTag(card.word, c.answer);
+  const tag = phrase ? (c.head ? formTag(...c.head) : null) : lyBase(card.word, common, card.pos) && normalize(c.answer) === card.word ? 'ly' : formTag(card.word, c.answer);
   const keepCase = /\p{Lu}/u.test(shownWord(card));
   const answer = phrase && c.fill ? (keepCase ? c.fill : c.fill.toLowerCase()) : tag ? (keepCase ? c.answer : c.answer.toLowerCase()) : shownWord(card);
   const pos = normPos(card.pos);
@@ -263,9 +267,14 @@ export function savedOther(card, all, given) {
   const g = normalize(given);
   if (!g) return null;
   const forms = new Set([g, ...(card.lang === 'en' ? candidates(g) : [])]);
+  const exactly = (w) => [w.word, w.surface].some((x) => x && normalize(x) === g);
   const same = (w) => [w.word, w.surface].some((x) => x && forms.has(normalize(x)));
+  const other = (w) => w.id !== card.id && w.lang === card.lang && w.kind !== 'sent' && w.word;
+  // "grimly" typed for grim is grimly if you saved it as a word of its own.
+  const own = !exactly(card) && all.find((w) => other(w) && exactly(w));
+  if (own) return own;
   if (same(card)) return null;
-  return all.find((w) => w.id !== card.id && w.lang === card.lang && w.kind !== 'sent' && w.word && same(w)) || null;
+  return all.find((w) => other(w) && same(w)) || null;
 }
 
 // The first letters of every word, one more each time it is asked for: "g _ _ _ _ _", then "g l _ _ _ _".
