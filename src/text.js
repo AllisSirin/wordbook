@@ -118,6 +118,9 @@ export function wordCounts(text) {
 // the more likely it is known. rank(word) is its place in a list of English words by frequency (Infinity when it is not
 // in it); the `hide` most common are left out and the rest come rarest first. A word with a capital everywhere except
 // at the start of a sentence is listed apart as a name.
+// The frequency list has no "hadn't", so it counts as "had".
+const NOT_HEAD = { "can't": 'can', "won't": 'will', "shan't": 'shall', "ain't": 'am' };
+const notHead = (k) => NOT_HEAD[k] || (k.endsWith("n't") ? k.slice(0, -3) : '');
 export function unknownWords(text, { rank, skip = () => false, hide = 10000, max = 60 }) {
   const seen = new Map();
   let starts = true;
@@ -133,8 +136,9 @@ export function unknownWords(text, { rank, skip = () => false, hide = 10000, max
   }
   const words = [], names = [];
   for (const [k, e] of seen) {
-    if (k.length < 3 || skip(k)) continue;
-    const r = rank(k);
+    const head = notHead(k);
+    if (k.length < 3 || skip(k) || (head && skip(head))) continue;
+    const r = head ? Math.min(rank(k), rank(head)) : rank(k);
     if (r < hide) continue;
     (e.low === 0 && e.cap > 0 ? names : words).push({ word: k, n: e.n, r });
   }

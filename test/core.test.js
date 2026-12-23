@@ -2247,6 +2247,16 @@ describe('unknown words of a text', () => {
     const { words } = unknownWords('An ox saw the shingle.', { rank, hide: 0, skip: (w) => w === 'shingle' });
     expect(words.map((x) => x.word)).toEqual(['saw', 'the']);
   });
+  test("a word with n't is as common as the word before it", () => {
+    const r = { had: 30, can: 40, will: 45, is: 5, need: 900, stay: 600 };
+    const rk = (w) => r[w] ?? Infinity;
+    const { words } = unknownWords("He hadn't, can't, won't, isn’t, needn't stay. Oughtn't.", { rank: rk, hide: 100 });
+    expect(words.map((x) => x.word)).toEqual(["oughtn't", "needn't", 'stay']);
+  });
+  test("a word with n't is skipped when the word before it is", () => {
+    const { words } = unknownWords("They hadn't left.", { rank: () => Infinity, hide: 0, skip: (w) => w === 'had' });
+    expect(words.map((x) => x.word)).toEqual(['left', 'they']);
+  });
 });
 describe('an answer that did not reach its end', () => {
   const enc = new TextEncoder();
