@@ -19,6 +19,7 @@ import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool, savedOther, hintOf, hintMore, normalize } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
+import { parseSet, setText, fillSet, findIn, lacking, allWords, makePrompt, fillPrompt } from './nuance.js';
 import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1801,6 +1802,157 @@ async function gotoSaved(id) {
   li.classList.add('hl');
   setTimeout(() => li.classList.remove('hl'), 1600);
 }
+
+/* ---------- similar word sets ---------- */
+// A set is studied on its own page in the Words tab: its rows of words, and one word at a time in the sheet.
+let setPage = { at: 'list', id: '' };
+const setChip = (w) => `<button type="button" class="chip" data-sw="${esc(w.w)}">${esc(w.w)}${w.tag ? `<small>${esc(w.tag)}</small>` : ''}</button>`;
+function showSets(on) {
+  $('w-main').hidden = on;
+  $('sets-view').hidden = !on;
+  closeSheet();
+  window.scrollTo(0, 0);
+  if (on) paintSets(); else renderWords();
+}
+function goSets(at, id = '') { setPage = { at, id }; closeSheet(); window.scrollTo(0, 0); paintSets(); }
+async function paintSets() {
+  const box = $('sets-view');
+  const sets = await store.sets();
+  const cur = sets.find((x) => x.id === setPage.id) || null;
+  if (setPage.at === 'edit') return paintSetEdit(box, cur);
+  if (setPage.at === 'set' && cur) return paintSet(box, cur);
+  setPage = { at: 'list', id: '' };
+  box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back to words', 'data-sback')}<h1>Similar words</h1><button type="button" class="primary" data-snew>${ic('plus')}<span>New set</span></button></div>
+    <ul class="list">${sets.length ? sets.map((x) => { const n = allWords(x).length; return `<li data-sid="${esc(x.id)}"><div class="grow" data-sopen><div class="t">${esc(x.name || 'Untitled')}</div><div class="s">${n} ${n === 1 ? 'word' : 'words'}</div></div></li>`; }).join('') : '<li class="muted">Nothing here yet.</li>'}</ul>`;
+}
+function paintSet(box, set) {
+  const n = lacking(set);
+  const rowHtml = (r) => `${r.name ? `<div class="sgrp">${esc(r.name)}</div>` : ''}<div class="srow">${r.words.map(setChip).join('')}</div>`;
+  const main = set.rows.filter((r) => !r.look), look = set.rows.filter((r) => r.look);
+  const miss = [n.ex ? `${n.ex} without an example` : '', n.cf ? `${n.cf} without words to tell apart` : ''].filter(Boolean).join(', ');
+  box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back to sets', 'data-sback')}<h1>${esc(set.name || 'Untitled')}</h1>${iconBtn('edit', 'Edit', 'data-sedit')}</div>
+    <p class="muted">${n.words} ${n.words === 1 ? 'word' : 'words'}</p>
+    ${miss ? `<div class="notes"><div class="catman"><span>${esc(miss)}.</span><button type="button" data-sedit>Fill in</button></div></div>` : ''}
+    ${set.scale ? '<div class="sscale"><span>Light</span><span>Strong</span></div>' : ''}
+    ${main.map(rowHtml).join('')}
+    ${look.length ? `<div class="saside">${look.map(rowHtml).join('')}</div>` : ''}`;
+}
+function openSetWord(set, term) {
+  const w = findIn(set, term);
+  if (!w) return;
+  const sayBtn = (t) => (canSpeak() ? iconBtn('speaker', 'Listen', `data-sayw="${esc(t)}"`, 'sm') : '');
+  openSheet(`<div class="row between"><b class="sword">${esc(w.w)}${w.tag ? ` <span class="muted">${esc(w.tag)}</span>` : ''}</b><span class="hbtns">${sayBtn(w.w.split(' / ')[0])}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+    ${w.m ? `<p>${esc(w.m)}</p>` : ''}
+    ${w.ex ? `<p class="sex">${esc(w.ex)} ${sayBtn(w.ex)}</p>` : ''}
+    ${(w.cf || []).length ? `<div class="fl">Easy to mix up</div><ul class="scf">${w.cf.map((c) => `<li>${findIn(set, c.w) ? `<button type="button" class="chip" data-sw="${esc(c.w)}">${esc(c.w)}</button>` : `<b>${esc(c.w)}</b>`}<span>${esc(c.d)}</span></li>`).join('')}</ul>` : ''}
+    <div class="tools">${toolBtn('search', 'Look up', `data-slook="${esc(w.w.split(' / ')[0])}"`)}</div>`);
+  $('sheet-body').querySelectorAll('[data-sw]').forEach((b) => (b.onclick = () => openSetWord(set, b.dataset.sw)));
+  $('sheet-body').querySelector('[data-slook]').onclick = (e) => openSimilar(e.currentTarget.dataset.slook);
+}
+function paintSetEdit(box, set) {
+  box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back', 'data-sback')}<h1>${set ? 'Edit set' : 'New set'}</h1>${set ? iconBtn('trash', 'Delete', 'data-sdel', 'danger') : ''}</div>
+    <label class="fld">Name<input id="st-name" autocomplete="off" placeholder="e.g. 비웃다 or scoff"></label>
+    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${toolBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) ? '' : 'primary')}</div>
+    <div id="st-out" class="sent" hidden></div>
+    <div id="st-paste" hidden><textarea id="st-pt" rows="5" placeholder="Paste the answer here"></textarea><div class="row"><button type="button" id="st-use">${ic('check')}<span>Use answer</span></button></div></div>
+    <label class="fld">List<textarea id="st-text" rows="14" spellcheck="false" placeholder="word: meaning"></textarea></label>
+    <p id="st-read" class="muted"></p>
+    <details id="st-left" class="pvw" hidden><summary></summary><pre></pre></details>
+    <div class="actions"><button type="button" class="primary" id="st-save">${ic('check')}<span>Save</span></button><button type="button" id="st-cancel">Cancel</button></div>`;
+  let scale = !!(set && set.scale);
+  $('st-name').value = set ? set.name || '' : '';
+  $('st-text').value = set ? setText(set) : '';
+  const read = () => parseSet($('st-text').value);
+  const paintRead = () => {
+    const r = read();
+    const n = lacking(r);
+    $('st-read').textContent = n.words ? `${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}, ${n.words} ${n.words === 1 ? 'word' : 'words'}${n.ex ? ` · ${n.ex} without an example` : ''}${n.cf ? ` · ${n.cf} without words to tell apart` : ''}.` : '';
+    const lb = $('st-left');
+    lb.hidden = !r.left.length;
+    lb.querySelector('summary').textContent = `${r.left.length} ${r.left.length === 1 ? 'line' : 'lines'} not read`;
+    lb.querySelector('pre').textContent = r.left.join('\n');
+  };
+  // With words in the list the AI fills in what is missing; with none it makes the list from the name.
+  const question = () => {
+    const r = read();
+    if (allWords(r).length) return fillPrompt(r);
+    const name = $('st-name').value.trim();
+    if (!name) { toast('Write a name first.'); $('st-name').focus(); return ''; }
+    return makePrompt(name);
+  };
+  const useAnswer = (t) => {
+    const ans = parseSet(unfence(t));
+    const cur = read();
+    if (!allWords(ans).length) { toast('No words found in the answer.'); return false; }
+    if (allWords(cur).length) {
+      const f = fillSet(cur, ans);
+      $('st-text').value = setText(f.set);
+      toast(f.filled ? `Filled in ${f.filled} ${f.filled === 1 ? 'part' : 'parts'}. Save to keep them.` : 'The answer had nothing to add.');
+    } else {
+      $('st-text').value = setText(ans);
+      scale = true;
+      if (!$('st-name').value.trim()) $('st-name').value = ans.rows[0].words[0].w;
+      toast('Save to keep the list.');
+    }
+    paintRead();
+    return true;
+  };
+  $('st-text').oninput = paintRead;
+  $('st-copy').onclick = async () => {
+    const q = question();
+    if (!q) return;
+    $('st-paste').hidden = false;
+    try { await navigator.clipboard.writeText(forPaste(q)); toast('Copied. Ask any AI and paste its answer here.'); }
+    catch { $('st-pt').value = forPaste(q); $('st-pt').select(); toast('Could not copy. Copy the question from the box.'); }
+  };
+  $('st-use').onclick = () => { if ($('st-pt').value.trim() && useAnswer($('st-pt').value)) { $('st-pt').value = ''; $('st-paste').hidden = true; } };
+  if ($('st-ask')) $('st-ask').onclick = async () => {
+    const q = question();
+    if (!q) return;
+    if (!navigator.onLine) return toast('You are offline. Copy the question and ask later.');
+    const out = $('st-out');
+    $('st-ask').disabled = true;
+    const t = await streamInto(out, q);
+    $('st-ask').disabled = false;
+    if (!t.trim()) {
+      if (out.partial) { $('st-paste').hidden = false; $('st-pt').value = out.partial; }
+      return;
+    }
+    const cut = out.cut;
+    if (useAnswer(t)) { out.hidden = !cut; out.innerHTML = cut ? '<p class="muted">The AI stopped before the end of this answer.</p>' : ''; }
+  };
+  $('st-save').onclick = async () => {
+    const r = read();
+    if (!allWords(r).length) return toast('Write each word as "word: meaning".');
+    const saved = await store.saveSet({ ...(set || {}), name: $('st-name').value.trim() || r.rows[0].words[0].w, rows: r.rows, scale });
+    toast('Saved.');
+    goSets('set', saved.id);
+  };
+  $('st-cancel').onclick = () => goSets(set ? 'set' : 'list', set ? set.id : '');
+  paintRead();
+}
+$('w-sets-open').onclick = () => { setPage = { at: 'list', id: '' }; showSets(true); };
+$('sets-view').addEventListener('click', async (e) => {
+  const t = e.target;
+  if (t.closest('[data-sback]')) {
+    if (setPage.at === 'list') return showSets(false);
+    if (setPage.at === 'edit' && setPage.id) return goSets('set', setPage.id);
+    return goSets('list');
+  }
+  if (t.closest('[data-snew]')) return goSets('edit');
+  const open = t.closest('[data-sopen]');
+  if (open) return goSets('set', open.closest('li').dataset.sid);
+  const set = (await store.sets()).find((x) => x.id === setPage.id);
+  if (!set) return;
+  if (t.closest('[data-sedit]')) return goSets('edit', set.id);
+  const sw = t.closest('[data-sw]');
+  if (sw) return openSetWord(set, sw.dataset.sw);
+  if (t.closest('[data-sdel]') && confirm('Delete this set?')) {
+    await store.deleteSet(set.id);
+    goSets('list');
+    toast('Set deleted.', { label: 'Undo', run: async () => { await store.restoreSet(set); goSets('set', set.id); } });
+  }
+});
 
 // The topic fields of the edit window, offered wherever a topic is saved.
 const typeOptions = () => ['', ...REF_TYPES].map((t) => `<option value="${t}">${t || 'No type'}</option>`).join('');

@@ -374,8 +374,8 @@ describe('store', () => {
     await s.logReview(Date.now());
     const json = await s.exportJson();
     const s2 = mk();
-    expect(await s2.importJson(json)).toEqual({ added: 1, skipped: 0, texts: 1 });
-    expect(await s2.importJson(json)).toEqual({ added: 0, skipped: 1, texts: 0 });
+    expect(await s2.importJson(json)).toEqual({ added: 1, skipped: 0, texts: 1, sets: 0 });
+    expect(await s2.importJson(json)).toEqual({ added: 0, skipped: 1, texts: 0, sets: 0 });
     expect((await s2.texts()).length).toBe(1);
     await expect(s2.importJson('{"x":1}')).rejects.toThrow();
   });
@@ -1536,7 +1536,7 @@ describe('review fixes: data kept through sync and restore', () => {
       { id: 'fresh', title: 'F', body: 'f', updatedAt: 500 },
     ] });
     const r = await s.importJson(file);
-    expect(r).toEqual({ added: 1, skipped: 1, texts: 1 });
+    expect(r).toEqual({ added: 1, skipped: 1, texts: 1, sets: 0 });
     const w = (await s.words())[0];
     expect(w.meaning).toBe('');
     expect(w.stats).toEqual({ right: 0, wrong: 0 });

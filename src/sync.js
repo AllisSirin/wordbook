@@ -20,6 +20,7 @@ export function normalize(doc) {
     pos: doc.pos || {},
     tomb: doc.tomb || {},
     dupok: [...new Set(doc.dupok || [])].sort(),
+    sets: [...(doc.sets || [])].sort((a, b) => (a.id < b.id ? -1 : 1)),
   };
 }
 
@@ -96,6 +97,12 @@ export function mergeDocs(a, b, now = Date.now()) {
   }
   for (const [k, w] of [...words]) if ((tomb['w:' + k] || 0) >= ts(w)) words.delete(k);
   for (const [k, t] of [...texts]) if ((tomb['t:' + k] || 0) >= ts(t)) texts.delete(k);
+  const sets = new Map();
+  for (const x of [...a.sets, ...b.sets]) {
+    const mine = sets.get(x.id);
+    if (!mine || ts(x) > ts(mine) || (ts(x) === ts(mine) && stable(x) > stable(mine))) sets.set(x.id, x);
+  }
+  for (const [k, x] of [...sets]) if ((tomb['s:' + k] || 0) >= ts(x)) sets.delete(k);
 
   const log = { ...a.log };
   for (const [k, v] of Object.entries(b.log)) log[k] = Math.max(log[k] || 0, v);
@@ -110,7 +117,7 @@ export function mergeDocs(a, b, now = Date.now()) {
   }
   for (const k of Object.keys(pos)) if (!texts.has(k)) delete pos[k];
 
-  return normalize({ words: [...words.values()], texts: [...texts.values()], log, pos, tomb, dupok: [...a.dupok, ...b.dupok] });
+  return normalize({ words: [...words.values()], texts: [...texts.values()], log, pos, tomb, dupok: [...a.dupok, ...b.dupok], sets: [...sets.values()] });
 }
 
 export class SyncError extends Error {

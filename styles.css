@@ -317,9 +317,23 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 
 /* ---------- words tab ---------- */
 /* search on its own line, then the filters share the next line at their natural width */
-#tab-words > .row { flex-wrap: wrap; margin-bottom: 8px; }
-#tab-words > .row input { flex: 1 1 100%; }
-#tab-words > .row select { flex: 1 1 auto; min-width: 0; }
+#w-main > .row { flex-wrap: wrap; margin-bottom: 8px; }
+#w-main > .row input { flex: 1 1 100%; }
+#w-main > .row select { flex: 1 1 auto; min-width: 0; }
+.wtop, #sets-view .stop { margin: 8px 0 12px; }
+#sets-view .list [data-sopen] { cursor: pointer; }
+#sets-view .fld textarea { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+#sets-view .fld + .fld, #sets-view .tools + .fld, #st-paste + .fld { margin-top: 12px; }
+#st-read { margin: 6px 0 0; }
+.sgrp { margin: 14px 0 6px; font-size: calc(14px * var(--uz)); font-weight: 600; }
+.srow { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip small { margin-left: 4px; font-size: calc(11px * var(--uz)); color: var(--muted); }
+.sscale { display: flex; justify-content: space-between; margin-top: 4px; font-size: calc(12px * var(--uz)); color: var(--muted); }
+.saside { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
+.sword { font-size: calc(20px * var(--uz)); }
+.sex { padding-left: 10px; border-left: 3px solid var(--line); }
+.scf { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.scf li { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; }
 #w-count-row { flex-wrap: nowrap; }
 #w-count-row p { margin: 0; }
 /* while choosing, a row is one switch: its own buttons and links are put away */

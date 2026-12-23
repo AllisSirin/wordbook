@@ -32,6 +32,7 @@
 <link rel="modulepreload" href="src/sentrev.js">
 <link rel="modulepreload" href="src/ipa.js">
 <link rel="modulepreload" href="src/sounds.js">
+<link rel="modulepreload" href="src/nuance.js">
 </head>
 <body>
 <div id="offline-bar" class="offbar" role="status" hidden>Offline. Saved words and words you looked up before still open.</div>
@@ -84,7 +85,8 @@
   </section>
 
   <section id="tab-words" class="tab" hidden>
-    <h1>Words</h1>
+    <div id="w-main">
+    <div class="bar wtop"><h1>Words</h1><button type="button" id="w-sets-open"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/></svg><span>Similar words</span></button></div>
     <div class="row">
       <input id="w-search" placeholder="Search" type="search">
       <select id="w-book" aria-label="Book"></select><select id="w-chap" aria-label="Chapter" hidden></select>
@@ -104,6 +106,8 @@
     <div class="row between" id="w-count-row"><p id="w-count" class="muted"></p><button type="button" id="w-sel">Select</button></div>
     <ul id="w-list" class="list"></ul>
     <div class="row" id="w-more-row" hidden><button id="w-more" class="grow"></button></div>
+    </div>
+    <div id="sets-view" hidden></div>
     <div id="w-bulk" class="sheet" hidden><div class="sheet-body" id="wb-body">
       <div id="wb-form" class="bulkf" hidden>
         <div class="fl">Category / book<div class="picker"><select id="wb-book" data-picker data-books></select><input id="wb-book-new" hidden placeholder="New name, press Enter" autocomplete="off"></div></div>

@@ -319,6 +319,27 @@ export function createStore(backend0, now = () => Date.now()) {
       await this.setMeta('tomb', tomb);
     },
 
+    // Sets of similar words (nuance.js), each its own meta row so one change writes one set.
+    async sets() {
+      return (await backend.prefix('meta', 'set:')).map((m) => m.value).filter((x) => x && x.id).sort((a, b) => ts(b) - ts(a));
+    },
+    async saveSet(x) {
+      const set = { ...x, id: x.id || uid(), createdAt: x.createdAt || now(), updatedAt: now() };
+      await backend.put('meta', { key: 'set:' + set.id, value: set });
+      return set;
+    },
+    // Undo of deleteSet: newer than its tombstone, so the next sync keeps it.
+    async restoreSet(x) {
+      const tomb = await this.getMeta('tomb', {});
+      delete tomb['s:' + x.id];
+      await this.setMeta('tomb', tomb);
+      return this.saveSet(x);
+    },
+    async deleteSet(id) {
+      await this.tombstone('s:' + id);
+      await backend.delete('meta', 'set:' + id);
+    },
+
     async texts() {
       return (await backend.all('texts')).sort((a, b) => b.updatedAt - a.updatedAt);
     },
@@ -352,6 +373,7 @@ export function createStore(backend0, now = () => Date.now()) {
         pos,
         tomb: await this.getMeta('tomb', {}),
         dupok: await this.getMeta('dupok', []),
+        sets: await this.sets(),
       };
     },
 
@@ -380,6 +402,14 @@ export function createStore(backend0, now = () => Date.now()) {
           await backend.put(store, r);
         }
       }
+      // A set goes only by its tombstone: a device on an older version sends none at all.
+      const haveSets = new Map((await this.sets()).map((x) => [x.id, x]));
+      for (const x of haveSets.values()) if ((tomb['s:' + x.id] || 0) >= ts(x)) await backend.delete('meta', 'set:' + x.id);
+      for (const x of doc.sets || []) {
+        const h = haveSets.get(x.id);
+        if (h ? same(h, x) || ts(h) > ts(x) : (tomb['s:' + x.id] || 0) >= ts(x)) continue;
+        await backend.put('meta', { key: 'set:' + x.id, value: x });
+      }
       const log = await this.getMeta('log', {});
       for (const [k, v] of Object.entries(doc.log || {})) log[k] = Math.max(log[k] || 0, v);
       await this.setMeta('log', log);
@@ -405,7 +435,7 @@ export function createStore(backend0, now = () => Date.now()) {
 
     async exportJson() {
       return JSON.stringify(
-        { version: 1, words: await wholeWords(), texts: await backend.all('texts'), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
+        { version: 1, words: await wholeWords(), texts: await backend.all('texts'), sets: await this.sets(), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
         null,
         1,
       );
@@ -441,6 +471,17 @@ export function createStore(backend0, now = () => Date.now()) {
         await backend.put('texts', t);
         texts++;
       }
+      let sets = 0;
+      const haveS = new Map((await this.sets()).map((x) => [x.id, x]));
+      for (const x0 of Array.isArray(data.sets) ? data.sets : []) {
+        if (!x0 || !x0.id || !Array.isArray(x0.rows)) continue;
+        const cur = haveS.get(x0.id);
+        if (cur && ts(cur) >= ts(x0)) continue;
+        const x = { ...x0 };
+        if (!cur) revive(x, 's:' + x.id);
+        await backend.put('meta', { key: 'set:' + x.id, value: x });
+        sets++;
+      }
       await this.setMeta('tomb', tomb);
       for (const [k, v] of Object.entries(data.pictures || {})) if (typeof v === 'string' && !(await this.getMeta('img:' + k, ''))) await this.setMeta('img:' + k, v);
       if (data.log) {
@@ -448,7 +489,7 @@ export function createStore(backend0, now = () => Date.now()) {
         for (const [k, v] of Object.entries(data.log)) log[k] = Math.max(log[k] || 0, v);
         await this.setMeta('log', log);
       }
-      return { added, skipped, texts };
+      return { added, skipped, texts, sets };
     },
   };
 }
