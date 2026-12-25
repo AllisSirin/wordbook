@@ -11,7 +11,8 @@ import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceCh
 import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
 import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
-import { runSync, SyncError } from './sync.js';
+import { runSync, leaveGist, SyncError } from './sync.js';
+import { runRepoSync, connectRepo } from './repo.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
 import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState, stageOf } from './srs.js';
@@ -3835,7 +3836,12 @@ async function offerOtherPlace(id, before) {
   } });
 }
 let syncTimer, syncing = false, syncAgain = false;
-const canSync = () => !!(state.settings.gistToken && state.settings.gistToken.trim());
+const onRepo = () => !!(state.settings.repoToken && state.settings.repoOwner);
+const onGist = () => !onRepo() && !!(state.settings.gistToken && state.settings.gistToken.trim());
+const canSync = () => onRepo() || onGist();
+// What a sync writes in is not a change of this device's own to send back.
+const quietStore = () => ({ ...store, applySnapshot: async (...a) => { muted = true; try { return await store.applySnapshot(...a); } finally { muted = false; } } });
+const repoRecord = async () => ((await rawBackend.get('meta', 'syncRepo')) || {}).value || null;
 function scheduleSync(delay = 12000) {
   if (!canSync()) return;
   clearTimeout(syncTimer);
@@ -3853,9 +3859,21 @@ function ago(t) {
 }
 function paintSync() {
   const on = canSync();
-  $('sync-off').hidden = on;
+  $('sync-off').hidden = onRepo();
+  $('sync-move').hidden = !onGist();
   $('sync-on').hidden = !on;
   if (on && !$('sync-msg').classList.contains('bad')) syncStatus(state.settings.lastSync ? `Synced ${ago(state.settings.lastSync)}.` : 'Connected.');
+}
+async function afterPull(openId, placeBefore) {
+  await moveLong();
+  await foldCtx();
+  await upgradeOld();
+  await refreshSaved();
+  refreshBadge();
+  if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
+  if (!$('tab-words').hidden) renderWords();
+  if (!$('tab-review').hidden && $('review-run').hidden) renderReviewHome();
+  if (openId && state.text && state.text.id === openId && !$('read-view').hidden) await offerOtherPlace(openId, placeBefore);
 }
 async function syncNow({ quiet = true } = {}) {
   if (!canSync()) return;
@@ -3866,24 +3884,21 @@ async function syncNow({ quiet = true } = {}) {
   try {
     const openId = state.text && !$('read-view').hidden ? state.text.id : null;
     const placeBefore = openId ? (await readingMeta()).pos[openId] : null;
-    const muteStore = { ...store, applySnapshot: async (...a) => { muted = true; try { return await store.applySnapshot(...a); } finally { muted = false; } } };
-    const r = await runSync({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: muteStore });
-    state.settings.gistId = r.gistId;
+    let r;
+    if (onRepo()) {
+      r = await runRepoSync({ link: { token: state.settings.repoToken, owner: state.settings.repoOwner, branch: state.settings.repoBranch || 'main' }, store: quietStore(), record: await repoRecord() });
+      await rawBackend.put('meta', { key: 'syncRepo', value: r.record });
+    } else {
+      r = await runSync({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: quietStore() });
+      state.settings.gistId = r.gistId;
+    }
     state.settings.lastSync = Date.now();
     await rawBackend.put('meta', { key: 'settings', value: state.settings });
-    if (r.pulled) {
-      await moveLong();
-      await foldCtx();
-      await upgradeOld();
-      await refreshSaved();
-      refreshBadge();
-      if (!$('tab-read').hidden && $('read-view').hidden) renderTextList();
-      if (!$('tab-words').hidden) renderWords();
-      if (!$('tab-review').hidden && $('review-run').hidden) renderReviewHome();
-      if (openId && state.text && state.text.id === openId && !$('read-view').hidden) await offerOtherPlace(openId, placeBefore);
-    }
+    if (r.pulled) await afterPull(openId, placeBefore);
     syncStatus(r.created ? 'Sync created. Connect your other devices with the same token.' : r.pulled ? 'Synced. Updates from another device were applied.' : 'Synced just now.');
   } catch (e) {
+    if (e.pulled) await afterPull(null, null).catch(() => {});
+    if (e.code === 'busy') syncAgain = true;
     syncStatus(e instanceof SyncError ? e.message : 'Sync failed: ' + (e.message || e), true);
   } finally {
     syncing = false;
@@ -3893,19 +3908,47 @@ async function syncNow({ quiet = true } = {}) {
 $('sync-connect').onclick = async () => {
   const t = $('sync-token').value.trim();
   if (!t) return syncStatus('Paste a GitHub token first.', true);
-  state.settings.gistToken = t;
-  state.settings.gistId = '';
-  await store.setMeta('settings', state.settings);
-  $('sync-token').value = '';
+  if (!navigator.onLine) return syncStatus('Offline. Connect when you are back online.', true);
+  if (syncing) return syncStatus('Wait for the sync to finish, then connect.', true);
+  syncing = true;
+  syncStatus('Connecting…');
+  let note = '';
+  try {
+    const link = await connectRepo(t);
+    if (onGist()) {
+      // What this device has not sent to the gist yet comes along; a gist that cannot be read does not stop the move,
+      // since every device brings its own words when it connects.
+      try {
+        const g = await leaveGist({ token: state.settings.gistToken.trim(), gistId: state.settings.gistId || '', store: quietStore() });
+        if (g.pulled) await afterPull(null, null);
+      } catch (e) {
+        if (e instanceof SyncError && e.code === 'network') throw e;
+        note = ' The old Gist could not be read, so connect your other devices too.';
+      }
+    }
+    state.settings.repoToken = t;
+    state.settings.repoOwner = link.owner;
+    state.settings.repoBranch = link.branch;
+    delete state.settings.gistToken;
+    delete state.settings.gistId;
+    delete state.settings.lastSync;
+    await rawBackend.delete('meta', 'syncRepo');
+    await rawBackend.put('meta', { key: 'settings', value: state.settings });
+    $('sync-token').value = '';
+  } catch (e) {
+    syncing = false;
+    return syncStatus(e instanceof SyncError ? e.message : 'Could not connect: ' + (e.message || e), true);
+  }
+  syncing = false;
   paintSync();
   await syncNow();
+  if (note) syncStatus($('sync-msg').textContent + note, $('sync-msg').classList.contains('bad'));
 };
 $('sync-now').onclick = () => syncNow();
 $('sync-off-btn').onclick = async () => {
   if (!confirm('Disconnect sync on this device? Your words stay here and in the cloud copy.')) return;
-  delete state.settings.gistToken;
-  delete state.settings.gistId;
-  delete state.settings.lastSync;
+  for (const k of ['gistToken', 'gistId', 'repoToken', 'repoOwner', 'repoBranch', 'lastSync']) delete state.settings[k];
+  await rawBackend.delete('meta', 'syncRepo');
   await store.setMeta('settings', state.settings);
   paintSync();
 };

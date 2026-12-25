@@ -21,6 +21,7 @@
 <link rel="modulepreload" href="src/speech.js">
 <link rel="modulepreload" href="src/icons.js">
 <link rel="modulepreload" href="src/sync.js">
+<link rel="modulepreload" href="src/repo.js">
 <link rel="modulepreload" href="src/img.js">
 <link rel="modulepreload" href="src/relay.js">
 <link rel="modulepreload" href="src/offline.js">
@@ -162,9 +163,10 @@
       </div>
       <h2>Sync</h2>
       <div id="sync-off" class="settings">
+        <p id="sync-move" class="hint" hidden>This device still syncs through a Gist. Connect the private repository to move it there.</p>
         <div class="field"><label class="fl" for="sync-token">GitHub token</label>
-          <div class="row"><input id="sync-token" type="password" autocomplete="off" placeholder="ghp_..."><button id="sync-connect" class="primary">Connect</button></div>
-          <p class="hint">Syncs your phone and PC through a private Gist. Use the same token on each device. <a href="https://github.com/settings/tokens/new?scopes=gist&description=wordbook" target="_blank" rel="noopener">Create a token</a> (gist only).</p>
+          <div class="row"><input id="sync-token" type="password" autocomplete="off" placeholder="github_pat_..."><button id="sync-connect" class="primary">Connect</button></div>
+          <p class="hint">Syncs your phone and PC through a private GitHub repository. <a href="https://github.com/new" target="_blank" rel="noopener">Make a private repository</a> named wordbook-sync, then <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">make a fine-grained token</a> for that repository only, with Contents set to Read and write. Use the same token on each device.</p>
         </div>
       </div>
       <div id="sync-on" class="settings" hidden>

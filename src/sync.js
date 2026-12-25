@@ -156,7 +156,9 @@ export async function createGist(token, doc, fetchFn = fetch) {
   return (await res.json()).id;
 }
 
-export async function pullGist(token, id, fetchFn = fetch) {
+export const MOVED = 'repo';
+
+export async function pullGist(token, id, fetchFn = fetch, { moved = false } = {}) {
   const g = await (await gh(token, `/gists/${id}`, {}, fetchFn)).json();
   const f = g.files && g.files[SYNC_FILE];
   if (!f) throw new SyncError('notfound', 'Sync file is missing in the gist.');
@@ -169,7 +171,9 @@ export async function pullGist(token, id, fetchFn = fetch) {
   }
   let doc;
   try { doc = JSON.parse(text); } catch { throw new SyncError('parse', 'Sync data is damaged.'); }
-  if (doc.v && doc.v > 1) throw new SyncError('version', 'Sync data is from a newer version of the app. Reload the app.');
+  // A gist left behind by the move to the repository is marked v 2, which an older app already refuses to sync with.
+  if (doc.moved === MOVED && !moved) throw new SyncError('moved', 'Sync moved to a private GitHub repository. Connect it below.');
+  if (doc.v && doc.v > 1 && doc.moved !== MOVED) throw new SyncError('version', 'Sync data is from a newer version of the app. Reload the app.');
   return doc;
 }
 
@@ -196,4 +200,18 @@ export async function runSync({ token, gistId, store, fetchFn = fetch, now = Dat
   const pushed = !sameDoc(remote, merged);
   if (pushed) await pushGist(token, id, merged, fetchFn);
   return { gistId: id, pulled, pushed, created: false };
+}
+
+// Once, before the first sync with the repository: whatever this device has not sent yet is not stranded in the gist,
+// and the gist stays as it was, marked, so a device still on the old app stops writing to it.
+export async function leaveGist({ token, gistId, store, fetchFn = fetch, now = Date.now() }) {
+  const id = gistId || (await findGist(token, fetchFn));
+  if (!id) return { pulled: false };
+  const remote = await pullGist(token, id, fetchFn, { moved: true });
+  const fresh = await store.snapshot();
+  const merged = mergeDocs(fresh, remote, now);
+  const pulled = !sameDoc(fresh, merged);
+  if (pulled) await store.applySnapshot(merged, fresh);
+  if (remote.moved !== MOVED) await gh(token, `/gists/${id}`, { method: 'PATCH', body: JSON.stringify({ files: { [SYNC_FILE]: { content: JSON.stringify({ ...merged, v: 2, moved: MOVED }) } } }) }, fetchFn);
+  return { pulled };
 }
