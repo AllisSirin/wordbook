@@ -197,6 +197,11 @@ export function createStore(backend0, now = () => Date.now()) {
   };
   // Whole records, as sync and backups carry them.
   const whole = async (w) => { const { long: _, ...r } = await withLong(w); return r; };
+  const placesOf = (rd) => {
+    const pos = {};
+    if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0, ...(rd.done && rd.done[id] ? { d: rd.done[id] === true ? 1 : rd.done[id] } : {}), ...(rd.undone && rd.undone[id] ? { u: rd.undone[id] } : {}), ...(rd.seen && rd.seen[id] != null ? { e: rd.seen[id] } : {}) };
+    return pos;
+  };
   const wholeWords = async () => Promise.all((await backend.all('words')).map(whole));
   const body = async (t) => (typeof t.body === 'string' ? t.body : ((await backend.get('meta', bodyKey(t.id))) || {}).value);
   // Whole texts, as sync and backups carry them. A row whose body is missing here is left out, so a copy elsewhere is not overwritten with nothing.
@@ -417,9 +422,7 @@ export function createStore(backend0, now = () => Date.now()) {
     },
 
     async snapshot() {
-      const rd = await this.getMeta('reading', null);
-      const pos = {};
-      if (rd && rd.pos) for (const [id, p] of Object.entries(rd.pos)) pos[id] = { p, t: (rd.at && rd.at[id]) || 0, ...(rd.done && rd.done[id] ? { d: rd.done[id] === true ? 1 : rd.done[id] } : {}), ...(rd.undone && rd.undone[id] ? { u: rd.undone[id] } : {}), ...(rd.seen && rd.seen[id] != null ? { e: rd.seen[id] } : {}) };
+      const pos = placesOf(await this.getMeta('reading', null));
       return {
         v: 1,
         words: await wholeWords(),
@@ -471,12 +474,22 @@ export function createStore(backend0, now = () => Date.now()) {
       await this.setMeta('tomb', tomb);
       if ((doc.dupok || []).length) await this.setMeta('dupok', [...new Set([...(await this.getMeta('dupok', [])), ...doc.dupok])]);
       const rd = (await this.getMeta('reading', null)) || { open: null, pos: {} };
+      const places = { ...(doc.pos || {}) };
+      const cur = placesOf(rd);
+      // A place saved while the sync was on its way is kept, as words are; so is the place of a text whose body is
+      // missing here, which sync leaves out and so cannot speak for.
+      const rows = new Set((await backend.all('texts')).map((t) => t.id));
+      const sent = new Set((doc.texts || []).map((t) => t.id));
+      for (const [id, v] of Object.entries(cur)) {
+        if (base && !same(v, (base.pos || {})[id])) places[id] = v;
+        else if (!places[id] && rows.has(id) && !sent.has(id)) places[id] = v;
+      }
       rd.pos = {};
       rd.at = {};
       rd.done = {};
       rd.undone = {};
       rd.seen = {};
-      for (const [id, v] of Object.entries(doc.pos || {})) { rd.pos[id] = v.p; rd.at[id] = v.t; if (v.d) rd.done[id] = v.d === 1 ? true : v.d; if (v.u) rd.undone[id] = v.u; if (v.e != null) rd.seen[id] = v.e; }
+      for (const [id, v] of Object.entries(places)) { rd.pos[id] = v.p; rd.at[id] = v.t; if (v.d) rd.done[id] = v.d === 1 ? true : v.d; if (v.u) rd.undone[id] = v.u; if (v.e != null) rd.seen[id] = v.e; }
       await this.setMeta('reading', rd);
     },
 

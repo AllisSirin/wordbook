@@ -34,7 +34,7 @@ export function fakeGitHub({ login = 'me', repo = 'wordbook-sync', isPrivate = t
     }
     let m;
     if ((m = path.match(/^\/git\/commits\/(\w+)$/))) return commits.has(m[1]) ? res(200, { sha: m[1], tree: { sha: commits.get(m[1]).tree } }) : res(404, {});
-    if ((m = path.match(/^\/git\/trees\/(\w+)\?recursive=1$/))) return res(200, { sha: m[1], truncated: false, tree: [...trees.get(m[1])].map(([p, s]) => ({ path: p, type: 'blob', sha: s })) });
+    if ((m = path.match(/^\/git\/trees\/(\w+)\?recursive=1$/))) return res(200, { sha: m[1], truncated: false, tree: [...trees.get(m[1])].map(([p, s]) => ({ path: p, type: 'blob', sha: s, size: Buffer.byteLength(blobs.get(s)) })) });
     if ((m = path.match(/^\/git\/blobs\/(\w+)$/))) return res(200, { sha: m[1], encoding: 'base64', content: Buffer.from(blobs.get(m[1])).toString('base64').replace(/(.{60})/g, '$1\n') });
     if (path === '/git/blobs' && method === 'POST') { const text = body.encoding === 'base64' ? Buffer.from(body.content, 'base64').toString() : body.content; const b = blobSha(text); blobs.set(b, text); return res(201, { sha: b }); }
     if (path === '/git/trees' && method === 'POST') {

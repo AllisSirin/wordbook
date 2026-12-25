@@ -7,6 +7,9 @@ import { fakeGitHub } from './fakegit.js';
 
 const W = (key, updatedAt, extra = {}) => ({ id: 'id-' + key, key, word: key.slice(3), meaning: 'm', createdAt: 1, updatedAt, sentences: [], ...extra });
 const T = (id, book, updatedAt = 5, extra = {}) => ({ id, title: id, book, body: 'Body of ' + id, updatedAt, ...extra });
+const DAY = 86400000;
+const isNote = (p) => p.startsWith('notes/');
+const notes = (gh) => Object.keys(gh.files()).filter(isNote);
 const D = (o = {}) => ({ v: 1, words: [], texts: [], log: {}, pos: {}, tomb: {}, dupok: [], sets: [], ...o });
 
 // One device: its own database, the record it keeps between syncs, and the link from Connect.
@@ -37,9 +40,23 @@ describe('repository sync: files', () => {
     expect(parts.has(wordFile('en:apple'))).toBe(true);
     expect(bookFile('Emily Wilde’s')).toBe(bookFile("Emily Wilde's"));
     expect(JSON.parse(parts.get(bookFile("Emily Wilde's"))).texts.map((t) => t.id)).toEqual(['a1', 'a2']);
-    expect(JSON.parse(parts.get(bookFile("Emily Wilde's"))).pos).toEqual({ a1: { p: 10, t: 2, d: 9 } });
+    expect(JSON.parse(parts.get(bookFile("Emily Wilde's"))).pos).toBeUndefined();
+    expect(JSON.parse(parts.get('meta.json')).pos).toEqual({ a1: { p: 10, t: 2, d: 9 }, b1: { p: 3, t: 1 } });
     expect(parts.has('books/_none.json')).toBe(true);
     expect(new Set([...parts.keys()].filter((p) => p.startsWith('words/'))).size).toBeLessThanOrEqual(SHARDS);
+  });
+
+  test('notes joined with the files keep the larger count, the later deletion and every set', () => {
+    const doc = joinParts([
+      JSON.stringify({ v: 2, log: { d1: 3, d2: 1 }, tomb: { 'w:a': 5 }, dupok: ['x'], sets: [{ id: 's1', updatedAt: 1 }], pos: { c1: { p: 1, t: 1 } } }),
+      JSON.stringify({ v: 2, log: { d1: 2, d2: 4 }, tomb: { 'w:a': 9, 'w:b': 2 }, dupok: ['y'], sets: [{ id: 's2', updatedAt: 1 }] }),
+      JSON.stringify({ v: 2, pos: { c1: { p: 7, t: 3 } } }),
+    ]);
+    expect(doc.log).toEqual({ d1: 3, d2: 4 });
+    expect(doc.tomb).toEqual({ 'w:a': 9, 'w:b': 2 });
+    expect(doc.dupok.sort()).toEqual(['x', 'y']);
+    expect(doc.sets.map((x) => x.id).sort()).toEqual(['s1', 's2']);
+    expect(doc.pos.c1).toEqual({ p: 7, t: 3 });
   });
 
   test("the app's sha of a file is git's", async () => {
@@ -73,12 +90,81 @@ describe('repository sync: two devices', () => {
     const apple = (await A.store.words()).find((w) => w.word === 'apple');
     await A.store.deleteWord(apple.id);
     await A.sync(20000);
+    // B's pear and A's deletion; A taking in the pear sent nothing back.
+    expect(notes(gh)).toHaveLength(2);
     await B.sync(20000);
     expect(await words(B.store)).toEqual(['pear']);
+    // Notes a month old are folded in, even small ones; the deleted word then leaves its file.
+    await B.sync(20000 + 31 * DAY);
+    expect(notes(gh)).toHaveLength(0);
     expect(gh.files()[wordFile('en:apple')]).toBeUndefined();
+    expect(await words(B.store)).toEqual(['pear']);
   });
 
-  test('nothing changed costs one request; one new word sends only its own files', async () => {
+  test('a text deleted on one device is deleted on the other; its saved words stay', async () => {
+    const gh = fakeGitHub();
+    let t = 1000;
+    const A = device(gh, () => t);
+    const B = device(gh, () => t);
+    const tx = await A.store.saveText({ title: 'Ch 1', book: 'Book', body: 'An apple fell.' });
+    await A.store.saveWord({ lang: 'en', word: 'apple', meaning: '사과', sentence: 'An apple fell.', textId: tx.id, book: 'Book' });
+    await A.sync();
+    await B.sync();
+    expect((await B.store.texts()).length).toBe(1);
+    t = 2000;
+    await A.store.deleteText(tx.id);
+    await A.sync(20000);
+    await B.sync(20000);
+    expect((await B.store.texts()).length).toBe(0);
+    expect((await B.store.words()).map((w) => [w.word, w.sentence])).toEqual([['apple', 'An apple fell.']]);
+    await A.sync(20000 + 31 * DAY);
+    expect(Object.keys(gh.files()).some((f) => f.startsWith('books/'))).toBe(false);
+  });
+
+  test('moving the reading place sends a note and leaves the book file alone', async () => {
+    const gh = fakeGitHub();
+    let t = 1000;
+    const A = device(gh, () => t++);
+    const B = device(gh, () => t++);
+    await A.store.saveText({ id: 'c1', title: 'Ch 1', book: 'Book', body: 'Text.' });
+    await A.sync();
+    await B.sync();
+    gh.written.length = 0;
+    await A.store.setMeta('reading', { open: 'c1', pos: { c1: 42 }, at: { c1: 5000 } });
+    await A.sync();
+    expect(gh.written).toHaveLength(1);
+    expect(gh.written[0]).toMatch(/^notes\//);
+    await B.sync();
+    expect((await B.store.snapshot()).pos.c1.p).toBe(42);
+  });
+
+  test('notes are folded into the files once they pass 8 MB; a new device reads files and notes and sends nothing back', async () => {
+    const gh = fakeGitHub();
+    let t = 1000;
+    const A = device(gh, () => t++);
+    const B = device(gh, () => t++);
+    await A.store.saveWord({ lang: 'en', word: 'first', meaning: 'f' });
+    await A.sync();
+    await B.sync();
+    await A.store.saveText({ id: 'big1', title: '1', book: 'Big', body: 'a'.repeat(4500000) });
+    await A.sync();
+    expect(notes(gh)).toHaveLength(1);
+    expect(gh.files()[bookFile('Big')]).toBeUndefined();
+    const C = device(gh, () => t++);
+    expect(await C.sync()).toMatchObject({ pulled: true, pushed: false });
+    expect((await C.store.wholeTexts()).map((x) => x.id)).toEqual(['big1']);
+    expect(await words(C.store)).toEqual(['first']);
+    await B.store.saveText({ id: 'big2', title: '2', book: 'Big', body: 'b'.repeat(4500000) });
+    await B.sync();
+    expect(notes(gh)).toHaveLength(0);
+    expect(JSON.parse(gh.files()[bookFile('Big')]).texts.map((x) => x.id)).toEqual(['big1', 'big2']);
+    await A.sync();
+    await C.sync();
+    expect((await A.store.wholeTexts()).map((x) => x.id)).toEqual(['big1', 'big2']);
+    expect((await C.store.wholeTexts()).map((x) => x.id)).toEqual(['big1', 'big2']);
+  });
+
+  test('nothing changed costs one request; one new word sends one small note', async () => {
     const gh = fakeGitHub();
     const A = device(gh, () => 1000);
     const B = device(gh, () => 2000);
@@ -94,7 +180,9 @@ describe('repository sync: two devices', () => {
     gh.written.length = 0;
     await A.store.saveWord({ lang: 'en', word: 'new', meaning: 'n' });
     await A.sync();
-    expect(gh.written).toEqual([wordFile('en:new')]);
+    expect(gh.written).toHaveLength(1);
+    expect(gh.written[0]).toMatch(/^notes\//);
+    expect(JSON.parse(gh.files()[gh.written[0]]).words.map((w) => w.word)).toEqual(['new']);
     expect(gh.calls.map((c) => c.split(' ')[0] + ' ' + c.split(' ')[1].split('/').slice(0, 3).join('/'))).toEqual(['GET /git/ref', 'POST /git/trees', 'POST /git/commits', 'PATCH /git/refs']);
     gh.calls.length = 0;
     await B.sync();
@@ -120,7 +208,7 @@ describe('repository sync: two devices', () => {
     expect(await words(B.store)).toEqual(['from-a', 'from-b']);
   });
 
-  test('a file about to be written is read first, even if it looks unchanged since the last sync', async () => {
+  test('before folding, a file about to be written is read first, even if it looks unchanged since the last sync', async () => {
     const gh = fakeGitHub();
     const backend = memoryBackend();
     const A = device(gh, () => 1000);
@@ -132,7 +220,23 @@ describe('repository sync: two devices', () => {
     await backend.delete('words', (await A.store.words())[0].id);
     await createStore(backend, () => 3000).saveWord({ lang: 'en', word: twin, meaning: 't' });
     await A.sync(5000);
+    await A.sync(5000 + 31 * DAY);
     expect(JSON.parse(gh.files()[wordFile('en:kept')]).words.map((w) => w.word).sort()).toEqual(['kept', twin].sort());
+  });
+
+  test('a note about to be folded away is read first, even if it looks unchanged since the last sync', async () => {
+    const gh = fakeGitHub();
+    const backend = memoryBackend();
+    const A = device(gh, () => 1000);
+    A.store = createStore(backend, () => 1000);
+    await A.sync();
+    await A.store.saveWord({ lang: 'en', word: 'in-note', meaning: 'n' });
+    await A.sync(5000);
+    expect(notes(gh)).toHaveLength(1);
+    await backend.delete('words', (await A.store.words())[0].id);
+    await A.sync(5000 + 31 * DAY);
+    expect(notes(gh)).toHaveLength(0);
+    expect(JSON.parse(gh.files()[wordFile('en:in-note')]).words.map((w) => w.word)).toEqual(['in-note']);
   });
 
   test('a text moved to another book leaves the old book file', async () => {
@@ -146,7 +250,7 @@ describe('repository sync: two devices', () => {
     const c1 = (await B.store.texts())[0];
     await B.store.saveText({ ...c1, book: 'New name' });
     await B.sync();
-    await A.sync();
+    await A.sync(10000 + 31 * DAY);
     expect(gh.files()[bookFile('Old name')]).toBeUndefined();
     expect(JSON.parse(gh.files()[bookFile('New name')]).texts.map((x) => x.id)).toEqual(['c1']);
     expect((await A.store.texts())[0].book).toBe('New name');

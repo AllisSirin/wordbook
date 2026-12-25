@@ -1507,6 +1507,22 @@ describe('review fixes: data kept through sync and restore', () => {
     expect((await s.words()).map((w) => w.word)).toEqual(['late']);
   });
 
+  test('a reading place saved while a sync was on its way is kept; so is the place of a text whose body is missing here', async () => {
+    const s = createStore(memoryBackend(), () => 10);
+    await s.saveText({ id: 'a', title: 'A', body: 'Aa' });
+    await s.saveText({ id: 'b', title: 'B', body: 'Bb' });
+    await s.setMeta('reading', { open: 'a', pos: { a: 1, b: 7 }, at: { a: 1, b: 1 } });
+    await s.backend.delete('meta', 'body:b');
+    await s.backend.put('texts', { ...(await s.backend.get('texts', 'b')), len: 2 });
+    const base = await s.snapshot();
+    expect(base.texts.map((t) => t.id)).toEqual(['a']);
+    await s.setMeta('reading', { open: 'a', pos: { a: 40, b: 7 }, at: { a: 50, b: 1 }, done: { a: 50 } });
+    await s.applySnapshot({ ...base, pos: { a: { p: 1, t: 1 } } }, base);
+    expect((await s.snapshot()).pos).toEqual({ a: { p: 40, t: 50, d: 50 }, b: { p: 7, t: 1 } });
+    await s.applySnapshot({ ...base, pos: { a: { p: 3, t: 60 } } });
+    expect((await s.snapshot()).pos).toEqual({ a: { p: 3, t: 60 }, b: { p: 7, t: 1 } });
+  });
+
   test('a restored backup survives the tombstone of the delete it undoes', async () => {
     let t = 1000;
     const s = createStore(memoryBackend(), () => t);
