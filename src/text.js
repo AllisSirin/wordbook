@@ -209,10 +209,12 @@ export function nameSpan(text, start, len) {
 
 // The percent is how far the last line seen has reached; older saves only knew the top line, so that stands in for them.
 // Only a mark says read: it is put on when the last line shows and taken off when you leave it in the middle.
+// A text from the list carries its length; an opened one, a new one or one from before 0.136.0 carries its body.
+export const lenOf = (t) => (typeof t.body === 'string' ? t.body.length : t.len || 0);
 export function readProgress(rd, t) {
   const seen = rd.seen && rd.seen[t.id] != null ? rd.seen[t.id] : (rd.pos && rd.pos[t.id]) || 0;
   const done = !!(rd.done && rd.done[t.id]);
-  return { pct: done ? 100 : Math.min(99, Math.round((seen / Math.max(1, t.body.length)) * 100)), state: done ? 'done' : seen > 0 ? 'reading' : 'new' };
+  return { pct: done ? 100 : Math.min(99, Math.round((seen / Math.max(1, lenOf(t))) * 100)), state: done ? 'done' : seen > 0 ? 'reading' : 'new' };
 }
 
 // Chapter titles say their order only when they are one label and a number ("CHAPTER 1", "Part 2", "3").
@@ -264,5 +266,5 @@ export const LEFT_AFTER_WRONG_READ = 700;
 export const FITS_A_SCREEN = 1500;
 export function wrongReads(rd, texts) {
   const movedSince = (id) => rd.done[id] === true || ((rd.at && rd.at[id]) || 0) - rd.done[id] > 2000;
-  return texts.filter((t) => rd.done && rd.done[t.id] && !(rd.seen && rd.seen[t.id] != null) && movedSince(t.id) && t.body.length > FITS_A_SCREEN && t.body.length - ((rd.pos && rd.pos[t.id]) || 0) > LEFT_AFTER_WRONG_READ).map((t) => t.id);
+  return texts.filter((t) => rd.done && rd.done[t.id] && !(rd.seen && rd.seen[t.id] != null) && movedSince(t.id) && lenOf(t) > FITS_A_SCREEN && lenOf(t) - ((rd.pos && rd.pos[t.id]) || 0) > LEFT_AFTER_WRONG_READ).map((t) => t.id);
 }

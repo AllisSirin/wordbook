@@ -15,7 +15,8 @@ export function normalize(doc) {
   return {
     v: 1,
     words: [...(doc.words || [])].sort((a, b) => (a.key < b.key ? -1 : 1)),
-    texts: [...(doc.texts || [])].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    // A text without its body (sent by an app from before 0.136.0 still open beside a newer one on the same device) would overwrite the copy that has it.
+    texts: (doc.texts || []).filter((t) => t && typeof t.body === 'string').sort((a, b) => (a.id < b.id ? -1 : 1)),
     log: doc.log || {},
     pos: doc.pos || {},
     tomb: doc.tomb || {},

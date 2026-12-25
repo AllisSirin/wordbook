@@ -1,6 +1,7 @@
 import { newCard, dayKey } from './srs.js';
 import { normPos } from './pos.js';
 import { meaningParts, stable, joinAnswers } from './sync.js';
+import { lenOf } from './text.js';
 
 // The meanings taken out by hand are remembered, so a copy on another device does not bring them back; one put back is forgotten.
 function noteDropped(w, before) {
@@ -152,8 +153,41 @@ function splitLong(raw) {
   };
 }
 
+// A text's body is kept apart from its row too, so the library list and every count of the texts stay small with hundreds of books;
+// a body is read only when its text is opened, searched in, synced or backed up. The row keeps its length and opening for the list.
+// A row with `body` (a new one, one from sync or a backup, or one saved before 0.136.0) is whole; one with `len` has its body apart.
+export const HEAD = 300;
+const bodyKey = (id) => 'body:' + id;
+export const headOf = (t) => (typeof t.body === 'string' ? t.body.slice(0, HEAD) : t.head || '');
+export { lenOf };
+
+function splitBodies(raw) {
+  // Many at once, so the texts saved before 0.136.0 move in two writes, not two for each text.
+  // A row loses its body only after the write of the body has finished; if that fails, the row is left as it was.
+  const putTexts = async (ts) => {
+    const whole = ts.filter((t) => typeof t.body === 'string');
+    if (whole.length) await raw.putMany('meta', whole.map((t) => ({ key: bodyKey(t.id), value: t.body })));
+    const rows = ts.map((t) => { if (typeof t.body !== 'string') return t; const { body, ...row } = t; return { ...row, len: body.length, head: body.slice(0, HEAD) }; });
+    return rows.length === 1 ? raw.put('texts', rows[0]) : raw.putMany('texts', rows);
+  };
+  return {
+    ...raw,
+    put: (s, v) => (s === 'texts' ? putTexts([v]) : raw.put(s, v)),
+    putMany: (s, vs) => (s === 'texts' ? putTexts(vs) : raw.putMany(s, vs)),
+    delete: async (s, k) => {
+      const r = await raw.delete(s, k);
+      if (s === 'texts') await raw.delete('meta', bodyKey(k)).catch(() => {});
+      return r;
+    },
+    deleteMany: async (s, ks) => {
+      await raw.deleteMany(s, ks);
+      if (s === 'texts') await raw.deleteMany('meta', ks.map(bodyKey));
+    },
+  };
+}
+
 export function createStore(backend0, now = () => Date.now()) {
-  const backend = splitLong(backend0);
+  const backend = splitBodies(splitLong(backend0));
   const withLong = async (w) => {
     if (!w || !w.long || !Object.keys(w.long).length) return w ? { ...w } : w;
     const { long, ...r } = w;
@@ -164,10 +198,26 @@ export function createStore(backend0, now = () => Date.now()) {
   // Whole records, as sync and backups carry them.
   const whole = async (w) => { const { long: _, ...r } = await withLong(w); return r; };
   const wholeWords = async () => Promise.all((await backend.all('words')).map(whole));
+  const body = async (t) => (typeof t.body === 'string' ? t.body : ((await backend.get('meta', bodyKey(t.id))) || {}).value);
+  // Whole texts, as sync and backups carry them. A row whose body is missing here is left out, so a copy elsewhere is not overwritten with nothing.
+  const wholeTexts = async () => {
+    const rows = await backend.all('texts');
+    const bodies = rows.some((t) => typeof t.body !== 'string') ? new Map((await backend.prefix('meta', 'body:')).map((m) => [m.key.slice(5), m.value])) : new Map();
+    const out = [];
+    for (const t of rows) {
+      const { len: _l, head: _h, ...r } = t;
+      if (typeof r.body !== 'string') r.body = bodies.get(t.id);
+      if (typeof r.body === 'string') out.push(r);
+    }
+    return out;
+  };
   return {
     backend,
     withLong,
     wholeWords,
+    wholeTexts,
+    // The body of a text from the list; undefined when it is not on this device.
+    body: (t) => body(t),
     // Every note by word id, read only when the list is searched.
     async notes() {
       return new Map((await backend.prefix('meta', 'long:')).filter((m) => m.value && m.value.memo).map((m) => [m.key.slice(5), m.value.memo]));
@@ -343,10 +393,15 @@ export function createStore(backend0, now = () => Date.now()) {
     async texts() {
       return (await backend.all('texts')).sort((a, b) => b.updatedAt - a.updatedAt);
     },
+    // A row from the list (no body) changes only its title or book; its body is not read, and stays as it is.
     async saveText(t) {
-      const text = { id: t.id || uid(), title: t.title || t.body.trim().slice(0, 30) || 'Untitled', book: (t.book || '').trim(), body: t.body, updatedAt: now() };
-      await backend.put('texts', text);
-      return text;
+      const id = t.id || uid();
+      const has = typeof t.body === 'string';
+      const out = { id, title: t.title || (has ? t.body : t.head || '').trim().slice(0, 30) || 'Untitled', book: (t.book || '').trim(), updatedAt: now() };
+      if (has) out.body = t.body;
+      else Object.assign(out, { len: t.len || 0, head: t.head || '' });
+      await backend.put('texts', out);
+      return out;
     },
     async deleteText(id) {
       await this.tombstone('t:' + id);
@@ -368,7 +423,7 @@ export function createStore(backend0, now = () => Date.now()) {
       return {
         v: 1,
         words: await wholeWords(),
-        texts: await backend.all('texts'),
+        texts: await wholeTexts(),
         log: await this.getMeta('log', {}),
         pos,
         tomb: await this.getMeta('tomb', {}),
@@ -388,7 +443,7 @@ export function createStore(backend0, now = () => Date.now()) {
       const keys = new Set(doc.words.map((w) => w.key));
       for (const [store, list] of [['words', doc.words], ['texts', doc.texts]]) {
         const tk = (r) => (store === 'words' ? 'w:' + r.key : 't:' + r.id);
-        const have = new Map((store === 'words' ? await wholeWords() : await backend.all(store)).map((r) => [r.id, r]));
+        const have = new Map((store === 'words' ? await wholeWords() : await wholeTexts()).map((r) => [r.id, r]));
         const ids = new Set(list.map((r) => r.id));
         const known = base ? new Set((base[store] || []).map((r) => r.id)) : null;
         for (const r of have.values()) {
@@ -435,7 +490,7 @@ export function createStore(backend0, now = () => Date.now()) {
 
     async exportJson() {
       return JSON.stringify(
-        { version: 1, words: await wholeWords(), texts: await backend.all('texts'), sets: await this.sets(), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
+        { version: 1, words: await wholeWords(), texts: await wholeTexts(), sets: await this.sets(), log: await this.getMeta('log', {}), pictures: Object.fromEntries((await backend.all('meta')).filter((m) => String(m.key).startsWith('img:')).map((m) => [m.key.slice(4), m.value])) },
         null,
         1,
       );

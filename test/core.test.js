@@ -12,7 +12,7 @@ import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, v
 import { renderMd } from '../src/md.js';
 import { buildCandidates, joinMeanings, tagOf } from '../src/cands.js';
 import { geminiStream, hasKey, geminiCall, parseJson, aiWord, aiKoWord, aiRef, refPrompt, LlmError, forgetModel } from '../src/llm.js';
-import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv, shownWord } from '../src/store.js';
+import { createStore, memoryBackend, hasLong, toCsv, toAnkiTsv, shownWord, HEAD, headOf } from '../src/store.js';
 
 const DAY = 86400000;
 
@@ -1541,7 +1541,7 @@ describe('review fixes: data kept through sync and restore', () => {
     expect(w.meaning).toBe('');
     expect(w.stats).toEqual({ right: 0, wrong: 0 });
     expect(w.srs.reps).toBe(0);
-    expect((await s.texts()).find((x) => x.id === 'keep').body).toBe('new body');
+    expect(await s.body((await s.texts()).find((x) => x.id === 'keep'))).toBe('new body');
   });
 
   test('backups carry topic pictures and old backups without them still import', async () => {
@@ -1937,6 +1937,84 @@ describe('long text kept apart', () => {
     await s.updateWord({ ...c, memo: 'two' });
     await s.mergeInto(a.id, c.id);
     expect((await s.withLong((await s.words()).find((x) => x.id === a.id))).memo).toBe('one\n\ntwo');
+  });
+});
+
+describe('text bodies kept apart', () => {
+  const mk = () => { const b = memoryBackend(); return { b, s: createStore(b, () => 1000) }; };
+  const BODY = 'It rained all day. '.repeat(30);
+  test('the row keeps its length and opening; the body is read back whole', async () => {
+    const { b, s } = mk();
+    const t = await s.saveText({ title: 'One', book: 'B', body: BODY });
+    expect(t.body).toBe(BODY);
+    const [raw] = await b.all('texts');
+    expect(raw.body).toBeUndefined();
+    expect([raw.len, raw.head]).toEqual([BODY.length, BODY.slice(0, HEAD)]);
+    const [row] = await s.texts();
+    expect(headOf(row)).toBe(BODY.slice(0, HEAD));
+    expect(await s.body(row)).toBe(BODY);
+    expect(readProgress({ pos: { [t.id]: BODY.length / 2 } }, row).pct).toBe(50);
+    const snap = await s.snapshot();
+    expect(snap.texts).toEqual([{ id: t.id, title: 'One', book: 'B', body: BODY, updatedAt: 1000 }]);
+    expect(JSON.parse(await s.exportJson()).texts[0].body).toBe(BODY);
+  });
+  test('saving a row from the list changes its book and keeps its body', async () => {
+    const { s } = mk();
+    const t = await s.saveText({ title: 'One', book: 'B', body: BODY });
+    const [row] = await s.texts();
+    await s.saveText({ ...row, book: 'C' });
+    expect((await s.texts())[0].book).toBe('C');
+    expect(await s.body((await s.texts())[0])).toBe(BODY);
+    expect((await s.snapshot()).texts[0]).toEqual({ id: t.id, title: 'One', book: 'C', body: BODY, updatedAt: 1000 });
+  });
+  test('a row whose body is gone is not sent or backed up, and a copy from elsewhere brings it back', async () => {
+    const { b, s } = mk();
+    const t = await s.saveText({ title: 'One', body: BODY });
+    await b.delete('meta', 'body:' + t.id);
+    const [row] = await s.texts();
+    expect(await s.body(row)).toBeUndefined();
+    await s.saveText({ ...row, title: '', book: 'C' });
+    expect((await s.texts())[0]).toEqual({ id: t.id, title: BODY.slice(0, 30).trim(), book: 'C', len: BODY.length, head: BODY.slice(0, HEAD), updatedAt: 1000 });
+    expect((await b.all('meta')).some((m) => String(m.key).startsWith('body:'))).toBe(false);
+    expect((await s.snapshot()).texts).toEqual([]);
+    expect(JSON.parse(await s.exportJson()).texts).toEqual([]);
+    const there = { ...(await s.snapshot()), texts: [{ id: t.id, title: 'One', book: '', body: BODY, updatedAt: 1000 }] };
+    const base = await s.snapshot();
+    await s.applySnapshot(mergeDocs(base, there, 2000), base);
+    expect(await s.body((await s.texts())[0])).toBe(BODY);
+  });
+  test('the row loses its body only once the body is stored', async () => {
+    const b = memoryBackend();
+    const full = { ...b, putMany: (st, vs) => (st === 'meta' ? Promise.reject(new Error('QuotaExceededError')) : b.putMany(st, vs)) };
+    const s = createStore(full, () => 1000);
+    await expect(s.saveText({ title: 'One', body: BODY })).rejects.toThrow('QuotaExceededError');
+    expect(await b.all('texts')).toEqual([]);
+    await b.put('texts', { id: 'old', title: 'Old', body: BODY, updatedAt: 5 });
+    await expect(s.backend.putMany('texts', await s.texts())).rejects.toThrow('QuotaExceededError');
+    expect(await b.all('texts')).toEqual([{ id: 'old', title: 'Old', body: BODY, updatedAt: 5 }]);
+  });
+  test('a row saved before 0.136.0 is read whole and moved without a new time', async () => {
+    const { b, s } = mk();
+    await b.put('texts', { id: 'old', title: 'Old', book: 'B', body: BODY, updatedAt: 5 });
+    expect((await s.texts())[0].body).toBe(BODY);
+    const before = await s.snapshot();
+    await s.backend.putMany('texts', await s.texts());
+    const [raw] = await b.all('texts');
+    expect(raw.body).toBeUndefined();
+    expect(raw.updatedAt).toBe(5);
+    expect(sameDoc(await s.snapshot(), before)).toBe(true);
+  });
+  test('deleting a text deletes its body', async () => {
+    const { b, s } = mk();
+    const t = await s.saveText({ title: 'One', body: BODY });
+    await s.deleteText(t.id);
+    expect((await b.all('meta')).some((m) => String(m.key).startsWith('body:'))).toBe(false);
+  });
+  test('a text without its body from an older app beside this one does not replace the whole copy', () => {
+    const D = (texts) => ({ v: 1, words: [], texts, log: {}, pos: {}, tomb: {}, dupok: [], sets: [] });
+    const whole = { id: 'a', title: 'One', book: '', body: BODY, updatedAt: 10 };
+    const bare = { id: 'a', title: 'One', book: 'C', len: BODY.length, head: 'x', updatedAt: 20 };
+    for (const m of [mergeDocs(D([whole]), D([bare]), 30), mergeDocs(D([bare]), D([whole]), 30)]) expect(m.texts).toEqual([whole]);
   });
 });
 

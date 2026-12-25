@@ -1,4 +1,4 @@
-import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases } from './store.js';
+import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
@@ -390,7 +390,7 @@ async function renderTextList() {
   $('lib-sort').value = sortBy;
   $('lib-show').value = showOnly;
   const stateOf = (t) => readProgress(rd, t).state;
-  const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${t.body.slice(0, 300)}`.toLowerCase().includes(q)) && shownBy(rd, t, showOnly));
+  const shown = texts.filter((t) => (!q || `${t.title} ${t.book || ''} ${headOf(t)}`.toLowerCase().includes(q)) && shownBy(rd, t, showOnly));
   const when = (t) => (sortBy === 'added' ? addedAt(t) : t.updatedAt || 0);
   const groups = new Map();
   const totals = new Map();
@@ -412,7 +412,7 @@ async function renderTextList() {
     if (isF) continue;
     for (const t of list) {
       const { pct } = readProgress(rd, t);
-      rows.push(`<li data-id="${t.id}"><div class="grow" data-act="open"><div class="t">${esc(t.title || 'Untitled')}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(t.body.slice(0, 70).replace(/\s+/g, ' '))}</div></div>
+      rows.push(`<li data-id="${t.id}"><div class="grow" data-act="open"><div class="t">${esc(t.title || 'Untitled')}</div><div class="s">${pct ? pct + '% read · ' : ''}${esc(headOf(t).slice(0, 70).replace(/\s+/g, ' '))}</div></div>
       <div class="acts"><button class="primary" data-act="open">${pct ? 'Continue' : 'Read'}</button>${iconBtn('edit', 'Edit', 'data-act="edit"')}${iconBtn('trash', 'Delete', 'data-act="del"', 'danger')}</div></li>`);
     }
   }
@@ -545,7 +545,16 @@ async function renderBookChips(cur) {
   const books = (await store.texts()).map((t) => t.book).filter(Boolean);
   fillPicker('text-book', books, cur === undefined ? $('text-book').value : cur, 'No book');
 }
+// A text from the list carries no body; it is read when the text is opened or edited.
+async function withBody(t) {
+  if (typeof t.body === 'string') return t;
+  const body = await store.body(t);
+  if (typeof body === 'string') return { ...t, body };
+  toast('This text is not on this device. Sync to get it back.');
+  return null;
+}
 async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
+  if (text && !(text = await withBody(text))) return;
   state.editing = !!text;
   state.editFrom = from;
   if (text) state.text = text;
@@ -626,6 +635,7 @@ async function readingMeta() {
 // until you read on past where you had got to and past the spot it opened at.
 let readingNow = null;
 async function openReader(t, { resume = false, quiet = false, at = null } = {}) {
+  if (!(t = await withBody(t))) return;
   state.peek = at != null;
   if (!state.peek) readingNow = t.id;
   if (!state.peek) wBack = false;
@@ -971,13 +981,14 @@ async function doLeave() {
 let wBack = false;
 async function openInText(w) {
   const ver = textsVer;
-  const at = whereKeptIn(w, await store.texts(), ver);
+  const at = await whereKeptIn(w, await store.texts(), ver, bodyReader());
   if (!at) return toast('Its text is not in the library any more.');
   showTab('read');
   await openReader(at.text, { at: at.index });
+  if (!state.text || state.text.id !== at.text.id) return;
   wBack = true;
   if (w.kind === 'sent') return openSentSheet(w);
-  openLookup({ phrase: at.exact ? at.text.body.slice(at.index, at.index + at.length).replace(/\s+/g, ' ') : w.surface || w.word, index: at.index, todo: true });
+  openLookup({ phrase: at.exact ? state.text.body.slice(at.index, at.index + at.length).replace(/\s+/g, ' ') : w.surface || w.word, index: at.index, todo: true });
 }
 function openSentSheet(w) {
   openSheet(`<div class="sh-top"><div class="row between"><b>Saved sentence</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>
@@ -1341,8 +1352,10 @@ function bindDrillTools(box, out, w) {
 }
 // Asked away from the text too, the AI gets the sentences around it, found in the library.
 async function drillQ(w) {
-  const at = whereIn(w, await store.texts());
-  return drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '', context: at ? contextAround(at.text.body, at.index, at.index + at.length) : '' });
+  const ver = textsVer;
+  const at = await whereKeptIn(w, await store.texts(), ver, bodyReader());
+  const body = at && (await store.body(at.text));
+  return drillPrompt({ sentence: w.surface, focus: w.focus, note: w.note || '', context: typeof body === 'string' ? contextAround(body, at.index, at.index + at.length) : '' });
 }
 async function copyDrill(out, w) {
   const prompt = forPaste(await drillQ(w));
@@ -2661,16 +2674,26 @@ function paintStageFilter(base) {
 // Finding each to-do in the texts again on every keystroke of a search froze a phone; it is found again only when the item or a text changes.
 const whereKept = new Map();
 // `ver` is read before the texts are, so a text saved in between leaves the result marked old.
-function whereKeptIn(w, texts, ver) {
-  const k = `${w.updatedAt || w.createdAt}|${ver}`;
-  const hit = whereKept.get(w.id);
-  if (hit && hit.k === k) return hit.at;
-  const at = whereIn(w, texts);
-  whereKept.set(w.id, { k, at });
+const keptKey = (w, ver) => `${w.updatedAt || w.createdAt}|${ver}`;
+const keptAt = (w, ver) => { const hit = whereKept.get(w.id); return !!hit && hit.k === keptKey(w, ver); };
+async function whereKeptIn(w, texts, ver, bodies) {
+  if (keptAt(w, ver)) return whereKept.get(w.id).at;
+  const at = await whereIn(w, texts, bodies);
+  whereKept.set(w.id, { k: keptKey(w, ver), at });
   return at;
 }
+// Bodies for finding items in the texts, read only as they are needed and let go of afterwards, so they are not kept in memory.
+// An item is nearly always in its own text or chapter, read one at a time; looking through the rest reads them all in one go.
+function bodyReader() {
+  const one = new Map();
+  let all = null;
+  return {
+    one: async (t) => { if (all) return all.get(t.id); if (!one.has(t.id)) one.set(t.id, await store.body(t)); return one.get(t.id); },
+    all: async () => (all = all || new Map((await store.wholeTexts()).map((t) => [t.id, t.body]))),
+  };
+}
 // Where a saved item is in its text: the text it was saved from first, then its chapter, its book, and the rest.
-function whereIn(w, texts) {
+async function whereIn(w, texts, bodies) {
   const sent = w.kind === 'sent' ? w.surface : ((w.sentences || []).find((s) => s.text) || {}).text || w.sentence || '';
   if (!sent) return null;
   const part = w.kind === 'sent' ? '' : w.surface || w.word;
@@ -2680,9 +2703,13 @@ function whereIn(w, texts) {
   // Grouped in one pass: sorting every text for every item froze the to-do list once there were many texts.
   const tiers = [[], [], [], []];
   for (const t of texts) tiers[rank(t)].push(t);
-  for (const t of tiers.flat()) {
-    const at = locate(t.body, sent, part);
-    if (at) return { text: t, ...at };
+  for (const [i, tier] of tiers.entries()) {
+    const all = i === 3 && tier.length ? await bodies.all() : null;
+    for (const t of tier) {
+      const body = all ? all.get(t.id) : await bodies.one(t);
+      const at = typeof body === 'string' && locate(body, sent, part);
+      if (at) return { text: t, ...at };
+    }
   }
   return null;
 }
@@ -2697,7 +2724,10 @@ let wWhere = new Map();
 const noteIndex = () => (notesKept = notesKept || store.notes().catch(() => { notesKept = null; return new Map(); }));
 const PAGE = 300;
 let wShown = PAGE;
+// Reading bodies to find the to-dos can take a while; a list started later is the one shown.
+let wRender = 0;
 async function renderWords() {
+  const seq = ++wRender;
   const words = await store.words();
   const q = $('w-search').value.trim().toLowerCase();
   const lang = $('w-lang').value;
@@ -2714,8 +2744,11 @@ async function renderWords() {
   const list = base.filter((w) => sv === 'all' || (sv ? stage(w) === sv : stage(w) !== 'known'));
   const ver = textsVer;
   const texts = await store.texts();
-  wWhere = new Map();
-  for (const w of list) if (stage(w) === 'todo') { const at = whereKeptIn(w, texts, ver); if (at) wWhere.set(w.id, at); }
+  const where = new Map();
+  const bodies = bodyReader();
+  for (const w of list) if (stage(w) === 'todo') { const at = keptAt(w, ver) ? whereKept.get(w.id).at : await whereKeptIn(w, texts, ver, bodies); if (at) where.set(w.id, at); }
+  if (seq !== wRender) return;
+  wWhere = where;
   // What is left to do goes in reading order, so each one is settled with the ones around it.
   if (sv === 'todo') {
     const order = textOrder(texts);
@@ -3866,6 +3899,7 @@ function paintSync() {
 }
 async function afterPull(openId, placeBefore) {
   await moveLong();
+  await moveBodies();
   await foldCtx();
   await upgradeOld();
   await refreshSaved();
@@ -4032,6 +4066,13 @@ async function moveLong() {
   muted = true;
   try { for (const w of todo) await store.backend.put('words', w); } finally { muted = false; }
 }
+// Texts saved before 0.136.0 carry their body in the row; moved once, not an edit.
+async function moveBodies() {
+  const todo = (await view('texts')).filter((t) => typeof t.body === 'string');
+  if (!todo.length) return;
+  muted = true;
+  try { await store.backend.putMany('texts', todo); } finally { muted = false; }
+}
 // A topic's one-line note became the start of its Note. A copy from a device not yet updated can bring one back.
 async function foldCtx() {
   const todo = (await view('words')).filter((w) => w.ctx && String(w.ctx).trim());
@@ -4129,6 +4170,7 @@ async function basePhrases() {
   $('set-model').placeholder = DEFAULT_MODEL;
   await cleanDrills();
   await moveLong();
+  await moveBodies();
   await foldCtx();
   await upgradeOld();
   await refreshSaved();

@@ -67,7 +67,7 @@ describe('repository sync: two devices', () => {
     await B.store.saveWord({ lang: 'en', word: 'pear', meaning: 'green' });
     expect((await B.sync()).pulled).toBe(true);
     expect(await words(B.store)).toEqual(['apple', 'pear']);
-    expect((await B.store.texts()).map((t) => t.body)).toEqual(['An apple fell.']);
+    expect((await B.store.wholeTexts()).map((t) => t.body)).toEqual(['An apple fell.']);
     await A.sync();
     expect(await words(A.store)).toEqual(['apple', 'pear']);
     const apple = (await A.store.words()).find((w) => w.word === 'apple');
