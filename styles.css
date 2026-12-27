@@ -110,6 +110,7 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .bar h1 { flex: 1; min-width: 0; margin: 0; font-size: calc(18px * var(--uz)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tab-words .bar h1 { font-size: calc(22px * var(--uz)); }
 .rbar { position: sticky; top: var(--offh, 0px); z-index: 4; background: var(--bg); padding: 6px 0 4px; margin: 0 0 4px; }
+.rbar .bar { gap: 4px; }
 .prog { height: 3px; margin: 6px 0 0; background: var(--line); border-radius: 2px; }
 .prog i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
 #r-progress { flex: 1; }
