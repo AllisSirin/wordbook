@@ -1,10 +1,10 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, unknownWords, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
-import { cget, ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
+import { ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
 import { phraseBase, recordings, lookup, lookupPhrase, lookupEnglish, pronForPos, lookupReference, lookupReferenceDeep, lookupSimilar, refSearchUrl, imgSearchUrl, searchCommons, guessRefType, REF_TYPES, OLD_REF_TYPES, naverUrl, aiPrompt, ASK_MODES, koMeaning, translateGoogle } from './dict.js';
 import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCall, DEFAULT_MODEL } from './llm.js';
 import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices, pickRecording } from './speech.js';
@@ -140,8 +140,6 @@ const backend = {
 };
 const store = createStore(backend);
 const state = { text: null, savedEn: new Set(), savedNorm: new Set(), phrases: [], settings: { limit: 20, ai: 'https://chatgpt.com/', key: '', model: '', accent: 'US' }, session: null, lookupSeq: 0, koSeq: 0, bookByText: {} };
-
-const STOP = new Set('the a an and or but if of to in on at by for with from as is are was were be been it its this that these those he she they we you i his her their our your not no so than then there here which who whom what when where while will would can could should may might do does did have has had also into over about up out more most some any such only just very'.split(' '));
 
 function toast(msg, act = null) {
   const t = $('toast');
@@ -557,6 +555,8 @@ async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   if (text && !(text = await withBody(text))) return;
   state.editing = !!text;
   state.editFrom = from;
+  // A text only looked into stays looked into after an edit, so saving does not start reading it.
+  state.editPeekAt = from === 'reader' && state.peek ? firstVisible().pos : null;
   if (text) state.text = text;
   $('text-body').value = text ? text.body : '';
   $('text-title').value = text ? text.title : '';
@@ -601,11 +601,12 @@ $('text-list').addEventListener('click', async (e) => {
 async function saveCompose(readNow) {
   const body = $('text-body').value;
   if (!body.trim()) return toast('Paste some text first.');
-  const was = state.editing;
+  const back = state.editing && state.editFrom === 'reader';
   const t = await store.saveText({ id: state.text && state.editing ? state.text.id : undefined, title: $('text-title').value.trim(), book: pickerValue('text-book'), body });
   state.editing = false;
   clearForm();
-  if (readNow || was) return openReader(t);
+  if (back) return openReader(t, { at: state.editPeekAt });
+  if (readNow) return openReader(t);
   showCompose(false);
   await renderTextList();
   toast(`Saved “${t.title}”.`);
@@ -645,7 +646,7 @@ async function openReader(t, { resume = false, quiet = false, at = null } = {}) 
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
-  $('read-title').textContent = t.book ? `${t.book} · ${t.title}` : t.title;
+  $('read-title').innerHTML = t.book && t.title ? `<span class="rt-book">${esc(t.book)} · </span>${esc(t.title)}` : esc(t.title || t.book || '');
   renderReader();
   const rd = await readingMeta();
   if (!state.peek) { rd.open = t.id; await store.setMeta('reading', rd); }
@@ -889,7 +890,8 @@ async function refreshTodo() {
   if (!b || !state.text) return;
   const n = (await todoList()).length;
   b.hidden = n === 0;
-  b.querySelector('span').textContent = `Look up ${n}`;
+  b.querySelector('span').textContent = String(n);
+  b.setAttribute('aria-label', `Look up ${n}`);
 }
 async function gotoNextTodo(from, skipSame = false) {
   const list = await todoList();
@@ -1003,7 +1005,7 @@ window.addEventListener('popstate', () => { if (!$('read-view').hidden) doLeave(
 $('btn-edit').addEventListener('click', () => openCompose({ text: state.text, from: 'reader' }));
 
 $('btn-todo').addEventListener('click', () => gotoNextTodo(-1));
-// English words, most common first (src/freq.txt, from wordfreq). A word is as common as its most common form: ran as run.
+// English words, most common first (src/freq.txt, from wordfreq).
 let freqP = null;
 function freqRanks() {
   if (!freqP) {
@@ -1016,73 +1018,6 @@ function freqRanks() {
     freqP.then((m) => { if (!m) freqP = null; });
   }
   return freqP;
-}
-const rankIn = (m) => (w) => {
-  let best = Infinity;
-  for (const c of candidates(w)) { const x = m.get(c); if (x !== undefined && x < best) best = x; }
-  return best;
-};
-const HIDE_STEPS = [2000, 5000, 10000, 20000, 30000];
-async function openUnknown() {
-  await refreshSaved();
-  const m = await freqRanks();
-  const hide = HIDE_STEPS.includes(state.settings.unkHide) ? state.settings.unkHide : 10000;
-  const { words, names } = unknownWords(state.text.body, { rank: m ? rankIn(m) : () => Infinity, skip: (w) => STOP.has(w) || !!isKnown(w), hide: m ? hide : 0 });
-  const chips = (l) => l.map(({ word, n }) => `<span><a href="#" data-preview="${esc(word)}">${esc(word)}</a>${n > 1 ? ' ×' + n : ''}</span>`).join('');
-  openSheet(`<div class="row between"><b>Unknown words (${words.length + names.length})</b><span class="hbtns">${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <p class="muted">Words from this text that are not saved yet, rarest first. Tap one to look it up.</p>
-    ${m ? `<label class="rng"><span>Common words hidden</span><input type="range" id="pv-hide" min="0" max="${HIDE_STEPS.length - 1}" step="1" value="${HIDE_STEPS.indexOf(hide)}"><output id="pv-hide-o">${hide.toLocaleString('en')}</output></label>` : ''}
-    <details class="pvw"><summary>How are these chosen?</summary><p class="muted">Hidden: the most common English words, as many as set above (counted in the wordfreq list), words with 1 or 2 letters, and anything you saved. A word counts in any of its forms: ran is as common as run, hadn't as had, and saving run hides ran and running. Words written with a capital letter except at the start of a sentence are listed as names. Shows up to 60 of each. Yellow in the text means saved.</p></details>
-    <div class="pv">${chips(words)}</div>${words.length ? '' : '<p class="muted">None at this setting.</p>'}
-    ${names.length ? `<div class="fl">Names</div><div class="pv">${chips(names)}</div>` : ''}
-    ${words.length ? `<div class="row"><button id="pv-off">${ic('download')}<span>Save these for offline</span></button><span id="pv-prog" class="muted"></span></div>` : ''}`);
-  if ($('pv-hide')) {
-    $('pv-hide').oninput = () => { $('pv-hide-o').textContent = HIDE_STEPS[$('pv-hide').value].toLocaleString('en'); };
-    $('pv-hide').onchange = async () => { state.settings.unkHide = HIDE_STEPS[$('pv-hide').value]; await store.setMeta('settings', state.settings); openUnknown(); };
-  }
-  if ($('pv-off')) {
-    $('pv-off').onclick = () => (prep ? (prep.stop = true) : prepareOffline(words.map((x) => x.word)));
-    paintPrep();
-  }
-}
-$('btn-preview').addEventListener('click', openUnknown);
-
-/* ---------- save looked-up words on this device ---------- */
-let prep = null;
-function paintPrep() {
-  const b = $('pv-off');
-  if (!b) return;
-  const p = prep || prepLast;
-  b.querySelector('span').textContent = prep ? 'Stop' : p && p.left ? 'Continue' : 'Save these for offline';
-  $('pv-prog').textContent = p ? `${p.done} of ${p.total} ready${p.note ? '. ' + p.note : ''}` : '';
-}
-let prepLast = null;
-async function prepareOffline(words) {
-  if (prep) return;
-  if (!navigator.onLine) { toast('You are offline. Do this when you are connected.'); return; }
-  prep = { done: 0, total: words.length, left: 0, stop: false, note: '' };
-  const p = prep;
-  paintPrep();
-  let miss = 0;
-  for (const w of words) {
-    if (p.stop) { p.note = 'Stopped.'; break; }
-    if (!navigator.onLine) { p.note = 'Lost the connection.'; break; }
-    if (await cget('en:' + w)) { p.done++; paintPrep(); continue; }
-    const d = state.dictOn ? await dictLookup(w).catch(() => null) : null;
-    if (d && d.ko) { p.done++; paintPrep(); continue; }
-    const r = await lookupEnglish(w);
-    if (r && r.ok) { p.done++; miss = 0; }
-    else if (r && r.error === 'notfound') p.done++;
-    else if (++miss >= 3) { p.note = 'The dictionary is not answering. Try again later.'; break; }
-    paintPrep();
-    await new Promise((ok) => setTimeout(ok, 900));
-  }
-  p.left = p.total - p.done;
-  if (!p.note && !p.left) p.note = 'They open without a connection now.';
-  prepLast = p;
-  prep = null;
-  paintPrep();
-  paintOffInfo();
 }
 
 function switchAccent() {
@@ -1100,14 +1035,6 @@ $('sheet-body').addEventListener('click', (e) => {
   if (e.target.closest('[data-accent]')) return switchAccent();
   const sw = e.target.closest('[data-sayw]');
   if (sw) return say(sw.dataset.sayw, 'en');
-  const p = e.target.closest('[data-preview]');
-  if (p) {
-    e.preventDefault();
-    const w = p.dataset.preview;
-    const idx = state.text.body.toLowerCase().search(new RegExp('(^|[^a-z])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z])'));
-    const at = idx < 0 ? 0 : idx + (state.text.body[idx].match(/[a-z]/i) ? 0 : 1);
-    openLookup({ phrase: w, index: at });
-  }
 });
 
 let selTimer;
@@ -2391,6 +2318,7 @@ async function koLookup(w) {
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}<span class="ph">${esc(pron)}</span>${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
+    <div class="tools">${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? toolBtn('sparkle', 'Ask AI', 'id="ko-askai"') : ''}</div>
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
@@ -2398,7 +2326,7 @@ async function koLookup(w) {
     ${onlyMt && !pending.length ? '<p class="muted">Only a machine translation was found. Pick it if it looks right, or type your own below.</p>' : ''}
     ${isRef ? refFields('ko') + picField('ko') : ''}
     <input class="meaning" id="ko-meaning" placeholder="${list.length ? 'Add your own meaning (saved together with the ones you tick)' : 'Type the meaning'}" autocomplete="off">
-    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? `<button id="ko-askai" title="Open an AI app with this topic">${ic('sparkle')}<span>Ask AI</span></button>` : ''}</div>`;
+    <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   if (box.querySelector('[data-ksay]')) box.querySelector('[data-ksay]').onclick = () => say(w, 'ko');
   $('ko-save').onclick = koSave;

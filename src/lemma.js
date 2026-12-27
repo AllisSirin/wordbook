@@ -13,8 +13,11 @@ const IRREGULAR = {
   men: 'man', women: 'woman', children: 'child', feet: 'foot', teeth: 'tooth',
 };
 
+// Accented letters stay part of the word: "fiancé" is not "fianc".
+const EDGE = /^[^a-z\u00df-\u00f6\u00f8-\u024f\u1e00-\u1eff\u0300-\u036f]+|[^a-z\u00df-\u00f6\u00f8-\u024f\u1e00-\u1eff\u0300-\u036f]+$/g;
+
 export function candidates(raw) {
-  const w = raw.toLowerCase().replace(/[’]/g, "'").replace(/^[^a-z]+|[^a-z]+$/g, '');
+  const w = raw.toLowerCase().replace(/[’]/g, "'").replace(EDGE, '');
   if (!w) return [];
   const out = [w];
   const add = (x) => {
@@ -55,7 +58,7 @@ const KEEP_ADJ = new Set('interesting interested boring bored exciting excited s
 
 // Base forms for a plain inflection (plural, -ed, -ing, irregular). Comparatives (-er, -est) and -ly are left alone: water, early, fast.
 export function baseForms(raw) {
-  const w = String(raw || '').toLowerCase().replace(/[’]/g, "'").replace(/^[^a-z]+|[^a-z]+$/g, '');
+  const w = String(raw || '').toLowerCase().replace(/[’]/g, "'").replace(EDGE, '');
   if (!w) return [];
   if (IRREGULAR[w]) return [IRREGULAR[w]];
   if (KEEP_ADJ.has(w)) return [];

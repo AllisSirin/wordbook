@@ -1,12 +1,16 @@
 // Hyphens and apostrophes split words ("well-known", "Mary's"); only n't contractions stay whole ("don't").
-const WORD = /[A-Za-z]*n['’]t(?![A-Za-z])|[A-Za-z]+/g;
+// Accented letters and combining marks belong to their word ("fiancé", "oíche").
+const LAT = 'A-Za-z\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u1e00-\\u1eff';
+const MARK = '\\u0300-\\u036f';
+const WORD = new RegExp(`[${LAT}${MARK}]*n['’]t(?![${LAT}])|[${LAT}][${LAT}${MARK}]*`, 'g');
+const TAIL = new RegExp(`[${LAT}${MARK}]['’]$`);
 
 export function tokenize(text) {
   const out = [];
   let last = 0;
   for (const m of text.matchAll(WORD)) {
     // the tail of "Mary's", "we'll", "I'm" is not a word of its own
-    if (m[0].length <= 2 && /[A-Za-z]['’]$/.test(text.slice(Math.max(0, m.index - 2), m.index))) continue;
+    if (m[0].length <= 2 && TAIL.test(text.slice(Math.max(0, m.index - 2), m.index))) continue;
     if (m.index > last) out.push({ type: 'other', text: text.slice(last, m.index), start: last });
     out.push({ type: 'word', text: m[0], start: m.index });
     last = m.index + m[0].length;
@@ -114,39 +118,6 @@ export function wordCounts(text) {
   return map;
 }
 
-// Words of a text worth a look, picked the way Kindle's Word Wise picks its hints: the more common a word is in English,
-// the more likely it is known. rank(word) is its place in a list of English words by frequency (Infinity when it is not
-// in it); the `hide` most common are left out and the rest come rarest first. A word with a capital everywhere except
-// at the start of a sentence is listed apart as a name.
-// The frequency list has no "hadn't", so it counts as "had".
-const NOT_HEAD = { "can't": 'can', "won't": 'will', "shan't": 'shall', "ain't": 'am' };
-const notHead = (k) => NOT_HEAD[k] || (k.endsWith("n't") ? k.slice(0, -3) : '');
-export function unknownWords(text, { rank, skip = () => false, hide = 10000, max = 60 }) {
-  const seen = new Map();
-  let starts = true;
-  for (const t of tokenize(text)) {
-    if (t.type !== 'word') { if (t.start > 0) starts = /([.!?…:]['"’”)\]]*\s|\n)['"‘“(\[\s]*$/.test(t.text); continue; }
-    const k = t.text.toLowerCase().replace(/’/g, "'");
-    const e = seen.get(k) || { n: 0, low: 0, cap: 0 };
-    e.n++;
-    if (t.text[0] !== t.text[0].toUpperCase()) e.low++;
-    else if (!starts) e.cap++;
-    seen.set(k, e);
-    starts = false;
-  }
-  const words = [], names = [];
-  for (const [k, e] of seen) {
-    const head = notHead(k);
-    if (k.length < 3 || skip(k) || (head && skip(head))) continue;
-    const r = head ? Math.min(rank(k), rank(head)) : rank(k);
-    if (r < hide) continue;
-    (e.low === 0 && e.cap > 0 ? names : words).push({ word: k, n: e.n, r });
-  }
-  words.sort((a, b) => b.r - a.r || b.n - a.n || a.word.localeCompare(b.word));
-  names.sort((a, b) => b.n - a.n || a.word.localeCompare(b.word));
-  return { words: words.slice(0, max), names: names.slice(0, max) };
-}
-
 export function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
@@ -173,7 +144,7 @@ export function canBePhrase(text) {
 
 const NAME_JOIN = new Set(['of', 'de', 'di', 'da', 'del', 'della', 'la', 'le', 'van', 'von', 'der', 'den', 'du', 'des', 'and', '&']);
 const COMMON_START = new Set('the a an and but or so then there here this that these those he she it they we you i his her its their our my your in on at to for from with when while after before as if because however also now one some all what who how why where which'.split(' '));
-const isCap = (w) => /^[A-Z]/.test(w);
+const isCap = (w) => /^\p{Lu}/u.test(w);
 
 // When a capitalised word is tapped, widen it to the whole name around it: "San Pellegrino", "Bank of America".
 // A capitalised word that only starts the sentence is not treated as part of a name.

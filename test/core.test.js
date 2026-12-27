@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, unknownWords, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes, savedOther, hintOf, hintMore, inflect, formTag } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -82,6 +82,16 @@ describe('text', () => {
     expect(toks.map((x) => x.text).join('')).toBe(t);
     expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['Hello', 'world', 'It', 'well', 'known', "isn't", 'it', 'New', 'para']);
     for (const x of toks) expect(t.slice(x.start, x.start + x.text.length)).toBe(x.text);
+  });
+  test('accented letters and combining marks stay in their word', () => {
+    const t = 'The oíche, a fiancé’s Café, cafe\u0301 and Ásgeir Grímsson.';
+    const toks = tokenize(t);
+    expect(toks.map((x) => x.text).join('')).toBe(t);
+    expect(toks.filter((x) => x.type === 'word').map((x) => x.text)).toEqual(['The', 'oíche', 'a', 'fiancé', 'Café', 'cafe\u0301', 'and', 'Ásgeir', 'Grímsson']);
+    expect(nameSpan(t, t.indexOf('Ásgeir'), 6).text).toBe('Ásgeir Grímsson');
+    expect(candidates('fiancé')[0]).toBe('fiancé');
+    expect(candidates('Cafés')).toContain('café');
+    expect(candidates('“run”')[0]).toBe('run');
   });
   test('sentenceAt: p.m. 다음 소문자, 따옴표 안 물음표 다음 소문자는 한 문장', () => {
     const t = 'Mr. Smith arrived at 5 p.m. with a U.S. flag. “Why?” she asked. Then he left.';
@@ -2437,38 +2447,6 @@ describe('finding a saved item in its text', () => {
   });
 });
 
-describe('unknown words of a text', () => {
-  const R = { the: 0, walked: 500, path: 900, said: 50, was: 5, wet: 2000, slept: 4000, emily: 3000, keeper: 6900, wheeled: 18000, shingle: 29000, came: 40 };
-  const rank = (w) => R[w] ?? Infinity;
-  const body = 'Emily walked the shingle path. "Keeper," said Wendell. Wendell wheeled. The keeper slept. Shingle was wet.\n\nOrrin came.';
-  test('the most common are hidden and the rest come rarest first', () => {
-    const { words } = unknownWords(body, { rank, hide: 5000 });
-    expect(words.map((x) => x.word)).toEqual(['orrin', 'shingle', 'wheeled', 'keeper']);
-    expect(words.find((x) => x.word === 'shingle').n).toBe(2);
-  });
-  test('more hidden at a higher setting', () => {
-    expect(unknownWords(body, { rank, hide: 20000 }).words.map((x) => x.word)).toEqual(['orrin', 'shingle']);
-  });
-  test('a capital everywhere but at a sentence start makes a name; only at sentence starts does not', () => {
-    const { names, words } = unknownWords(body, { rank, hide: 5000 });
-    expect(names.map((x) => x.word)).toEqual(['wendell']);
-    expect(words.some((x) => x.word === 'orrin')).toBe(true);
-  });
-  test('saved words and short words are skipped', () => {
-    const { words } = unknownWords('An ox saw the shingle.', { rank, hide: 0, skip: (w) => w === 'shingle' });
-    expect(words.map((x) => x.word)).toEqual(['saw', 'the']);
-  });
-  test("a word with n't is as common as the word before it", () => {
-    const r = { had: 30, can: 40, will: 45, is: 5, need: 900, stay: 600 };
-    const rk = (w) => r[w] ?? Infinity;
-    const { words } = unknownWords("He hadn't, can't, won't, isn’t, needn't stay. Oughtn't.", { rank: rk, hide: 100 });
-    expect(words.map((x) => x.word)).toEqual(["oughtn't", "needn't", 'stay']);
-  });
-  test("a word with n't is skipped when the word before it is", () => {
-    const { words } = unknownWords("They hadn't left.", { rank: () => Infinity, hide: 0, skip: (w) => w === 'had' });
-    expect(words.map((x) => x.word)).toEqual(['left', 'they']);
-  });
-});
 describe('an answer that did not reach its end', () => {
   const enc = new TextEncoder();
   const sse = (chunks) => async () => { let i = 0; return { ok: true, status: 200, body: { getReader: () => ({ read: async () => (i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true }), cancel: async () => {} }) } }; };
