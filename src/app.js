@@ -19,7 +19,7 @@ import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, revi
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool, savedOther, hintOf, hintMore, normalize } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
-import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt } from './sentrev.js';
+import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt, hasExplanation, explanationOf, otherAnswers } from './sentrev.js';
 import { parseSet, setText, fillSet, findIn, lacking, allWords, makePrompt, fillPrompt } from './nuance.js';
 import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
@@ -1279,9 +1279,11 @@ const answersHtml = (list, del = false) => (list || []).map((a) => {
 // The other answers kept with a sentence, under its explanation.
 async function paintAnswers(box, w) {
   if (!box) return;
-  const list = !hasLong(w, 'answers') ? [] : Array.isArray(w.answers) ? w.answers : (await store.withLong(w)).answers || [];
+  const list = !hasLong(w, 'answers') ? [] : otherAnswers(Array.isArray(w.answers) ? w : await store.withLong(w));
   if (box.isConnected) box.innerHTML = answersHtml(list);
 }
+// Another kind of answer standing as the explanation says which kind it is.
+const explHtml = (e) => (e.mode === 'drill' ? '' : `<p class="muted">${esc(modeLabel(e.mode))}</p>`) + renderMd(e.text);
 async function keepOther(w, a) {
   const cur = (await store.words()).find((x) => x.id === w.id);
   if (!cur) return;
@@ -1318,9 +1320,10 @@ async function drillInto(out, w, { again = false } = {}) {
   out.classList.add('md');
   const canAsk = hasKey(state.settings) && navigator.onLine;
   if (again && !canAsk) { toast(navigator.onLine ? 'Add an AI key in Settings to ask again.' : 'You are offline. Try again when you are connected.'); return false; }
-  if (hasLong(w, 'drill') && typeof w.drill !== 'string') Object.assign(w, await store.withLong(w));
-  if (w.drill && !again) {
-    out.innerHTML = renderMd(w.drill) + (w.drillStale ? `<p class="muted">You added a part or a question after this was saved.</p><div class="tools">${drillTools()}</div>` : '');
+  if ((hasLong(w, 'drill') && typeof w.drill !== 'string') || (hasLong(w, 'answers') && !Array.isArray(w.answers))) Object.assign(w, await store.withLong(w));
+  const e = explanationOf(w);
+  if (e && e.text && !again) {
+    out.innerHTML = explHtml(e) + (w.drillStale ? `<p class="muted">You added a part or a question after this was saved.</p><div class="tools">${drillTools()}</div>` : '');
     if (w.drillStale) bindDrillTools(out, out, w);
     return true;
   }
@@ -1398,7 +1401,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const around = contextAround(body, s0, s1);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <div class="tools">${canBePhrase(text) ? toolBtn('quote', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('translate', 'Translate', 'id="ask-tr"')}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
+    <div class="tools strip">${canBePhrase(text) ? toolBtn('swap', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div id="ask-sent" hidden></div>
     <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break it down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
@@ -1417,15 +1420,17 @@ function openAsk({ text, index, mode = 'grammar' }) {
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : around })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
   const toCopy = () => forPaste(build());
-  // A Break it down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it.
+  // A Break it down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it,
+  // and the first of them stands as the explanation until there is a Break it down one.
   const keepAnswer = async (t, mode, q) => {
     const k = await keepSentence(sentence, part().join(' '), mode === 'drill' ? q : '');
     if (!k) return toast('No sentence found here.');
+    const first = !hasExplanation(k.w);
     if (mode === 'drill') await keepDrill(k.w, t);
     else await keepOther(k.w, { mode, q: String(q || '').trim(), part: part().join(' '), text: t });
     await refreshSaved(); refreshKnown(); refreshBadge();
     paintSentStrip($('ask-sent'), sentence);
-    toast(mode === 'drill' ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
+    toast(mode === 'drill' || first ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
   };
   const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; $('sheet-body').classList.remove('tall'); wantPaste = true; refresh(); };
   const refresh = () => {
@@ -1460,20 +1465,6 @@ function openAsk({ text, index, mode = 'grammar' }) {
     catch { $('ask-pre').parentElement.open = true; toast('Could not copy. Copy from the preview.'); }
   };
   $('ask-go').onclick = () => { wantPaste = true; refresh(); sendToAi(build()); };
-  $('ask-tr').onclick = async () => {
-    const out = $('ask-out');
-    out.hidden = false;
-    showAnswer(out);
-    if (!navigator.onLine) { out.textContent = 'You are offline. Translating needs a connection. Copy the prompt and ask later.'; return; }
-    out.textContent = 'Translating…';
-    if (hasKey(state.settings)) {
-      const t = await streamInto(out, aiPrompt({ text: text.slice(0, 3000), sentence, context, mode: 'translate' }));
-      if (t.trim()) offerSave(out, () => keepAnswer(t, 'translate', ''), hideOut);
-      return;
-    }
-    const r = await translateGoogle(text.slice(0, 1500), 'en', 'ko');
-    out.textContent = r ? r.text : 'Could not translate. Try again or ask an AI.';
-  };
   if ($('ask-run')) $('ask-run').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
@@ -1530,7 +1521,7 @@ async function paintSentStrip(el, sentence) {
   const list = clean ? (await store.words()).filter((w) => w.kind === 'sent' && w.lang === 'en' && w.surface && (clean.includes(w.surface) || w.surface.includes(clean))) : [];
   if (!el.isConnected) return;
   el.hidden = !list.length;
-  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasLong(w, 'drill') || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : iconBtn('sparkle', 'Get an explanation', 'data-ss-show', 'sm')}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div><div data-ss-ans></div></div>`).join('');
+  el.innerHTML = list.map((w) => `<div class="saved" data-sid="${w.id}"><div class="row between"><b>Saved sentence</b><div class="acts2">${hasExplanation(w) || w.drill ? iconBtn('sentence', 'Show explanation', 'data-ss-show', 'sm') : iconBtn('sparkle', 'Get an explanation', 'data-ss-show', 'sm')}${iconBtn('edit', 'Edit saved sentence', 'data-ss-edit', 'sm')}${iconBtn('trash', 'Delete saved sentence', 'data-ss-del', 'sm danger')}</div></div><div class="md" data-ss-out hidden></div><div data-ss-ans></div></div>`).join('');
   el.onclick = async (e) => {
     const b = e.target.closest('button');
     const box = b && b.closest('[data-sid]');
@@ -1587,20 +1578,20 @@ function buildLookupSheet(ctx, data) {
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
   const html = `<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div>${ctx.free ? '' : `<span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span>`}</div>
     <div id="lk-forms" class="forms" hidden></div>
-    <div class="tools">
+    <div class="tools strip">
+      ${sentence && lang === 'en' ? toolBtn('swap', 'Sentence', 'id="btn-drill"') : ''}
+      ${ctx.free ? '' : `<button type="button" class="tl" id="lk-kind" aria-pressed="false" title="Save as a topic">${ic('check', 18)}<span>Topic</span></button>`}
       ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
       ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
       ${toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-img"')}
       ${toolBtn('sparkle', 'Ask AI', 'id="btn-ai"')}
       ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
-      ${sentence && lang === 'en' ? toolBtn('sentence', 'Break it down', 'id="btn-drill"') : ''}
     </div>
     </div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-sent" hidden></div>
-    <div class="seg sm" id="lk-kind" role="group" aria-label="Save as"${ctx.free ? ' hidden' : ''}><button data-k="word" class="on">Word</button><button data-k="ref">Topic</button></div>
     <div id="lk-cands" class="cands"></div>
-    <div id="lk-sim" class="sim" hidden></div>
+    <details class="pvw" id="lk-simf" hidden><summary>Similar words <span class="muted" id="lk-simn"></span></summary><div id="lk-sim" class="sim"></div></details>
     ${ctx.free ? '' : refFields('lk') + picField('lk')}
     <input class="meaning" id="my-meaning" placeholder="Your own meaning (optional)" autocomplete="off">
     ${noteBox('lk-note', false)}
@@ -1620,11 +1611,9 @@ function buildLookupSheet(ctx, data) {
   if (ctx.free) { if (!koInSheet()) { closeSheet(); $('sheet-body').innerHTML = ''; } $('ko-result').innerHTML = `<div class="lkin">${html}</div>`; $('ko-result').hidden = false; }
   else { if ($('ko-result').querySelector('.lkin')) { $('ko-result').innerHTML = ''; $('ko-result').hidden = true; } openSheet(html); }
   const root = ctx.free ? $('ko-result') : $('sheet-body');
-  $('lk-kind').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
+  if ($('lk-kind')) $('lk-kind').addEventListener('click', () => {
     data.kindTouched = true;
-    lkSetRef(b.dataset.k === 'ref');
+    lkSetRef(!lkRef());
     paintLookup(ctx, data);
     // As in the Look up tab, a topic brings its Wikipedia pages, with their pictures.
     if (lkRef() && !data.refsDone && navigator.onLine) runRef({ ai: false }).then(() => { if (live() && $('btn-ref')) $('btn-ref').disabled = false; });
@@ -1773,8 +1762,11 @@ const openSimilar = (s) => resolveRef({ lang: 'en', word: s, surface: s });
 function paintSim(data) {
   const box = $('lk-sim');
   if (!box) return;
-  box.hidden = lkRef() || !(data.sim && data.sim.length);
-  if (!box.hidden) box.innerHTML = '<span class="muted">Similar</span>' + simChips(data.sim.slice(0, 12), state.savedEn);
+  const list = lkRef() || !data.sim ? [] : data.sim.slice(0, 12);
+  $('lk-simf').hidden = !list.length;
+  if (!list.length) return;
+  $('lk-simn').textContent = `(${list.length})`;
+  box.innerHTML = simChips(list, state.savedEn);
 }
 async function showSimilar(li, w) {
   const box = document.createElement('div');
@@ -1998,7 +1990,7 @@ function wirePicField(id, { query, shown = '', set, pasteOn = null, when = () =>
   return paint;
 }
 
-const lkRef = () => !!document.querySelector('#lk-kind .on[data-k=ref]');
+const lkRef = () => !!$('lk-kind') && $('lk-kind').getAttribute('aria-pressed') === 'true';
 function lkPaintPic(data) {
   if (!$('lk-pic')) return;
   $('lk-pic').hidden = !lkRef();
@@ -2011,7 +2003,10 @@ function lkPaintPic(data) {
   data.paintPic(((data.cands || []).find((x) => x.img && on.includes(x.text)) || {}).img || '');
 }
 function lkSetRef(on) {
-  document.querySelectorAll('#lk-kind button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'ref') === on));
+  const b = $('lk-kind');
+  if (!b) return;
+  b.setAttribute('aria-pressed', String(on));
+  b.classList.toggle('on', on);
 }
 
 function paintLookup(ctx, data) {
@@ -2144,11 +2139,14 @@ function editWord(w0, li) {
     $('ed-sent').hidden = !isSentW;
     $('ed-focus').value = (w.focus || []).join('\n');
     $('ed-note').value = w.note || '';
-    $('ed-drill').value = w.drill || '';
+    const ex = isSentW ? explanationOf(w) : null;
+    const byAns = !!ex && ex.mode !== 'drill';
+    $('ed-drill').value = ex ? ex.text : w.drill || '';
+    $('ed-drill').parentElement.firstChild.textContent = byAns ? `Explanation · ${modeLabel(ex.mode)}` : 'Explanation';
     $('ed-memo').value = w.memo || '';
     const ansGone = new Set();
-    $('ed-ans').hidden = !isSentW || !(w.answers || []).length;
-    $('ed-ans-list').innerHTML = isSentW ? answersHtml(w.answers, true) : '';
+    $('ed-ans').hidden = !isSentW || !otherAnswers(w).length;
+    $('ed-ans-list').innerHTML = isSentW ? answersHtml(otherAnswers(w), true) : '';
     $('ed-ans-list').onclick = (e) => {
       const b = e.target.closest('[data-ans-del]');
       if (!b) return;
@@ -2205,9 +2203,11 @@ function editWord(w0, li) {
         u.focus = [...new Set($('ed-focus').value.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
         u.note = $('ed-note').value.trim();
         const d = unfence($('ed-drill').value);
-        u.drill = d;
+        // An answer standing as the explanation stays an answer until it is changed here; changed, it is the explanation.
+        if (byAns && d === unfence(ex.text)) u.drill = '';
+        else { u.drill = d; if (byAns) ansGone.add(ex.at); }
         if (ansGone.size) { u.answers = (w.answers || []).filter((a) => !ansGone.has(a.at)); u.ansGone = [...(w.ansGone || []), ...ansGone].slice(-50); }
-        if (d !== (w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
+        if (d !== (byAns ? unfence(ex.text) : w.drill || '') || u.focus.join() !== (w.focus || []).join() || u.note !== (w.note || '')) delete u.drillStale;
       } else if (nw && nw !== shownWord(w)) { u.word = nw.toLowerCase(); u.key = wordKey(u.lang, u.word); u.surface = nw; if (nw !== u.word) u.cased = true; else delete u.cased; }
       if (!isSentW) {
         u.meaning = nm;
@@ -2608,6 +2608,7 @@ const wordLi = (w) => {
   const placeText = [bk ? '' : bookOf(w), chapterOf(w)].filter(Boolean).join(' · ');
   const place = bookOf(w) || chapterOf(w) ? `<button class="chip place" data-act="group" title="${esc([bookOf(w), chapterOf(w)].filter(Boolean).join(' · '))}">${esc(placeText || bookOf(w))}</button>` : '';
   const sent = w.kind === 'sent';
+  const byAns = sent && !hasLong(w, 'drill') && hasLong(w, 'answers');
   const sentHtml = sent ? markParts(w.surface, w.focus, esc) : '';
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
@@ -2620,7 +2621,7 @@ const wordLi = (w) => {
     wWhere.has(w.id) ? iconBtn('book', 'Open in text', 'data-act="intext"', 'sm') : '',
     hasVoice(w.lang) && !ref ? iconBtn('speaker', 'Listen', 'data-act="say"', 'sm') : '',
     sent || w.pending ? '' : iconBtn('similar', 'Similar words', 'data-act="sim"', 'sm'),
-    sent ? iconBtn('sparkle', hasLong(w, 'drill') ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
+    sent ? iconBtn('sparkle', hasExplanation(w) ? 'Ask AI again' : 'Ask AI', 'data-act="redrill"', 'sm') + iconBtn('qcopy', 'Copy question', 'data-act="dq"', 'sm') : w.pending ? iconBtn('search', 'Look up now', 'data-act="resolve"', 'sm') : (ref ? iconBtn('search', 'Search more info', 'data-act="resolve"', 'sm') : iconBtn('refresh', 'Check for new info', 'data-act="renew"', 'sm')),
     iconBtn('edit', 'Edit', 'data-act="edit"', 'sm'),
     sent ? '' : w.url ? `<a class="ib sm" href="${esc(w.url)}" target="_blank" rel="noopener" aria-label="Source" title="Source">${ic('link')}</a>` : `<a class="ib sm" href="${naverUrl(w.word, w.lang)}" target="_blank" rel="noopener" aria-label="Naver dictionary" title="Naver dictionary">${ic('naver')}</a>`,
     iconBtn('trash', 'Delete', 'data-act="del"', 'sm danger'),
@@ -2629,10 +2630,10 @@ const wordLi = (w) => {
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && hasLong(w, 'drill') ? `<details class="pvw drill" data-long="drill"><summary>Explanation</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
-    ${sent && !hasLong(w, 'drill') ? '<div class="s">No explanation yet.</div>' : ''}
+    ${sent && hasExplanation(w) ? `<details class="pvw drill" data-long="drill"${byAns ? ' data-byans' : ''}><summary>Explanation${byAns ? ' <span class="muted" data-em></span>' : ''}</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && !hasExplanation(w) ? '<div class="s">No explanation yet.</div>' : ''}
     ${sent && hasLong(w, 'drill') && w.drillStale ? '<div class="s">You added a part or a question after the explanation was saved.</div>' : ''}
-    ${sent && hasLong(w, 'answers') ? '<details class="pvw ans" data-long="answers"><summary>Other answers</summary><div class="md"></div></details>' : ''}
+    ${sent && hasLong(w, 'answers') ? `<details class="pvw ans" data-long="answers"${byAns ? ' hidden' : ''}><summary>Other answers</summary><div class="md"></div></details>` : ''}
     ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
@@ -2646,7 +2647,7 @@ function sentWhen(w, now = Date.now()) {
   const d = Math.round((w.srs.due - now) / 86400000);
   return d <= 0 ? 'Next review today' : d === 1 ? 'Next review tomorrow' : `Next review in ${d} days`;
 }
-const stage = (w) => stageOf(w, hasLong(w, 'drill'));
+const stage = (w) => stageOf(w, hasExplanation(w));
 const STAGES = [['', 'Not known yet'], ['todo', 'To do'], ['learning', 'Learning'], ['known', 'Known'], ['all', 'All stages']];
 // Kept apart from the select, whose options are drawn again with their counts: a stage asked for from elsewhere waits here.
 let wStage = '';
@@ -2751,6 +2752,16 @@ async function renderWords() {
   $('w-list').innerHTML = list.length ? list.slice(0, shown).map(wordLi).join('') : '<li class="muted">Nothing here yet.</li>';
   $('w-more-row').hidden = shown >= list.length;
   $('w-more').textContent = `Show ${Math.min(PAGE, list.length - shown)} more`;
+  // Explained by another kind of answer: its kind beside Explanation, and Other answers only if there are more.
+  $('w-list').querySelectorAll('details[data-byans]').forEach(async (d) => {
+    const w = list.find((x) => x.id === d.closest('li').dataset.id);
+    const full = w && (await store.withLong(w));
+    const e = full && explanationOf(full);
+    if (!e || !d.isConnected) return;
+    d.querySelector('[data-em]').textContent = '· ' + modeLabel(e.mode);
+    const o = d.closest('li').querySelector('details.ans');
+    if (o) o.hidden = !otherAnswers(full).length;
+  });
   $('w-list').querySelectorAll('img[data-key]').forEach(async (im) => {
     const d = await store.getMeta('img:' + im.dataset.key, '');
     if (d) { im.src = d; im.hidden = false; }
@@ -3194,7 +3205,8 @@ $('w-list').addEventListener('toggle', async (e) => {
   const w = (await view('words')).find((x) => x.id === d.closest('li').dataset.id);
   if (!w) return;
   const full = await store.withLong(w);
-  d.querySelector('.md').innerHTML = d.dataset.long === 'answers' ? answersHtml(full.answers) : renderMd(full[d.dataset.long] || '');
+  const ex = d.dataset.long === 'drill' && explanationOf(full);
+  d.querySelector('.md').innerHTML = d.dataset.long === 'answers' ? answersHtml(otherAnswers(full)) : ex ? renderMd(ex.text) : renderMd(full[d.dataset.long] || '');
 }, true);
 $('w-more').addEventListener('click', () => { wShown += PAGE; renderWords(); });
 $('w-list').addEventListener('click', async (e) => {
@@ -3222,7 +3234,7 @@ $('w-list').addEventListener('click', async (e) => {
     const saved = li.querySelector('details.drill');
     if (btn.dataset.act === 'drill' && saved) { saved.open = !saved.open; return; }
     Object.assign(w, await store.withLong(w));
-    if (saved) { saved.dataset.done = '1'; saved.querySelector('.md').innerHTML = renderMd(w.drill || ''); }
+    if (saved) { saved.dataset.done = '1'; saved.querySelector('.md').innerHTML = renderMd((explanationOf(w) || {}).text || ''); }
     if (btn.dataset.act === 'redrill' && !hasKey(state.settings)) return toast('Add an AI key in Settings to ask here, or use Copy question.');
     if (saved) saved.open = true;
     btn.disabled = true;
@@ -3437,7 +3449,7 @@ $('r-mode').addEventListener('click', (e) => {
 });
 // Words and saved sentences are reviewed apart: each has its own due list.
 // A sentence comes to review only once it has an explanation: there is nothing to check yourself against without one.
-const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter((w) => isSent(w) && hasLong(w, 'drill')) : byLang(ws));
+const poolOf = (ws, mode = rMode) => (mode === 'sent' ? ws.filter((w) => isSent(w) && hasExplanation(w)) : byLang(ws));
 const dueOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? dueSentences : dueWords)(ws, now, lim);
 const upOf = (ws, now, lim, mode = rMode) => (mode === 'sent' ? upcomingSentences : upcomingWords)(ws, now, lim);
 const byLang = (ws) => (rLang === '*' ? ws : ws.filter((w) => w.lang === rLang));
@@ -3471,7 +3483,7 @@ async function renderReviewHome() {
     return renderSounds(allWords);
   }
   $('r-lang').hidden = rMode === 'sent';
-  const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !hasLong(w, 'drill')).length : 0;
+  const noDrill = rMode === 'sent' ? allWords.filter((w) => isSent(w) && !hasExplanation(w)).length : 0;
   const words = poolOf(allWords);
   fillScope($('r-book'), $('r-chap'), words, $('r-scope'));
   const bv = $('r-book').value, cv = $('r-chap').value;
@@ -3742,7 +3754,8 @@ function sentCard(card) {
     for (const f of ['drill', 'memo', 'answers']) delete card[f];
     Object.assign(card, await store.withLong(cur));
     $('r-card').querySelector('.sq').innerHTML = markParts(card.surface, card.focus, esc);
-    if (card.drill) $('r-drill').innerHTML = renderMd(card.drill);
+    const e = explanationOf(card);
+    if (e && e.text) $('r-drill').innerHTML = explHtml(e);
     paintMemo($('r-drill'), card, true);
     paintAnswers($('r-ans'), card);
   };

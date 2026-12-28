@@ -1,8 +1,19 @@
 // Sentence review: saved sentences come back on their own schedule, apart from word review.
 // The front is the sentence with the parts you were stuck on marked; the back is the saved explanation.
 import { isDue } from './srs.js';
+import { hasLong } from './store.js';
 
 export const isSent = (w) => w.kind === 'sent' && !!w.surface;
+
+// A sentence's explanation is its Break it down answer; without one, the first other answer kept with it, shown with its kind.
+// The light record says whether there is one; the text needs the whole record.
+export const hasExplanation = (w) => hasLong(w, 'drill') || hasLong(w, 'answers');
+export function explanationOf(w) {
+  if (hasLong(w, 'drill')) return { text: w.drill || '', mode: 'drill' };
+  const a = Array.isArray(w.answers) && w.answers[0];
+  return a ? { text: a.text || '', mode: a.mode, at: a.at } : null;
+}
+export const otherAnswers = (w) => (Array.isArray(w.answers) ? (hasLong(w, 'drill') ? w.answers : w.answers.slice(1)) : []);
 
 export function dueSentences(words, now = Date.now(), limit = Infinity) {
   return words.filter((w) => isSent(w) && w.srs && isDue(w.srs, now)).sort((a, b) => a.srs.due - b.srs.due).slice(0, limit);

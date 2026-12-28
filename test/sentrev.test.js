@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { dueSentences, upcomingSentences, markParts, drillPrompt } from '../src/sentrev.js';
+import { dueSentences, upcomingSentences, markParts, drillPrompt, hasExplanation, explanationOf, otherAnswers } from '../src/sentrev.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const now = 1e12;
@@ -26,4 +26,24 @@ test('the drill question names the stuck parts and the note, not only a translat
   const q = drillPrompt({ sentence: 'x y' });
   expect(q).not.toContain('[막힌 부분]');
   expect(q).toContain('의미 단위');
+});
+
+test('without a Break it down answer, the first other answer is the explanation, with its kind', () => {
+  const a1 = { mode: 'phrase', text: 'P', at: 1 }, a2 = { mode: 'translate', text: 'T', at: 2 };
+  const w = { id: 's', kind: 'sent', surface: 's', answers: [a1, a2] };
+  expect(hasExplanation(w)).toBe(true);
+  expect(explanationOf(w)).toEqual({ text: 'P', mode: 'phrase', at: 1 });
+  expect(otherAnswers(w)).toEqual([a2]);
+  const d = { ...w, drill: 'D' };
+  expect(explanationOf(d)).toEqual({ text: 'D', mode: 'drill' });
+  expect(otherAnswers(d)).toEqual([a1, a2]);
+});
+
+test('the light record tells whether a sentence has an explanation', () => {
+  expect(hasExplanation({ kind: 'sent', long: { answers: true } })).toBe(true);
+  expect(hasExplanation({ kind: 'sent', long: { drill: true } })).toBe(true);
+  expect(hasExplanation({ kind: 'sent', long: { memo: true } })).toBe(false);
+  expect(hasExplanation({ kind: 'sent', answers: [] })).toBe(false);
+  expect(explanationOf({ kind: 'sent', answers: [] })).toBe(null);
+  expect(otherAnswers({ kind: 'sent', long: { answers: true } })).toEqual([]);
 });
