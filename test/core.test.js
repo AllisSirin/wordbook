@@ -1723,6 +1723,38 @@ describe('Korean standard pronunciation', () => {
   });
 });
 
+import { parseKoSimilar, koSimilarRelay, koPronRelay } from '../src/relay.js';
+describe('Korean similar words from Urimalsaem', () => {
+  const VIEW = (rel) => JSON.stringify({ channel: { item: { target_code: '1', wordInfo: { word: '비웃다' }, senseInfo: { relation_info: rel } } } });
+  const REL = [{ type: '비슷한말', word: '웃다003' }, { type: '비슷한말', word: '저소-하다001' }, { type: '방언', word: '비우스다001' }];
+  test('only 비슷한말, written plain', () => {
+    expect(parseKoSimilar(VIEW(REL))).toEqual(['웃다', '저소하다']);
+    expect(parseKoSimilar(VIEW({ type: '비슷한말', word: '조소^하다' }))).toEqual(['조소하다']);
+    expect(parseKoSimilar(VIEW(undefined))).toEqual([]);
+    expect(parseKoSimilar('not json')).toEqual([]);
+  });
+  test('every entry of the same spelling is opened, the word itself and repeats dropped; a failed search is null', async () => {
+    const asked = [];
+    const fetchFn = async (u) => {
+      asked.push(u);
+      if (u.includes('q=')) return { ok: true, text: async () => JSON.stringify({ channel: { item: [{ word: '비웃다', target_code: '1' }, { word: '비-웃다', sense: [{ target_code: '2' }] }, { word: '비웃음', target_code: '3' }] } }) };
+      if (u.endsWith('view=1')) return { ok: true, text: async () => VIEW(REL) };
+      return { ok: true, text: async () => VIEW([{ type: '비슷한말', word: '웃다003' }, { type: '비슷한말', word: '비웃다001' }, { type: '비슷한말', word: '코웃음-치다' }]) };
+    };
+    expect(await koSimilarRelay('https://r.example/', '비웃다', fetchFn)).toEqual(['웃다', '저소하다', '코웃음치다']);
+    expect(asked.filter((u) => u.includes('view=')).length).toBe(2);
+    expect(await koSimilarRelay('https://r.example', '비웃다', async () => ({ ok: false }))).toBe(null);
+    expect(await koSimilarRelay('', '비웃다')).toBe(null);
+  });
+  test('the pronunciation still opens the first entry of the same spelling', async () => {
+    const fetchFn = async (u) => (u.includes('q=')
+      ? { ok: true, text: async () => JSON.stringify({ channel: { item: [{ word: '국물', target_code: '7' }] } }) }
+      : { ok: u.endsWith('view=7'), text: async () => JSON.stringify({ channel: { item: { wordInfo: { pronunciation_info: '궁물' } } } }) });
+    expect(await koPronRelay('https://r.example', '국물', fetchFn)).toBe('[궁물]');
+    expect(await koPronRelay('https://r.example', '없는말', async () => ({ ok: true, text: async () => '{"channel":{"item":[]}}' }))).toBe('');
+  });
+});
+
 import { ipaPieces, symbolsOf, markIpa, soundIndex, blankFor, blankIpa, pairWords, buildRound, scoreAnswer, isWeak, topConfusion, PAIRS } from '../src/sounds.js';
 describe('sounds', () => {
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');

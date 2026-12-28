@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseSet, setText, fillSet, findIn, lacking, makePrompt, fillPrompt, allWords, SHAPE } from '../src/nuance.js';
+import { parseSet, setText, fillSet, findIn, lacking, makePrompt, fillPrompt, makeKoPrompt, fillKoPrompt, allWords, SHAPE } from '../src/nuance.js';
 import { createStore, memoryBackend } from '../src/store.js';
 import { mergeDocs, sameDoc } from '../src/sync.js';
 
@@ -59,7 +59,7 @@ describe('similar word sets', () => {
     expect(findIn(r, 'deride').tag).toBe('formal');
     expect(findIn(r, 'pooh-pooh').tag).toBe('informal');
     expect(findIn(r, 'deride').m).toBe('(격식·문어) 가치 없거나 어리석다며 대놓고 경멸적으로 비웃고 깎아내리다.');
-    expect(lacking(r)).toEqual({ words: 23, ex: 23, cf: 23 });
+    expect(lacking(r)).toEqual({ words: 23, m: 0, ex: 23, cf: 23 });
   });
 
   test('AI 답: 굵게·Example·vs 가 섞여도 읽고, 꼴이 닮은 말 줄은 따로 표시', () => {
@@ -114,6 +114,64 @@ describe('similar word sets', () => {
     const q = fillPrompt(parseSet(OWN));
     expect(q).toContain('look down on: 상대를 자신보다');
     expect(q).toContain('바꾸지 말고');
+  });
+});
+
+describe('Korean similar word sets', () => {
+  test('쉼표 목록·한 줄에 하나·「말: 차이」 모두 읽고, 괄호는 아는 꼬리표만', () => {
+    const r = parseSet('비웃다, 조소하다、코웃음(을) 치다\n- 비아냥거리다: 말로 빈정대는 쪽\n1. 조소하다(격식)\n깔보다 — 낮춰 보는 마음 쪽\n웃다(笑)\n열받다 (informal)', 'ko');
+    expect(r.left).toEqual([]);
+    expect(allWords(r).map((w) => [w.w, w.tag || '', w.m])).toEqual([
+      ['비웃다', '', ''], ['조소하다', '', ''], ['코웃음(을) 치다', '', ''], ['비아냥거리다', '', '말로 빈정대는 쪽'],
+      ['조소하다', 'formal', ''], ['깔보다', '', '낮춰 보는 마음 쪽'], ['웃다(笑)', '', ''], ['열받다', 'informal', ''],
+    ]);
+  });
+
+  test('## 이나 끝이 쌍점인 줄은 갈래, 문장·예는 말로 읽지 않는다', () => {
+    const r = parseSet('여기 정리했습니다. 도움이 되길 바랍니다.\n## 말로\n비아냥거리다\n- 예: 그는 늘 비아냥거린다.\n얼굴로:\n코웃음 치다\n이 말들은 모두 상대를 낮추어 보는 마음에서 나오는 표현입니다', 'ko');
+    expect(r.rows.map((x) => [x.name, x.words.map((w) => w.w)])).toEqual([['말로', ['비아냥거리다']], ['얼굴로', ['코웃음 치다']]]);
+    expect(findIn(r, '비아냥거리다').ex).toBe('그는 늘 비아냥거린다.');
+    expect(r.left).toEqual(['여기 정리했습니다. 도움이 되길 바랍니다.', '이 말들은 모두 상대를 낮추어 보는 마음에서 나오는 표현입니다']);
+  });
+
+  test('영어 묶음 읽기는 한글 말을 말로 보지 않는다(한국어 읽기와 따로)', () => {
+    expect(allWords(parseSet('비웃다, 조소하다')).length).toBe(0);
+  });
+
+  test('글로 쓰고 다시 읽으면 같은 묶음: 차이 없는 말은 쌍점 없이 쓴다', () => {
+    const a = parseSet('## 말로\n비웃다\n조소하다 (formal): 글에서 쓰는 말\n## 얼굴로\n코웃음(을) 치다', 'ko');
+    const t = setText(a);
+    expect(t).toBe('## 말로\n비웃다\n조소하다 (formal): 글에서 쓰는 말\n\n## 얼굴로\n코웃음(을) 치다');
+    expect(parseSet(t, 'ko').rows).toEqual(a.rows);
+    const one = parseSet('비웃다, 깔보다: 낮춰 보다', 'ko');
+    expect(parseSet(setText(one), 'ko').rows).toEqual(one.rows);
+  });
+
+  test('채우기는 비어 있는 차이만, 적어 둔 차이와 말 수는 그대로', () => {
+    const own = parseSet('비웃다\n조소하다: 내 말', 'ko');
+    const { set, filled } = fillSet(own, parseSet('비웃다: 가장 넓은 말\n조소하다: 다른 말\n깔보다: 더한 말', 'ko'));
+    expect(filled).toBe(1);
+    expect(allWords(set).map((w) => [w.w, w.m])).toEqual([['비웃다', '가장 넓은 말'], ['조소하다', '내 말']]);
+    expect(lacking(own).m).toBe(1);
+  });
+
+  test('질문: 예문은 묻지 않고, 보기 꼴은 한국어 읽기로 그대로 읽힌다', () => {
+    const q = makeKoPrompt('비웃다');
+    expect(q).toContain('말: 비웃다');
+    expect(q).toContain('예문은 쓰지 마세요');
+    const sample = parseSet(q.split('\n\n').pop(), 'ko');
+    expect(sample.left).toEqual([]);
+    expect(allWords(sample).map((w) => [w.w, w.tag || ''])).toEqual([['화나다', ''], ['성나다', ''], ['분개하다', 'formal'], ['열받다', 'informal']]);
+    const f = fillKoPrompt(parseSet('비웃다\n깔보다: 낮춰 보다', 'ko'));
+    expect(f).toContain('목록:\n\n비웃다\n깔보다: 낮춰 보다');
+  });
+
+  test('한국어 묶음 표시는 저장·동기화를 지나도 남는다', async () => {
+    const a = createStore(memoryBackend(), () => 100);
+    await a.saveSet({ name: '비웃다', lang: 'ko', rows: parseSet('비웃다, 깔보다', 'ko').rows });
+    const b = createStore(memoryBackend(), () => 200);
+    await b.applySnapshot(await a.snapshot());
+    expect((await b.sets()).map((x) => [x.name, x.lang])).toEqual([['비웃다', 'ko']]);
   });
 });
 

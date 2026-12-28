@@ -43,8 +43,47 @@ function wordFrom(s) {
   return { w, ...(tag ? { tag } : {}), m: mean, ex: '', cf: [] };
 }
 
+// A Korean set is lighter: words or expressions, each with at most a line on how it differs, and rows only if wanted.
+// Brackets inside an expression stay ("코웃음(을) 치다"); only a known tag at the end is read as a tag.
+const KO_LINE = /^(.+?)\s*(?:[:：]|\s[-–—]\s)\s*(.*)$/;
+function koTerm(s) {
+  let w = String(s || '').trim().replace(/[.。]$/, '');
+  let tag = '';
+  const t = /\s*\(([^)]{1,20})\)$/.exec(w);
+  if (t && tagOf(t[1])) { tag = tagOf(t[1]); w = w.slice(0, t.index).trim(); }
+  if (!w || w.length > 30 || w.split(/\s+/).length > 6 || /[.!?。]/.test(w)) return null;
+  return { w, ...(tag ? { tag } : {}), m: '', ex: '', cf: [] };
+}
+function parseKo(text) {
+  const rows = [];
+  const left = [];
+  let row = null;
+  let word = null;
+  const put = (w) => { if (!row) { row = { name: '', words: [] }; rows.push(row); } row.words.push(w); word = w; };
+  for (const raw of String(text || '').split(/\r?\n/).map(clean)) {
+    if (!raw.trim() || /^[-=_*]{3,}$/.test(raw.trim())) continue;
+    const h = /^\s*#{1,6}\s*(.+)$/.exec(raw);
+    if (h) { row = { name: h[1].replace(/[:：]\s*$/, '').trim(), words: [] }; rows.push(row); word = null; continue; }
+    const b = bulletOf(raw);
+    const body = b ? b.rest : raw.trim();
+    const ex = EX.exec(body);
+    if (ex) { if (word && !word.ex) word.ex = body.slice(ex[0].length).trim(); else left.push(raw.trim()); continue; }
+    const m = KO_LINE.exec(body);
+    if (m && !m[2].trim()) { row = { name: m[1].trim(), words: [] }; rows.push(row); word = null; continue; }
+    if (m) {
+      const w = koTerm(m[1]);
+      if (w) { w.m = m[2].trim(); put(w); continue; }
+    }
+    const many = body.split(/\s*[,，、]\s*/).filter(Boolean).map(koTerm);
+    if (many.length && many.every(Boolean)) { many.forEach(put); continue; }
+    left.push(raw.trim());
+  }
+  return { rows: rows.filter((r) => r.words.length), left };
+}
+
 // Reads the text into rows. A line that fits nowhere is handed back in `left`, so nothing is dropped without being shown.
-export function parseSet(text) {
+export function parseSet(text, lang = 'en') {
+  if (lang === 'ko') return parseKo(text);
   const rows = [];
   const left = [];
   let row = null;
@@ -94,7 +133,7 @@ export function setText(set) {
     if (out.length) out.push('');
     if (r.name || (set.rows.length > 1)) out.push('## ' + (r.name || 'Other'));
     for (const w of r.words) {
-      out.push(`${w.w}${w.tag ? ` (${w.tag})` : ''}: ${w.m || ''}`.trimEnd());
+      out.push(`${w.w}${w.tag ? ` (${w.tag})` : ''}${w.m ? ': ' + w.m : ''}`);
       if (w.ex) out.push('- 예: ' + w.ex);
       for (const c of w.cf || []) out.push(`- ${c.w}: ${c.d}`);
     }
@@ -109,7 +148,7 @@ export function findIn(set, term) {
 }
 export function lacking(set) {
   const ws = allWords(set);
-  return { words: ws.length, ex: ws.filter((w) => !w.ex).length, cf: ws.filter((w) => !(w.cf || []).length).length };
+  return { words: ws.length, m: ws.filter((w) => !w.m).length, ex: ws.filter((w) => !w.ex).length, cf: ws.filter((w) => !(w.cf || []).length).length };
 }
 
 export function makePrompt(topic) {
@@ -156,10 +195,49 @@ export function fillSet(set, answer) {
     const a = findIn(answer, w.w);
     if (!a) return w;
     const n = { ...w, cf: [...(w.cf || [])] };
+    if (!n.m && a.m) { n.m = a.m; filled++; }
     if (!n.ex && a.ex) { n.ex = a.ex; filled++; }
     if (!n.cf.length && (a.cf || []).length) { n.cf = a.cf.map((c) => ({ ...c })); filled++; }
     if (!n.tag && a.tag) n.tag = a.tag;
     return n;
   }) }));
   return { set: { ...set, rows }, filled };
+}
+
+const KO_SHAPE = [
+  '화나다: 가장 넓게 쓰는 보통 말',
+  '성나다: 화가 겉으로 드러난 쪽',
+  '분개하다 (formal): 옳지 않은 일에 몹시 화내는 쪽',
+  '열받다 (informal): 말로 쓰는 편한 말',
+].join('\n');
+
+export function makeKoPrompt(topic) {
+  return [
+    '아래 말과 뜻이 비슷한 한국어 낱말과 표현을 모아 주세요.',
+    '',
+    `말: ${String(topic).trim()}`,
+    '',
+    '- 실제로 자주 쓰는 것만 8~15개. 비슷한 말이 적으면 더 적어도 됩니다. 이 말도 넣으세요.',
+    '- 말마다 다른 말과 어떻게 다른지 한 줄만. 예문은 쓰지 마세요.',
+    '- 뜻이 뚜렷이 여러 갈래로 갈릴 때만 「## 갈래 이름」 줄로 나누세요.',
+    '- 딱딱한 말은 말 뒤에 (formal), 편한 말은 (informal).',
+    '- 아래 꼴 그대로 쓰고, 다른 말은 쓰지 마세요. 아래 예는 「화나다」로 든 것이니 그 말들은 가져오지 마세요.',
+    '',
+    KO_SHAPE,
+  ].join('\n');
+}
+
+export function fillKoPrompt(set) {
+  return [
+    '아래는 뜻이 비슷한 한국어 말 목록입니다. 「말: 차이」 꼴로 차이가 적혀 있지 않은 말에만, 다른 말과 어떻게 다른지 한 줄을 채워 주세요.',
+    '',
+    '- 이미 있는 줄 이름, 말, 차이는 바꾸지 말고, 말을 더하거나 빼지 마세요. 예문은 쓰지 마세요.',
+    '- 목록 전체를 아래 꼴 그대로 다시 쓰고, 다른 말은 쓰지 마세요.',
+    '',
+    KO_SHAPE,
+    '',
+    '목록:',
+    '',
+    setText(set),
+  ].join('\n');
 }

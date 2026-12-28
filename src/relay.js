@@ -52,19 +52,50 @@ export function parseKoPron(text) {
   return ps.length ? `[${ps.join('/')}]` : '';
 }
 
+// Urimalsaem codes of the entries spelled exactly `word`, homographs included; null when the search failed.
+async function openCodes(b, word, fetchFn) {
+  const r = await fetchFn(`${b}/?src=open&q=${encodeURIComponent(word)}`);
+  if (!r.ok) return null;
+  const items = arr(JSON.parse(await r.text())?.channel?.item);
+  const w = String(word).trim();
+  return [...new Set(items.filter((x) => clean(x.word).replace(/[\^-]/g, '') === w).map((x) => x.target_code || arr(x.sense)[0]?.target_code).filter(Boolean))];
+}
+
 export async function koPronRelay(base, word, fetchFn = fetch) {
   if (!base) return null;
   const b = base.replace(/\/+$/, '');
   try {
-    const r = await fetchFn(`${b}/?src=open&q=${encodeURIComponent(word)}`);
-    if (!r.ok) return null;
-    const items = arr(JSON.parse(await r.text())?.channel?.item);
-    const w = String(word).trim();
-    const hit = items.find((x) => clean(x.word).replace(/[\^-]/g, '') === w);
-    const code = hit && (hit.target_code || arr(hit.sense)[0]?.target_code);
-    if (!code) return '';
-    const v = await fetchFn(`${b}/?src=open&view=${encodeURIComponent(code)}`);
+    const codes = await openCodes(b, word, fetchFn);
+    if (!codes) return null;
+    if (!codes.length) return '';
+    const v = await fetchFn(`${b}/?src=open&view=${encodeURIComponent(codes[0])}`);
     return v.ok ? parseKoPron(await v.text()) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The words an entry lists as 비슷한말, written as the dictionary heads them ("저소-하다001") and given back plain ("저소하다").
+export function parseKoSimilar(text) {
+  let j;
+  try { j = typeof text === 'string' ? JSON.parse(text) : text; } catch { return []; }
+  const rel = arr(j && j.channel && j.channel.item).flatMap((it) => arr(it.senseInfo || it.sense_info)).flatMap((s) => arr(s.relation_info));
+  return [...new Set(rel.filter((r) => r && r.type === '비슷한말').map((r) => clean(r.word).replace(/\d+$/, '').replace(/[\^-]/g, '')).filter(Boolean))];
+}
+
+export async function koSimilarRelay(base, word, fetchFn = fetch) {
+  if (!base) return null;
+  const b = base.replace(/\/+$/, '');
+  try {
+    const codes = await openCodes(b, word, fetchFn);
+    if (!codes) return null;
+    const out = [];
+    for (const c of codes.slice(0, 3)) {
+      const v = await fetchFn(`${b}/?src=open&view=${encodeURIComponent(c)}`);
+      if (v.ok) out.push(...parseKoSimilar(await v.text()));
+    }
+    const w = String(word).trim();
+    return [...new Set(out)].filter((x) => x !== w);
   } catch {
     return null;
   }

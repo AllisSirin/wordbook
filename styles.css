@@ -368,6 +368,9 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 .sex { padding-left: 10px; border-left: 3px solid var(--line); }
 .scf { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .scf li { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; }
+.ksets { display: grid; gap: 6px; margin: 6px 0 8px; }
+.ksets .srow { align-items: center; }
+.ksets .srow > .muted { font-size: calc(13px * var(--uz)); }
 #w-count-row { flex-wrap: nowrap; }
 #w-count-row p { margin: 0; }
 /* while choosing, a row is one switch: its own buttons and links are put away */

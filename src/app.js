@@ -14,14 +14,14 @@ import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
 import { runSync, leaveGist, SyncError } from './sync.js';
 import { runRepoSync, connectRepo } from './repo.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
-import { lookupRelay, cleanRelayUrl, parseDictJson } from './relay.js';
+import { lookupRelay, cleanRelayUrl, parseDictJson, koSimilarRelay } from './relay.js';
 import { review, previewIntervals, dueWords, upcomingWords, streak, dayKey, reviewState, stageOf } from './srs.js';
 import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool, savedOther, hintOf, hintMore, normalize } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt, hasExplanation, explanationOf, otherAnswers } from './sentrev.js';
 import { BUTTONS, readLayout, moveButton } from './buttons.js';
-import { parseSet, setText, fillSet, findIn, lacking, allWords, makePrompt, fillPrompt } from './nuance.js';
+import { parseSet, setText, fillSet, findIn, lacking, allWords, makePrompt, fillPrompt, makeKoPrompt, fillKoPrompt, termKey } from './nuance.js';
 import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1903,6 +1903,19 @@ async function gotoSaved(id) {
 /* ---------- similar word sets ---------- */
 // A set is studied on its own page in the Words tab: its rows of words, and one word at a time in the sheet.
 let setPage = { at: 'list', id: '' };
+let setLang = (() => { try { return localStorage.getItem('wb-setlang') === 'ko' ? 'ko' : 'en'; } catch { return 'en'; } })();
+const langOf = (x) => (x && x.lang === 'ko' ? 'ko' : 'en');
+const plural = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
+function chooseSetLang(l) {
+  setLang = l;
+  try { localStorage.setItem('wb-setlang', l); } catch {}
+}
+function openSetPage(id) {
+  chooseSetLang('ko');
+  showTab('words');
+  setPage = { at: 'set', id };
+  showSets(true);
+}
 const setChip = (w) => `<button type="button" class="chip" data-sw="${esc(w.w)}">${esc(w.w)}${w.tag ? `<small>${esc(w.tag)}</small>` : ''}</button>`;
 function showSets(on) {
   $('w-main').hidden = on;
@@ -1919,11 +1932,20 @@ async function paintSets() {
   if (setPage.at === 'edit') return paintSetEdit(box, cur);
   if (setPage.at === 'set' && cur) return paintSet(box, cur);
   setPage = { at: 'list', id: '' };
+  const shown = sets.filter((x) => langOf(x) === setLang);
   box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back to words', 'data-sback')}<h1>Similar words</h1><button type="button" class="primary" data-snew>${ic('plus')}<span>New set</span></button></div>
-    <ul class="list">${sets.length ? sets.map((x) => { const n = allWords(x).length; return `<li data-sid="${esc(x.id)}"><div class="grow" data-sopen><div class="t">${esc(x.name || 'Untitled')}</div><div class="s">${n} ${n === 1 ? 'word' : 'words'}</div></div></li>`; }).join('') : '<li class="muted">Nothing here yet.</li>'}</ul>`;
+    <div class="seg sm" role="group" aria-label="Language">${[['en', 'English'], ['ko', 'Korean']].map(([k, l]) => `<button type="button" data-slang="${k}"${k === setLang ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'}>${l}</button>`).join('')}</div>
+    <ul class="list">${shown.length ? shown.map((x) => { const n = allWords(x).length; return `<li data-sid="${esc(x.id)}"><div class="grow" data-sopen><div class="t">${esc(x.name || 'Untitled')}</div><div class="s">${n} ${n === 1 ? 'word' : 'words'}</div></div></li>`; }).join('') : '<li class="muted">Nothing here yet.</li>'}</ul>`;
 }
 function paintSet(box, set) {
   const n = lacking(set);
+  if (langOf(set) === 'ko') {
+    const koRow = (r) => `${r.name ? `<div class="sgrp">${esc(r.name)}</div>` : ''}<ul class="scf">${r.words.map((w) => `<li>${setChip(w)}<span>${esc(w.m || '')}</span></li>`).join('')}</ul>`;
+    box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back to sets', 'data-sback')}<h1>${esc(set.name || 'Untitled')}</h1>${iconBtn('edit', 'Edit', 'data-sedit')}</div>
+    <p class="muted">${plural(n.words, 'word')}</p>
+    ${set.rows.map(koRow).join('')}`;
+    return;
+  }
   const rowHtml = (r) => `${r.name ? `<div class="sgrp">${esc(r.name)}</div>` : ''}<div class="srow">${r.words.map(setChip).join('')}</div>`;
   const main = set.rows.filter((r) => !r.look), look = set.rows.filter((r) => r.look);
   const miss = [n.ex ? `${n.ex} without an example` : '', n.cf ? `${n.cf} without words to tell apart` : ''].filter(Boolean).join(', ');
@@ -1937,6 +1959,7 @@ function paintSet(box, set) {
 function openSetWord(set, term) {
   const w = findIn(set, term);
   if (!w) return;
+  if (langOf(set) === 'ko') { const k = w.w.split(' / ')[0]; return resolveRef({ id: '', lang: 'ko', word: k, surface: k }); }
   const sayBtn = (t) => (canSpeak() ? iconBtn('speaker', 'Listen', `data-sayw="${esc(t)}"`, 'sm') : '');
   openSheet(`<div class="row between"><b class="sword">${esc(w.w)}${w.tag ? ` <span class="muted">${esc(w.tag)}</span>` : ''}</b><span class="hbtns">${sayBtn(w.w.split(' / ')[0])}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
     ${w.m ? `<p>${esc(w.m)}</p>` : ''}
@@ -1947,23 +1970,26 @@ function openSetWord(set, term) {
   $('sheet-body').querySelector('[data-slook]').onclick = (e) => openSimilar(e.currentTarget.dataset.slook);
 }
 function paintSetEdit(box, set) {
-  box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back', 'data-sback')}<h1>${set ? 'Edit set' : 'New set'}</h1>${set ? iconBtn('trash', 'Delete', 'data-sdel', 'danger') : ''}</div>
-    <label class="fld">Name<input id="st-name" autocomplete="off" placeholder="e.g. 비웃다 or scoff"></label>
-    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${toolBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) ? '' : 'primary')}</div>
+  const lang = set ? langOf(set) : setLang;
+  const ko = lang === 'ko';
+  const relay = ko ? cleanRelayUrl(state.settings.relay) : '';
+  box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back', 'data-sback')}<h1>${set ? 'Edit set' : ko ? 'New Korean set' : 'New set'}</h1>${set ? iconBtn('trash', 'Delete', 'data-sdel', 'danger') : ''}</div>
+    <label class="fld">Name<input id="st-name" autocomplete="off" placeholder="${ko ? 'e.g. 비웃다' : 'e.g. 비웃다 or scoff'}"></label>
+    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${toolBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) || relay ? '' : 'primary')}${relay ? toolBtn('book', 'From dictionary', 'id="st-dict"') : ''}</div>
     <div id="st-out" class="sent" hidden></div>
     <div id="st-paste" hidden><textarea id="st-pt" rows="5" placeholder="Paste the answer here"></textarea><div class="row"><button type="button" id="st-use">${ic('check')}<span>Use answer</span></button></div></div>
-    <label class="fld">List<textarea id="st-text" rows="14" spellcheck="false" placeholder="word: meaning"></textarea></label>
+    <label class="fld">List<textarea id="st-text" rows="14" spellcheck="false" placeholder="${ko ? '비웃다, 조소하다, 코웃음 치다' : 'word: meaning'}"></textarea></label>
     <p id="st-read" class="muted"></p>
     <details id="st-left" class="pvw" hidden><summary></summary><pre></pre></details>
     <div class="actions"><button type="button" class="primary" id="st-save">${ic('check')}<span>Save</span></button><button type="button" id="st-cancel">Cancel</button></div>`;
   let scale = !!(set && set.scale);
   $('st-name').value = set ? set.name || '' : '';
   $('st-text').value = set ? setText(set) : '';
-  const read = () => parseSet($('st-text').value);
+  const read = () => parseSet($('st-text').value, lang);
   const paintRead = () => {
     const r = read();
     const n = lacking(r);
-    $('st-read').textContent = n.words ? `${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}, ${n.words} ${n.words === 1 ? 'word' : 'words'}${n.ex ? ` · ${n.ex} without an example` : ''}${n.cf ? ` · ${n.cf} without words to tell apart` : ''}.` : '';
+    $('st-read').textContent = !n.words ? '' : ko ? `${r.rows.length > 1 ? plural(r.rows.length, 'row') + ', ' : ''}${plural(n.words, 'word')}${n.m ? ` · ${n.m} without a note` : ''}.` : `${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}, ${n.words} ${n.words === 1 ? 'word' : 'words'}${n.ex ? ` · ${n.ex} without an example` : ''}${n.cf ? ` · ${n.cf} without words to tell apart` : ''}.`;
     const lb = $('st-left');
     lb.hidden = !r.left.length;
     lb.querySelector('summary').textContent = `${r.left.length} ${r.left.length === 1 ? 'line' : 'lines'} not read`;
@@ -1972,13 +1998,13 @@ function paintSetEdit(box, set) {
   // With words in the list the AI fills in what is missing; with none it makes the list from the name.
   const question = () => {
     const r = read();
-    if (allWords(r).length) return fillPrompt(r);
+    if (allWords(r).length) return ko ? fillKoPrompt(r) : fillPrompt(r);
     const name = $('st-name').value.trim();
     if (!name) { toast('Write a name first.'); $('st-name').focus(); return ''; }
-    return makePrompt(name);
+    return ko ? makeKoPrompt(name) : makePrompt(name);
   };
   const useAnswer = (t) => {
-    const ans = parseSet(unfence(t));
+    const ans = parseSet(unfence(t), lang);
     const cur = read();
     if (!allWords(ans).length) { toast('No words found in the answer.'); return false; }
     if (allWords(cur).length) {
@@ -1987,7 +2013,7 @@ function paintSetEdit(box, set) {
       toast(f.filled ? `Filled in ${f.filled} ${f.filled === 1 ? 'part' : 'parts'}. Save to keep them.` : 'The answer had nothing to add.');
     } else {
       $('st-text').value = setText(ans);
-      scale = true;
+      scale = !ko;
       if (!$('st-name').value.trim()) $('st-name').value = ans.rows[0].words[0].w;
       toast('Save to keep the list.');
     }
@@ -1995,6 +2021,25 @@ function paintSetEdit(box, set) {
     return true;
   };
   $('st-text').oninput = paintRead;
+  if ($('st-dict')) $('st-dict').onclick = async () => {
+    const r = read();
+    const have = allWords(r);
+    const name = $('st-name').value.trim() || (have[0] && have[0].w) || '';
+    if (!name) { toast('Write a name first.'); $('st-name').focus(); return; }
+    if (!navigator.onLine) return toast('You are offline.');
+    $('st-dict').disabled = true;
+    const got = await koSimilarRelay(relay, name);
+    $('st-dict').disabled = false;
+    if (got === null) return toast('Could not reach the dictionary.');
+    if (!got.length) return toast(`The dictionary lists no similar words for “${name}”.`);
+    const keys = new Set(have.map((w) => termKey(w.w)));
+    const add = [name, ...got].filter((x) => !keys.has(termKey(x)) && keys.add(termKey(x)));
+    if (!add.length) return toast('The dictionary’s similar words are already in the list.');
+    const cur = $('st-text').value.trimEnd();
+    $('st-text').value = (cur ? cur + '\n' : '') + add.join('\n');
+    paintRead();
+    toast(`Added ${plural(add.length, 'word')}. Save to keep them.`);
+  };
   $('st-copy').onclick = async () => {
     const q = question();
     if (!q) return;
@@ -2020,8 +2065,8 @@ function paintSetEdit(box, set) {
   };
   $('st-save').onclick = async () => {
     const r = read();
-    if (!allWords(r).length) return toast('Write each word as "word: meaning".');
-    const saved = await store.saveSet({ ...(set || {}), name: $('st-name').value.trim() || r.rows[0].words[0].w, rows: r.rows, scale });
+    if (!allWords(r).length) return toast(ko ? 'Write at least one word.' : 'Write each word as "word: meaning".');
+    const saved = await store.saveSet({ ...(set || {}), name: $('st-name').value.trim() || r.rows[0].words[0].w, rows: r.rows, scale, ...(ko ? { lang: 'ko' } : {}) });
     toast('Saved.');
     goSets('set', saved.id);
   };
@@ -2037,6 +2082,11 @@ $('sets-view').addEventListener('click', async (e) => {
     return goSets('list');
   }
   if (t.closest('[data-snew]')) return goSets('edit');
+  const sl = t.closest('[data-slang]');
+  if (sl) {
+    chooseSetLang(sl.dataset.slang);
+    return paintSets();
+  }
   const open = t.closest('[data-sopen]');
   if (open) return goSets('set', open.closest('li').dataset.sid);
   const set = (await store.sets()).find((x) => x.id === setPage.id);
@@ -2453,9 +2503,48 @@ async function koCandidates(w, onPart) {
   }
 }
 
+// Under a Korean result: the Korean sets the word is in, and the sets it can be added to.
+let koSetPick = false;
+async function paintKoSets(w) {
+  const sets = (await store.sets()).filter((x) => langOf(x) === 'ko');
+  const el = $('ko-sets');
+  if (!el || $('ko-word').value.trim() !== w) return;
+  const inSets = sets.filter((x) => findIn(x, w));
+  const others = sets.filter((x) => !findIn(x, w));
+  const chip = (x, attr) => `<button type="button" class="chip" ${attr}="${esc(x.id)}">${esc(x.name || 'Untitled')}</button>`;
+  el.hidden = !inSets.length && !koSetPick;
+  el.innerHTML = (inSets.length ? `<div class="srow"><span class="muted">In sets</span>${inSets.map((x) => chip(x, 'data-kgo')).join('')}</div>` : '')
+    + (koSetPick ? `<div class="srow"><span class="muted">Add to</span>${others.map((x) => chip(x, 'data-kadd')).join('')}<button type="button" class="chip" data-knew>${ic('plus', 14)}New set</button></div>` : '');
+  el.onclick = async (e) => {
+    const go = e.target.closest('[data-kgo]');
+    if (go) return openSetPage(go.dataset.kgo);
+    const addTo = e.target.closest('[data-kadd]');
+    if (addTo) {
+      const set = sets.find((x) => x.id === addTo.dataset.kadd);
+      if (!set) return;
+      const rows = set.rows.map((r) => ({ ...r, words: [...r.words] }));
+      let row = [...rows].reverse().find((r) => !r.look);
+      if (!row) { row = { name: '', words: [] }; rows.push(row); }
+      row.words.push({ w, m: '', ex: '', cf: [] });
+      await store.saveSet({ ...set, rows });
+      koSetPick = false;
+      paintKoSets(w);
+      toast(`Added to “${set.name || 'Untitled'}”.`, { label: 'Undo', run: async () => { await store.saveSet(set); paintKoSets(w); } });
+      return;
+    }
+    if (e.target.closest('[data-knew]')) {
+      const made = await store.saveSet({ name: w, lang: 'ko', rows: [{ name: '', words: [{ w, m: '', ex: '', cf: [] }] }] });
+      koSetPick = false;
+      paintKoSets(w);
+      toast('Saved to a new set.', { label: 'Open', run: () => openSetPage(made.id) });
+    }
+  };
+}
+
 async function koLookup(w) {
   state.lookupSeq++;
   const seq = ++state.koSeq;
+  koSetPick = false;
   const box = $('ko-result');
   const isRef = koKind === 'ref';
   box.hidden = false;
@@ -2482,7 +2571,8 @@ async function koLookup(w) {
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}<span class="ph">${esc(pron)}</span>${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
-    <div class="tools">${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? toolBtn('sparkle', 'Ask AI', 'id="ko-askai"') : ''}</div>
+    <div class="tools">${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? toolBtn('sparkle', 'Ask AI', 'id="ko-askai"') : ''}${isRef ? '' : toolBtn('similar', 'Add to set', 'id="ko-setadd"')}</div>
+    ${isRef ? '' : '<div id="ko-sets" class="ksets" hidden></div>'}
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
     ${pending.length ? '<p class="muted">Looking up more…</p>' : ''}
@@ -2493,6 +2583,7 @@ async function koLookup(w) {
     <div class="actions"><button class="primary grow" id="ko-save">${ic('check')}<span>Save</span></button>${koFor ? '' : `<button id="ko-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>`}</div>`;
   const sync = () => { $('ko-save').disabled = !($('ko-meaning').value.trim() || box.querySelector('input[name=ko-pick]:checked')); };
   if (box.querySelector('[data-ksay]')) box.querySelector('[data-ksay]').onclick = () => say(w, 'ko');
+  if ($('ko-setadd')) { $('ko-setadd').onclick = () => { koSetPick = !koSetPick; paintKoSets(w); }; paintKoSets(w); }
   $('ko-save').onclick = koSave;
   if ($('ko-later')) $('ko-later').onclick = koLater;
   if ($('ko-askai')) $('ko-askai').onclick = () => sendToAi(`다음 이름이 무엇인지 한국어로 간단히 설명해 주세요. 사람, 장소, 단체, 사건, 작품, 물건, 음식, 용어 중 무엇인지도 알려 주세요: ${w}`);
