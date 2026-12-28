@@ -646,6 +646,7 @@ async function openReader(t, { resume = false, quiet = false, at = null } = {}) 
   await refreshSaved();
   $('read-input').hidden = true;
   $('read-view').hidden = false;
+  showBar(true);
   $('read-title').innerHTML = t.book && t.title ? `<span class="rt-book">${esc(t.book)} · </span>${esc(t.title)}` : esc(t.title || t.book || '');
   renderReader();
   const rd = await readingMeta();
@@ -766,6 +767,21 @@ async function savePos() {
   await store.setMeta('reading', rd);
 }
 window.addEventListener('scroll', () => { clearTimeout(posTimer); posTimer = setTimeout(savePos, 350); }, { passive: true });
+// Reading on down, the bar steps out of the way as a phone browser's address bar does; a little scroll up brings it back.
+// Jumps the app makes itself (resuming, keeping a word in place while a sheet opens) and moving selection handles do not count.
+let barY = 0;
+let barRun = 0;
+function showBar(on) { $('read-view').classList.toggle('barhid', !on); }
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  const d = y - barY;
+  barY = y;
+  if ($('read-view').hidden || state.restoring || document.documentElement.classList.contains('selmove')) { barRun = 0; return; }
+  if (y < 80) { barRun = 0; showBar(true); return; }
+  barRun = d * barRun > 0 ? barRun + d : d;
+  if (barRun > 24) showBar(false);
+  else if (barRun < -24) showBar(true);
+}, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
 window.addEventListener('pagehide', savePos);
 
@@ -890,7 +906,7 @@ async function refreshTodo() {
   if (!b || !state.text) return;
   const n = (await todoList()).length;
   b.hidden = n === 0;
-  b.querySelector('span').textContent = String(n);
+  b.querySelector('.badge').textContent = n > 99 ? '99+' : String(n);
   b.setAttribute('aria-label', `Look up ${n}`);
 }
 async function gotoNextTodo(from, skipSame = false) {
@@ -944,21 +960,39 @@ function closeKeepingPlace(anchor) {
   requestAnimationFrame(tick);
 }
 
+// The same row starts and ends a text: previous chapter, library, next chapter; at the end also back to the top.
+function chapterNav(prev, next, end) {
+  const side = (t, dir) => {
+    if (!t) return '<span></span>';
+    const label = dir === 'next' ? 'Next' : 'Previous';
+    return `<button class="chp${dir === 'next' ? ' primary' : ''}" data-ch="${dir}" title="${label}: ${esc(t.title)}">${dir === 'prev' ? ic('back') : ''}<span><small>${label}</small><b>${esc(t.title)}</b></span>${dir === 'next' ? ic('fwd') : ''}</button>`;
+  };
+  return `${side(prev, 'prev')}<span class="chmid">${iconBtn('book', 'Back to library', 'data-ch="lib"')}${end ? iconBtn('up', 'Back to top', 'data-ch="top"') : ''}</span>${side(next, 'next')}`;
+}
 async function renderEnd() {
   const t = state.text;
   const { prev, next } = nearChapters(await store.texts(), t);
-  let box = $('read-end');
-  if (!box) { box = document.createElement('div'); box.id = 'read-end'; box.className = 'row wrap'; $('reader').after(box); }
-  box.innerHTML = `${prev ? `<button id="end-prev">${ic('playback')}<span>Previous: ${esc(prev.title)}</span></button>` : ''}${next ? `<button class="primary" id="end-next">${ic('play')}<span>Next: ${esc(next.title)}</span></button>` : ''}<button id="end-back" ${next ? '' : 'class="primary"'}>${ic('back')}<span>Back to library</span></button>${iconBtn('up', 'Back to top', 'id="end-top"')}`;
-  $('end-back').onclick = leaveReader;
-  $('end-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (next) $('end-next').onclick = async () => { await savePos(); openReader(next); };
-  const toPrev = async () => { await savePos(); openReader(prev); };
-  if (prev) $('end-prev').onclick = toPrev;
-  const top = $('btn-prev');
-  top.hidden = !prev;
-  top.onclick = prev ? toPrev : null;
-  if (prev) { top.title = `Previous: ${prev.title}`; top.setAttribute('aria-label', top.title); }
+  const box = (id, put) => {
+    let b = $(id);
+    if (!b) { b = document.createElement('div'); b.id = id; b.className = 'chnav'; b.setAttribute('role', 'navigation'); b.setAttribute('aria-label', 'Chapters'); put(b); }
+    return b;
+  };
+  const head = box('read-start', (b) => $('reader').before(b));
+  const end = box('read-end', (b) => $('reader').after(b));
+  head.hidden = !prev && !next;
+  head.innerHTML = chapterNav(prev, next, false);
+  end.innerHTML = chapterNav(prev, next, true);
+  const onClick = async (e) => {
+    const b = e.target.closest('[data-ch]');
+    if (!b) return;
+    const k = b.dataset.ch;
+    if (k === 'lib') return leaveReader();
+    if (k === 'top') return window.scrollTo({ top: 0, behavior: 'smooth' });
+    await savePos();
+    openReader(k === 'next' ? next : prev);
+  };
+  head.onclick = onClick;
+  end.onclick = onClick;
 }
 
 async function leaveReader() {

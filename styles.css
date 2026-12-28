@@ -111,10 +111,14 @@ nav button.on { color: var(--accent); font-weight: 600; }
 #tab-words .bar h1 { font-size: calc(22px * var(--uz)); }
 .rbar { position: sticky; top: var(--offh, 0px); z-index: 4; background: var(--bg); padding: 6px 0 4px; margin: 0 0 4px; }
 .rbar .bar { gap: 4px; }
+.rbar { transition: transform .2s; }
+#read-view.barhid .rbar:not(:focus-within) { transform: translateY(calc(-100% - 4px - var(--offh, 0px))); }
+@media (prefers-reduced-motion: reduce) { .rbar { transition: none; } }
+#btn-todo { position: relative; }
+#btn-todo .badge { top: -6px; right: -6px; left: auto; min-width: 18px; text-align: center; }
 .prog { height: 3px; margin: 6px 0 0; background: var(--line); border-radius: 2px; }
 .prog i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
 #r-progress { flex: 1; }
-#btn-todo { flex: none; }
 /* On a phone the reader's bar has room for the chapter only, and the chapter is what tells texts apart. */
 @media (max-width: 599px) { .rt-book { display: none; } }
 .toast button { min-height: calc(28px * var(--uz)); margin-left: 8px; padding: 2px 12px; color: #fff; background: transparent; border: 1px solid #fff9; border-radius: 14px; }
@@ -215,7 +219,16 @@ nav button.on { color: var(--accent); font-weight: 600; }
 #compose .fld { margin: 12px 0 4px; }
 #compose .row { margin-top: 12px; }
 #r-scope { margin: 0 0 12px; }
+.chnav { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: stretch; }
+#read-start { margin: 4px 0 16px; }
 #read-end { margin: 32px 0 24px; }
+.chmid { display: flex; align-items: center; gap: 4px; }
+.chp { width: 100%; min-width: 0; min-height: calc(44px * var(--uz)); padding: 4px 8px; gap: 4px; justify-content: flex-start; text-align: left; }
+.chp[data-ch=next] { justify-content: flex-end; text-align: right; }
+.chp > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.chp small { font-size: calc(11px * var(--uz)); color: var(--muted); }
+.chp.primary small { color: inherit; opacity: .85; }
+.chp b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 600; overflow-wrap: anywhere; }
 #reader { font-family: var(--rd-font, inherit); font-size: var(--rd-size, 19px); letter-spacing: var(--rd-ls, 0); line-height: var(--rd-lh, 2); white-space: pre-wrap; word-break: break-word; }
 .w { cursor: pointer; border-radius: 4px; }
 .w:hover, .w.on { background: var(--sel); }
