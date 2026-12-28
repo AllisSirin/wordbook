@@ -275,7 +275,7 @@ function openSheet(html) {
   if (dlg && $('sheet-body').contains(dlg)) { dlg.hidden = true; document.body.appendChild(dlg); }
   koCardHome();
   $('sheet-body').innerHTML = html;
-  $('sheet-body').classList.remove('folded');
+  $('sheet-body').classList.remove('folded', 'tall');
   $('sheet').hidden = false;
   syncSheetPad();
 }
@@ -1211,11 +1211,36 @@ async function sendToAi(prompt) {
   window.open(state.settings.ai, '_blank', 'noopener');
 }
 
+// The answer lands below the question tools, often under the sheet's lower edge: the sheet grows and keeps
+// the answer's first line under its top row while it comes in, until you scroll or tap in the sheet.
+function showAnswer(out) {
+  const sb = $('sheet-body');
+  if (!sb.contains(out)) return;
+  sb.classList.add('tall');
+  if (out.pin) return;
+  const pin = () => {
+    if (!out.isConnected || out.hidden || !sb.contains(out)) return stop();
+    const top = sb.querySelector('.sh-top') || sb.firstElementChild;
+    for (let i = 0; i < 2; i++) {
+      const d = out.getBoundingClientRect().top - (top && top !== out ? top.getBoundingClientRect().bottom : sb.getBoundingClientRect().top) - 8;
+      if (Math.abs(d) < 1) break;
+      sb.scrollTop += d;
+    }
+  };
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(pin) : null;
+  const evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  function stop() { if (ro) ro.disconnect(); evs.forEach((e) => sb.removeEventListener(e, stop)); out.pin = null; }
+  evs.forEach((e) => sb.addEventListener(e, stop, { passive: true }));
+  out.pin = stop;
+  if (ro) ro.observe(out);
+  pin();
+}
 // On failure the part that arrived stays on `out.partial`, in its own form, so the paste box can start from it instead of a copy of the screen.
 async function streamInto(out, prompt) {
   out.partial = '';
   out.cut = '';
   out.hidden = false;
+  showAnswer(out);
   out.classList.add('md');
   out.textContent = 'Writing the answer…';
   let raf = 0;
@@ -1402,7 +1427,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     paintSentStrip($('ask-sent'), sentence);
     toast(mode === 'drill' ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
   };
-  const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; wantPaste = true; refresh(); };
+  const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; $('sheet-body').classList.remove('tall'); wantPaste = true; refresh(); };
   const refresh = () => {
     $('ask-pre').textContent = toCopy();
     $('ask-paste').hidden = !wantPaste;
@@ -1438,6 +1463,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   $('ask-tr').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
+    showAnswer(out);
     if (!navigator.onLine) { out.textContent = 'You are offline. Translating needs a connection. Copy the prompt and ask later.'; return; }
     out.textContent = 'Translating…';
     if (hasKey(state.settings)) {
@@ -1451,6 +1477,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   if ($('ask-run')) $('ask-run').onclick = async () => {
     const out = $('ask-out');
     out.hidden = false;
+    showAnswer(out);
     if (!navigator.onLine) { out.textContent = 'You are offline. The AI answer needs a connection. Copy the prompt and ask later.'; return; }
     const mode = cur, q = $('ask-q').value;
     const t = await streamInto(out, build());
@@ -1468,6 +1495,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
     out.classList.add('md');
     out.innerHTML = renderMd(t);
     $('ask-paste').hidden = true;
+    showAnswer(out);
   };
   wireNote($('ask-note'), async (m) => {
     const k = await keepSentence(sentence, part().join(' '), '');
