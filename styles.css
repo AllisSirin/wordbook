@@ -112,7 +112,7 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .rbar { position: sticky; top: var(--offh, 0px); z-index: 4; background: var(--bg); padding: 6px 0 4px; margin: 0 0 4px; }
 .rbar .bar { gap: 4px; }
 .rbar { transition: transform .2s; }
-#read-view.barhid .rbar:not(:focus-within) { transform: translateY(calc(-100% - 4px - var(--offh, 0px))); }
+#read-view.barhid .rbar:not(:focus-within) { transform: translateY(calc(-100% + 7px)); }
 @media (prefers-reduced-motion: reduce) { .rbar { transition: none; } }
 #btn-todo { position: relative; }
 #btn-todo .badge { top: -6px; right: -6px; left: auto; min-width: 18px; text-align: center; }
