@@ -20,6 +20,7 @@ import { shrinkImage, fetchShrunk } from './img.js';
 import { buildQuestion, pickType, isCorrect, sentencePool, savedOther, hintOf, hintMore, normalize } from './quiz.js';
 import { fullHtml, tabsOf } from './fullview.js';
 import { isSent, dueSentences, upcomingSentences, markParts, drillPrompt, hasExplanation, explanationOf, otherAnswers } from './sentrev.js';
+import { BUTTONS, readLayout, moveButton } from './buttons.js';
 import { parseSet, setText, fillSet, findIn, lacking, allWords, makePrompt, fillPrompt } from './nuance.js';
 import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isWeak, topConfusion, pairOf, pairWords, buildRound, scoreAnswer } from './sounds.js';
 
@@ -1391,7 +1392,7 @@ function pasteDrill(out, w, msg, { tools = true, showQ = false, draft = '', q = 
   };
 }
 
-function openAsk({ text, index, mode = 'grammar' }) {
+function openAsk({ text, index, mode = btnLayout.first }) {
   state.copyText = text;
   const body = state.text.body;
   const at = Math.min(index, body.length - 1);
@@ -1401,7 +1402,7 @@ function openAsk({ text, index, mode = 'grammar' }) {
   const around = contextAround(body, s0, s1);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
-    <div class="tools strip">${canBePhrase(text) ? toolBtn('swap', 'Phrase', 'id="ask-phrase"') : ''}${toolBtn('list', 'Paragraph', 'id="ask-ctx"')}${toolBtn('sparkle', 'Ask AI', 'id="ask-go"')}${toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary')}</div></div>
+    ${btnRow('sent', { phrase: canBePhrase(text) ? toolBtn('swap', 'Phrase', 'id="ask-phrase"') : '', para: toolBtn('list', 'Paragraph', 'id="ask-ctx"'), ai: toolBtn('sparkle', 'Ask AI', 'id="ask-go"'), copyq: toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary') })}</div>
     <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div id="ask-sent" hidden></div>
     <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break it down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
@@ -1439,6 +1440,8 @@ function openAsk({ text, index, mode = 'grammar' }) {
     document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('primary', b.dataset.mode === cur));
   };
   document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => { if (cur !== b.dataset.mode) wantPaste = true; cur = b.dataset.mode; if (cur === 'free') $('ask-q').focus(); refresh(); }));
+  // The question type to start with may sit past the edge of its row.
+  { const mb = $('sheet-body').querySelector('.modes .primary'), row = mb && mb.parentElement; if (mb && mb.getBoundingClientRect().right > row.getBoundingClientRect().right) row.scrollLeft += mb.getBoundingClientRect().left - row.getBoundingClientRect().left - 8; }
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
   $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value);
@@ -1572,21 +1575,120 @@ async function paintForms(ctx, data) {
   };
 }
 
+// The tools of the word and sentence sheets: one row in the order picked in Edit buttons, the rest under More.
+const BTN_KEY = 'wb-buttons';
+const askModes = () => ['drill', ...Object.keys(ASK_MODES)];
+let btnLayout = readLayout(null, askModes());
+try { btnLayout = readLayout(localStorage.getItem(BTN_KEY), askModes()); } catch {}
+const BTN_INFO = {
+  word: { sentence: ['swap', 'Sentence'], topic: ['check', 'Topic', 'while reading'], naver: ['naver', 'Naver'], web: ['globe', 'Web'], images: ['image', 'Images'], ai: ['sparkle', 'Ask AI'], copyq: ['qcopy', 'Copy question'] },
+  sent: { phrase: ['swap', 'Phrase', 'short selections'], para: ['list', 'Paragraph'], ai: ['sparkle', 'Ask AI'], copyq: ['qcopy', 'Copy question'] },
+};
+const tagB = (html, id) => html.replace(/^<(button|a) /, `<$1 data-b="${id}" `);
+function btnRow(kind, html) {
+  const c = btnLayout[kind];
+  const one = (id) => (html[id] ? tagB(html[id], id) : '');
+  return `<div class="tools strip" data-bset="${kind}">${c.shown.map(one).join('')}${toolBtn('more', 'More', 'type="button" data-bm aria-expanded="false"')}</div>
+    <div class="tools" data-bmore hidden>${c.more.map(one).join('')}${toolBtn('edit', 'Edit buttons', 'type="button" data-bedit')}</div>`;
+}
+// Moved, not drawn again: each button keeps what it was wired to.
+function layRow(row) {
+  const c = btnLayout[row.dataset.bset], box = row.nextElementSibling;
+  const all = new Map([...row.querySelectorAll('[data-b]'), ...box.querySelectorAll('[data-b]')].map((e) => [e.dataset.b, e]));
+  for (const id of c.shown) if (all.has(id)) row.insertBefore(all.get(id), row.querySelector('[data-bm]'));
+  for (const id of c.more) if (all.has(id)) box.insertBefore(all.get(id), box.querySelector('[data-bedit]'));
+}
+document.addEventListener('click', (e) => {
+  const m = e.target.closest('[data-bm]');
+  if (m) {
+    const box = m.parentElement.nextElementSibling;
+    box.hidden = !box.hidden;
+    m.setAttribute('aria-expanded', String(!box.hidden));
+    return;
+  }
+  if (e.target.closest('[data-bedit]')) openButtonEditor();
+});
+function saveLayout(l) {
+  btnLayout = readLayout(l, askModes());
+  try { localStorage.setItem(BTN_KEY, JSON.stringify(btnLayout)); } catch {}
+  document.querySelectorAll('[data-bset]').forEach(layRow);
+}
+// Opened over a sheet, it puts that sheet back as it was when closed.
+function openButtonEditor() {
+  const body = $('sheet-body');
+  const back = !$('sheet').hidden && !koInSheet() && !body.contains($('edit-dlg')) ? { nodes: [...body.childNodes], cls: body.className, top: body.scrollTop } : null;
+  if (back) body.replaceChildren();
+  openSheet(`<div class="sh-top"><div class="row between"><b>Edit buttons</b><span class="hbtns">${iconBtn('x', 'Close', 'data-bclose', 'sm')}</span></div></div><div id="be-body" class="be"></div>`);
+  body.classList.add('tall');
+  const item = (kind, id, on) => {
+    const [icon, label, note] = BTN_INFO[kind][id];
+    return `<li data-id="${id}">${on ? `<span class="hd" aria-label="Drag to reorder" title="Drag to reorder">${ic('grip', 18)}</span>` : ''}${ic(icon, 18)}<span class="nm">${label}${note ? ` <span class="muted">(${note})</span>` : ''}</span><button type="button" data-mv>${on ? 'Move to More' : 'Show'}</button></li>`;
+  };
+  const list = (kind, title) => `<h3>${title}</h3><div class="grp">Shown</div><ul data-k="${kind}" data-on="1">${btnLayout[kind].shown.map((id) => item(kind, id, true)).join('')}</ul>
+    <div class="grp">In More</div><ul data-k="${kind}" data-on="0">${btnLayout[kind].more.map((id) => item(kind, id, false)).join('')}</ul>`;
+  const paint = () => {
+    const box = $('be-body');
+    if (!box) return;
+    box.innerHTML = `${list('word', 'Word')}${list('sent', 'Sentence')}
+      <label class="fl">Question type to start with<div class="picker"><select id="be-first">${askModes().map((m) => `<option value="${m}"${m === btnLayout.first ? ' selected' : ''}>${esc(modeLabel(m))}</option>`).join('')}</select></div></label>
+      <div class="actions"><button type="button" id="be-reset">Reset</button></div>`;
+    box.querySelectorAll('[data-mv]').forEach((b) => (b.onclick = () => {
+      const ul = b.closest('ul');
+      saveLayout(moveButton(btnLayout, ul.dataset.k, b.closest('li').dataset.id, ul.dataset.on === '1'));
+      paint();
+    }));
+    box.querySelectorAll('ul[data-on="1"]').forEach(dragSort);
+    $('be-first').onchange = () => saveLayout({ ...btnLayout, first: $('be-first').value });
+    $('be-reset').onclick = () => { saveLayout(null); try { localStorage.removeItem(BTN_KEY); } catch {} paint(); };
+  };
+  // Dragged by its handle, a button takes the place it is let go at.
+  const dragSort = (ul) => ul.querySelectorAll('.hd').forEach((h) => h.addEventListener('pointerdown', (e) => {
+    const li = h.closest('li');
+    e.preventDefault();
+    li.classList.add('drag');
+    const move = (ev) => {
+      const after = [...ul.children].filter((x) => x !== li).find((x) => ev.clientY < x.getBoundingClientRect().top + x.offsetHeight / 2);
+      ul.insertBefore(li, after || null);
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      li.classList.remove('drag');
+      const k = ul.dataset.k;
+      saveLayout({ ...btnLayout, [k]: { ...btnLayout[k], shown: [...ul.children].map((x) => x.dataset.id) } });
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  }));
+  paint();
+  body.querySelector('[data-bclose]').onclick = () => {
+    if (!back || !$('be-body')) return closeSheet();
+    body.replaceChildren(...back.nodes);
+    body.className = back.cls;
+    document.querySelectorAll('[data-bset]').forEach(layRow);
+    syncSheetPad();
+    body.scrollTop = back.top;
+  };
+}
+$('set-buttons').onclick = () => openButtonEditor();
+
 function buildLookupSheet(ctx, data) {
   const { phrase, sentence, lang } = ctx;
   const live = () => ctx.seq === state.lookupSeq;
   const hl = sentence ? esc(sentence).replace(esc(phrase), `<b>${esc(phrase)}</b>`) : '';
   const html = `<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div>${ctx.free ? '' : `<span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span>`}</div>
     <div id="lk-forms" class="forms" hidden></div>
-    <div class="tools strip">
-      ${sentence && lang === 'en' ? toolBtn('swap', 'Sentence', 'id="btn-drill"') : ''}
-      ${ctx.free ? '' : `<button type="button" class="tl" id="lk-kind" aria-pressed="false" title="Save as a topic">${ic('check', 18)}<span>Topic</span></button>`}
-      ${toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"')}
-      ${toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"')}
-      ${toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-img"')}
-      ${toolBtn('sparkle', 'Ask AI', 'id="btn-ai"')}
-      ${toolBtn('qcopy', 'Copy question', 'id="btn-copy"')}
-    </div>
+    ${btnRow('word', {
+      sentence: sentence && lang === 'en' ? toolBtn('swap', 'Sentence', 'id="btn-drill"') : '',
+      topic: ctx.free ? '' : `<button type="button" class="tl" id="lk-kind" aria-pressed="false" title="Save as a topic">${ic('check', 18)}<span>Topic</span></button>`,
+      naver: toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"'),
+      web: toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"'),
+      images: toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-imgs"'),
+      ai: toolBtn('sparkle', 'Ask AI', 'id="btn-ai"'),
+      copyq: toolBtn('qcopy', 'Copy question', 'id="btn-copy"'),
+    })}
     </div>
     <div id="lk-saved" class="saved" hidden></div>
     <div id="lk-sent" hidden></div>

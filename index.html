@@ -34,6 +34,7 @@
 <link rel="modulepreload" href="src/ipa.js">
 <link rel="modulepreload" href="src/sounds.js">
 <link rel="modulepreload" href="src/nuance.js">
+<link rel="modulepreload" href="src/buttons.js">
 </head>
 <body>
 <div id="offline-bar" class="offbar" role="status" hidden>Offline</div>
@@ -130,6 +131,7 @@
         <label id="set-voice-en-l" hidden>English voice <select id="set-voice-en"></select></label>
         <label id="set-voice-ko-l" hidden>Korean voice <select id="set-voice-ko"></select></label>
         <label class="chk"><input id="set-auto" type="checkbox"><span>Auto-play pronunciation in review</span></label>
+        <div class="field"><span class="fl">Look-up buttons</span><div class="row"><button id="set-buttons">Edit buttons</button></div></div>
         <label>Open AI questions in
           <select id="set-ai">
             <option value="https://chatgpt.com/">ChatGPT</option>

@@ -1,6 +1,6 @@
 /* Wordbook styles. One scale for controls:
    regular 36px (page actions, fields, dialogs), compact 32px (inside cards, notice rows, the sheet),
-   tool 44px (icon with a label under it; in the sheet, a row of compact chips that scrolls sideways). Text sizes: 11 (tab bar, tool labels), 13 (small tags),
+   tool chip 32px (icon beside a short label; the sheet's tools are one row of them that scrolls sideways). Text sizes: 11 (tab bar, tool labels), 13 (small tags),
    14 (buttons, secondary text), 16 (body, fields), 18 (sheet word, reader bar), 22 (page title), 32 (due count).
    Spacing: 4, 8, 12, 16, 24. */
 
@@ -59,9 +59,10 @@ button:focus-visible, input:focus, textarea:focus, select:focus { outline: 2px s
 .ib.sm, .list .ib, .sheet-body .ib { width: calc(32px * var(--uz)); height: calc(32px * var(--uz)); }
 .ib.sm .ic, .list .ib .ic, .sheet-body .ib .ic { width: 17px; height: 17px; }
 
-/* tool buttons: icon with a short label under it */
-.tl { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex: none; gap: 2px; min-width: calc(48px * var(--uz)); min-height: calc(44px * var(--uz)); padding: 4px 3px; font-size: calc(11px * var(--uz)); font-weight: 400; line-height: 1.1; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; cursor: pointer; }
+/* tool buttons: a chip with an icon beside a short label */
+.tl { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 4px; min-height: calc(32px * var(--uz)); padding: 3px 10px; font-size: calc(14px * var(--uz)); font-weight: 400; line-height: 1.1; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; cursor: pointer; }
 .tl span { text-align: center; white-space: nowrap; }
+.tl .ic { width: calc(16px * var(--uz)); height: calc(16px * var(--uz)); }
 
 /* chips: a choice that can be on, or the book a word belongs to */
 .chip { min-height: calc(32px * var(--uz)); padding: 2px 12px; border-radius: 16px; font-size: calc(14px * var(--uz)); }
@@ -282,18 +283,25 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .sheet-body .cand { padding: 4px 8px; }
 
 .sheet-body .actions { position: sticky; bottom: -10px; z-index: 1; gap: 6px; margin: 8px 0 -10px; padding: 4px 0; background: var(--card); box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }
-.list li .tools, #r-card .tools, .sheet-body .tools, #ko-result .tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; position: static; padding: 0; box-shadow: none; }
+.list li .tools, #r-card .tools, .sheet-body .tools, #ko-result .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; position: static; padding: 0; box-shadow: none; }
 .sheet-body .actions.tools { margin: 8px 0 0; }
-.sheet-body .tools .tl, #ko-result .tools .tl { min-width: calc(44px * var(--uz)); }
 /* The sheet's tools and question kinds stay one row, so what you read keeps the room; the rest is a swipe away. */
 .sheet-body .tools.strip, #ko-result .tools.strip, .sheet-body .modes { flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .sheet-body .tools.strip::-webkit-scrollbar, #ko-result .tools.strip::-webkit-scrollbar, .sheet-body .modes::-webkit-scrollbar { display: none; }
-.sheet-body .tools.strip .tl, #ko-result .tools.strip .tl { flex-direction: row; gap: 4px; min-width: 0; min-height: calc(32px * var(--uz)); padding: 3px 10px; font-size: calc(14px * var(--uz)); }
-.tools.strip .tl .ic { width: calc(16px * var(--uz)); height: calc(16px * var(--uz)); }
 .sheet-body .modes button { flex: none; }
 #lk-kind.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 #lk-kind:not(.on) .ic { display: none; }
 #lk-simf .sim { margin: 6px 0 2px; }
+.be h3 { margin: 12px 0 4px; font-size: calc(16px * var(--uz)); }
+.be .grp { margin: 8px 0 4px; font-size: calc(13px * var(--uz)); color: var(--muted); }
+.be ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.be ul:empty { display: none; }
+.be li { display: flex; align-items: center; gap: 8px; min-height: calc(40px * var(--uz)); padding: 2px 8px; font-size: calc(14px * var(--uz)); background: var(--card); }
+.be li + li { border-top: 1px solid var(--line); }
+.be li .nm { flex: 1; min-width: 0; }
+.be li .hd { display: inline-flex; padding: 4px; color: var(--muted); cursor: grab; touch-action: none; }
+.be li.drag { background: var(--sel); }
+.be .fl { margin-top: 12px; }
 .lkin .row.between > div { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 #ask-out { white-space: pre-wrap; line-height: 1.7; }
 #ask-out.md { white-space: normal; font-size: calc(16px * var(--uz)); line-height: 1.7; }

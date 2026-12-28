@@ -29,6 +29,8 @@ const P = {
   bookmark: '<path d="M7 4h10v16l-5-4-5 4z"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   fast: '<path d="M4 6l8 6-8 6zM12 6l8 6-8 6z"/>',
+  more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+  grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   qcopy: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   naver: '<path d="M7 18V6l10 12V6"/>',
