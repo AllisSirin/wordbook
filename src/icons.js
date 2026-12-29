@@ -32,7 +32,8 @@ const P = {
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
-  qcopy: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  qcopy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M12.3 12.4a1.8 1.8 0 1 1 2.5 1.7c-.5.2-.8.6-.8 1.1M14 17.4h.01"/>',
+  para: '<path d="M13 4v16M17 4v16M19 4H9.5a4.5 4.5 0 0 0 0 9H13"/>',
   naver: '<path d="M7 18V6l10 12V6"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/>',
   similar: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
@@ -50,7 +51,15 @@ export function toolBtn(name, label, attrs = '', cls = '') {
   return `<button class="tl ${cls}" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></button>`;
 }
 
-// Links are only Naver, Web and Images, whose marks say what they are, so they go without the name.
 export function toolLink(name, label, href, attrs = '') {
-  return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} aria-label="${label}" title="${label}">${ic(name, 18)}</a>`;
+  return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></a>`;
+}
+
+// For buttons and links whose mark says what they do; the name is still read out and shown on hover.
+export function markBtn(name, label, attrs = '', cls = '') {
+  return `<button class="tl sq ${cls}" ${attrs} aria-label="${label}" title="${label}">${ic(name, 18)}</button>`;
+}
+
+export function markLink(name, label, href, attrs = '') {
+  return `<a class="tl sq" href="${href}" target="_blank" rel="noopener" ${attrs} aria-label="${label}" title="${label}">${ic(name, 18)}</a>`;
 }

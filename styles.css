@@ -63,6 +63,7 @@ button:focus-visible, input:focus, textarea:focus, select:focus { outline: 2px s
 .tl { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 4px; min-height: calc(32px * var(--uz)); padding: 3px 10px; font-size: calc(14px * var(--uz)); font-weight: 400; line-height: 1.1; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; cursor: pointer; }
 .tl span { text-align: center; white-space: nowrap; }
 .tl .ic { width: calc(16px * var(--uz)); height: calc(16px * var(--uz)); }
+.tl.sq { width: calc(32px * var(--uz)); padding: 0; }
 
 /* chips: a choice that can be on, or the book a word belongs to */
 .chip { min-height: calc(32px * var(--uz)); padding: 2px 12px; border-radius: 16px; font-size: calc(14px * var(--uz)); }

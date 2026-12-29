@@ -10,7 +10,7 @@ import { hasKey, aiWord, aiRef, aiKoWord, aiExample, aiAsk, geminiCall, backupCa
 import { speak, canSpeak, unlockSpeech, hasVoice, pickVoice, speechLang, voiceChoices, voiceLabel, voiceName, listVoices, pickRecording } from './speech.js';
 import { pronWord, pronStale, wiktPron } from './ipa.js';
 import { renderMd, forPaste, unfence, cleanSaved } from './md.js';
-import { ic, iconBtn, toolBtn, toolLink } from './icons.js';
+import { ic, iconBtn, toolBtn, toolLink, markBtn, markLink } from './icons.js';
 import { runSync, leaveGist, SyncError } from './sync.js';
 import { runRepoSync, connectRepo } from './repo.js';
 import { buildCandidates, joinMeanings, tagOf } from './cands.js';
@@ -1284,7 +1284,7 @@ function offerSave(out, save, discard) {
 const modeLabel = (m) => (m === 'drill' ? 'Break down' : (ASK_MODES[m] && ASK_MODES[m].label) || 'Answer');
 const answersHtml = (list, del = false) => (list || []).map((a) => {
   const about = a.q || a.part || '';
-  return `<details class="pvw ans1" data-at="${a.at}"><summary>${esc(modeLabel(a.mode))}${about ? ': ' + esc(about.length > 80 ? about.slice(0, 80) + '…' : about) : ''}</summary><div class="md">${renderMd(a.text)}</div>${del ? `<div class="tools">${toolBtn('trash', 'Delete', 'data-ans-del')}</div>` : ''}</details>`;
+  return `<details class="pvw ans1" data-at="${a.at}"><summary>${esc(modeLabel(a.mode))}${about ? ': ' + esc(about.length > 80 ? about.slice(0, 80) + '…' : about) : ''}</summary><div class="md">${renderMd(a.text)}</div>${del ? `<div class="tools">${markBtn('trash', 'Delete', 'data-ans-del')}</div>` : ''}</details>`;
 }).join('');
 // The other answers kept with a sentence, under its explanation.
 async function paintAnswers(box, w) {
@@ -1343,7 +1343,7 @@ async function drillInto(out, w, { again = false } = {}) {
 }
 
 // Two ways to get an explanation, side by side: the app's AI answers now, or the question is copied for any AI and its answer pasted.
-const drillTools = () => `${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-da') : ''}${toolBtn('qcopy', 'Copy question', 'data-dq')}`;
+const drillTools = () => `${hasKey(state.settings) ? markBtn('sparkle', 'Ask AI', 'data-da') : ''}${markBtn('qcopy', 'Copy question', 'data-dq')}`;
 function bindDrillTools(box, out, w) {
   const da = box.querySelector('[data-da]');
   if (da) da.onclick = () => askDrill(out, w);
@@ -1411,7 +1411,7 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   const around = contextAround(body, s0, s1);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
   openSheet(`<div class="sh-top">${sentTop(esc(shown), iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm') + iconBtn('down', 'Collapse', 'data-fold', 'sm') + iconBtn('x', 'Close', 'data-close', 'sm'))}
-    ${btnRow('sent', { phrase: canBePhrase(text) ? toolBtn('swap', 'Phrase', 'id="ask-phrase"') : '', para: toolBtn('list', 'Paragraph', 'id="ask-ctx"'), ai: toolBtn('sparkle', 'Ask AI', 'id="ask-go"'), copyq: toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary') })}</div>
+    ${btnRow('sent', { phrase: canBePhrase(text) ? markBtn('swap', 'Phrase', 'id="ask-phrase"') : '', para: markBtn('para', 'Paragraph', 'id="ask-ctx"'), ai: markBtn('sparkle', 'Ask AI', 'id="ask-go"'), copyq: markBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary') })}</div>
     <div id="ask-sent" hidden></div>
     <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
@@ -1589,13 +1589,13 @@ let btnLayout = readLayout(null, askModes());
 try { btnLayout = readLayout(localStorage.getItem(BTN_KEY), askModes()); } catch {}
 const BTN_INFO = {
   word: { sentence: ['swap', 'Sentence'], topic: ['check', 'Topic', 'while reading'], naver: ['naver', 'Naver'], web: ['globe', 'Web'], images: ['image', 'Images'], ai: ['sparkle', 'Ask AI'], copyq: ['qcopy', 'Copy question'] },
-  sent: { phrase: ['swap', 'Phrase', 'short selections'], para: ['list', 'Paragraph'], ai: ['sparkle', 'Ask AI'], copyq: ['qcopy', 'Copy question'] },
+  sent: { phrase: ['swap', 'Phrase', 'short selections'], para: ['para', 'Paragraph'], ai: ['sparkle', 'Ask AI'], copyq: ['qcopy', 'Copy question'] },
 };
 const tagB = (html, id) => html.replace(/^<(button|a) /, `<$1 data-b="${id}" `);
 function btnRow(kind, html) {
   const c = btnLayout[kind];
   const one = (id) => (html[id] ? tagB(html[id], id) : '');
-  return `<div class="tools strip" data-bset="${kind}">${c.shown.map(one).join('')}${toolBtn('more', 'More', 'type="button" data-bm aria-expanded="false"')}</div>
+  return `<div class="tools strip" data-bset="${kind}">${c.shown.map(one).join('')}${markBtn('more', 'More', 'type="button" data-bm aria-expanded="false"')}</div>
     <div class="tools" data-bmore hidden>${c.more.map(one).join('')}${toolBtn('edit', 'Edit buttons', 'type="button" data-bedit')}</div>`;
 }
 // Moved, not drawn again: each button keeps what it was wired to.
@@ -1688,13 +1688,13 @@ function buildLookupSheet(ctx, data) {
   const html = `<div class="sh-top"><div class="row between"><div><span class="word" id="lk-word">${esc(phrase)}</span><span class="ph" id="lk-ph"></span> ${SAY()}</div>${ctx.free ? '' : `<span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span>`}</div>
     <div id="lk-forms" class="forms" hidden></div>
     ${btnRow('word', {
-      sentence: sentence && lang === 'en' ? toolBtn('swap', 'Sentence', 'id="btn-drill"') : '',
+      sentence: sentence && lang === 'en' ? markBtn('swap', 'Sentence', 'id="btn-drill"') : '',
       topic: ctx.free ? '' : `<button type="button" class="tl" id="lk-kind" aria-pressed="false" title="Save as a topic">${ic('check', 18)}<span>Topic</span></button>`,
-      naver: toolLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"'),
-      web: toolLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"'),
-      images: toolLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-imgs"'),
-      ai: toolBtn('sparkle', 'Ask AI', 'id="btn-ai"'),
-      copyq: toolBtn('qcopy', 'Copy question', 'id="btn-copy"'),
+      naver: markLink('naver', 'Naver', naverUrl(phrase, lang), 'id="lk-naver"'),
+      web: markLink('globe', 'Web', refSearchUrl(phrase), 'id="lk-search"'),
+      images: markLink('image', 'Images', imgSearchUrl(phrase), 'id="lk-imgs"'),
+      ai: markBtn('sparkle', 'Ask AI', 'id="btn-ai"'),
+      copyq: markBtn('qcopy', 'Copy question', 'id="btn-copy"'),
     })}
     </div>
     <div id="lk-saved" class="saved" hidden></div>
@@ -1972,7 +1972,7 @@ function openSetWord(set, term) {
     ${w.m ? `<p>${esc(w.m)}</p>` : ''}
     ${w.ex ? `<p class="sex">${esc(w.ex)} ${sayBtn(w.ex)}</p>` : ''}
     ${(w.cf || []).length ? `<div class="fl">Easy to mix up</div><ul class="scf">${w.cf.map((c) => `<li>${findIn(set, c.w) ? `<button type="button" class="chip" data-sw="${esc(c.w)}">${esc(c.w)}</button>` : `<b>${esc(c.w)}</b>`}<span>${esc(c.d)}</span></li>`).join('')}</ul>` : ''}
-    <div class="tools">${toolBtn('search', 'Look up', `data-slook="${esc(w.w.split(' / ')[0])}"`)}</div>`);
+    <div class="tools">${markBtn('search', 'Look up', `data-slook="${esc(w.w.split(' / ')[0])}"`)}</div>`);
   $('sheet-body').querySelectorAll('[data-sw]').forEach((b) => (b.onclick = () => openSetWord(set, b.dataset.sw)));
   $('sheet-body').querySelector('[data-slook]').onclick = (e) => openSimilar(e.currentTarget.dataset.slook);
 }
@@ -1982,7 +1982,7 @@ function paintSetEdit(box, set) {
   const relay = ko ? cleanRelayUrl(state.settings.relay) : '';
   box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back', 'data-sback')}<h1>${set ? 'Edit set' : ko ? 'New Korean set' : 'New set'}</h1>${set ? iconBtn('trash', 'Delete', 'data-sdel', 'danger') : ''}</div>
     <label class="fld">Name<input id="st-name" autocomplete="off" placeholder="${ko ? 'e.g. 비웃다' : 'e.g. 비웃다 or scoff'}"></label>
-    <div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${toolBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) || relay ? '' : 'primary')}${relay ? toolBtn('book', 'From dictionary', 'id="st-dict"') : ''}</div>
+    <div class="tools">${hasKey(state.settings) ? markBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${markBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) || relay ? '' : 'primary')}${relay ? toolBtn('book', 'From dictionary', 'id="st-dict"') : ''}</div>
     <div id="st-out" class="sent" hidden></div>
     <div id="st-paste" hidden><textarea id="st-pt" rows="5" placeholder="Paste the answer here"></textarea><div class="row"><button type="button" id="st-use">${ic('check')}<span>Use answer</span></button></div></div>
     <label class="fld">List<textarea id="st-text" rows="14" spellcheck="false" placeholder="${ko ? '비웃다, 조소하다, 코웃음 치다' : 'word: meaning'}"></textarea></label>
@@ -2121,7 +2121,7 @@ function topicType(refAi, wikiLines) {
 // The picture box of the edit window, offered wherever a topic is saved.
 function picField(id) {
   return `<div class="fl picf" id="${id}-pic">Picture
-      <div class="photo-row tools"><img id="${id}-img" alt="" hidden>${toolBtn('image', 'Search', `type="button" id="${id}-imgfind"`)}${toolBtn('trash', 'Remove', `type="button" id="${id}-imgdel" hidden`, 'danger')}</div>
+      <div class="photo-row tools"><img id="${id}-img" alt="" hidden>${toolBtn('image', 'Search', `type="button" id="${id}-imgfind"`)}${markBtn('trash', 'Remove', `type="button" id="${id}-imgdel" hidden`, 'danger')}</div>
       <input id="${id}-imgurl" type="url" placeholder="Or paste a picture link, or the picture itself" autocomplete="off">
       <div id="${id}-imgres" class="imgres" hidden></div>
     </div>`;
@@ -2578,7 +2578,7 @@ async function koLookup(w) {
   const onlyMt = list.length > 0 && list.every((x) => x.src === 'mt');
   const none = error === 'offline' ? 'You are offline and have not looked this up before. Save it now with Later and it fills in when you are back online.' : `${NOTE[error] || NOTE.notfound}${isRef ? ' Save it to look up later, or type what you know.' : ''}`;
   box.innerHTML = `<div class="word">${esc(w)}<span class="ph">${esc(pron)}</span>${hasVoice('ko') ? ` ${iconBtn('speaker', 'Listen', 'data-ksay', 'sm')}` : ''}</div>
-    <div class="tools">${toolLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${toolLink('globe', 'Web', refSearchUrl(w))}${toolLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? toolBtn('sparkle', 'Ask AI', 'id="ko-askai"') : ''}${isRef ? '' : toolBtn('similar', 'Add to set', 'id="ko-setadd"')}</div>
+    <div class="tools">${markLink('naver', 'Naver', naverUrl(w, 'ko'))}${isRef ? `${markLink('globe', 'Web', refSearchUrl(w))}${markLink('image', 'Images', imgSearchUrl(w))}` : ''}${isRef && !list.length ? markBtn('sparkle', 'Ask AI', 'id="ko-askai"') : ''}${isRef ? '' : toolBtn('similar', 'Add to set', 'id="ko-setadd"')}</div>
     ${isRef ? '' : '<div id="ko-sets" class="ksets" hidden></div>'}
     ${list.length ? `<div class="cands" id="ko-cands">${list.map((x, i) => `<label class="cand${x.src === 'mt' ? ' weak' : ''}"><input type="checkbox" name="ko-pick" value="${i}"${i === pre || ticked.has(x.text) ? ' checked' : ''}><span>${isRef && x.img ? `<img class="thumb" src="${esc(x.img)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}<span class="ct">${esc(x.text)}</span><span class="muted"> ${x.pos && x.pos !== 'reference' ? esc(x.pos) + ' · ' : ''}${KO_SRC[x.src]}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">source</a>` : ''}</span></label>`).join('')}</div>`
       : pending.length ? '' : `<p class="muted">${none}</p>`}
@@ -2813,7 +2813,7 @@ const wordLi = (w) => {
   const tags = sent ? '<span class="s">Sentence</span>' : w.pending ? '<span class="s">To look up</span>' : ref ? `<span class="s">${esc(w.rtype || 'Topic')}</span>` : '';
   const src = w.found ? (w.found.url ? ` <a href="${esc(w.found.url)}" target="_blank" rel="noopener">source</a>` : '') : '';
   const stuck = w.pending && !w.found && (w.noAuto || w.tryAt) && w.kind !== 'ref';
-  const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="tools">${hasKey(state.settings) ? toolBtn('sparkle', 'Ask AI', 'data-act="aiw"') : ''}${toolBtn('edit', 'Type', 'data-act="edit"')}${toolLink('globe', 'Web', refSearchUrl(w.surface || w.word))}</div>`
+  const found = stuck ? `<div class="s">${w.noAuto ? 'None of the found meanings fit.' : 'Not found automatically.'}</div><div class="tools">${hasKey(state.settings) ? markBtn('sparkle', 'Ask AI', 'data-act="aiw"') : ''}${toolBtn('edit', 'Type', 'data-act="edit"')}${markLink('globe', 'Web', refSearchUrl(w.surface || w.word))}</div>`
     : !w.found ? (ref && !w.pending ? '' : w.pending && w.kind === 'ref' ? '<div class="s">' + (w.tryAt ? 'Not found automatically. ' : '') + '<button data-act="resolve">Search by hand</button></div>' : '') : w.pending ? `<div class="s">Found${src}</div>${foundPicks(w, true)}<div class="acts2"><button data-act="use" class="primary">Use ticked</button><button data-act="nofit">None fit</button></div>` : `<div class="s">New info${src}</div>${foundPicks(w)}<div class="acts2"><button data-act="add">Add</button> <button data-act="replace">Replace</button> <button data-act="dismiss">Dismiss</button></div>`;
   const st = w.stats || {};
   const stat = sent ? `<span class="s">${sentWhen(w)}</span>` : (!ref || w.review) && (st.right || st.wrong) ? `<span class="s">${st.right || 0} right · ${st.wrong || 0} wrong</span>` : '';
@@ -2830,11 +2830,11 @@ const wordLi = (w) => {
     ${w.meaning || ref ? `<div class="wb">${ref ? `<img class="thumb" data-key="${esc(w.key)}" alt="" hidden>` : ''}${esc(w.meaning || '')}</div>` : ''}
     ${w.sentence ? `<div class="s">“${esc(w.sentence)}”</div>` : ''}
     ${sent && w.note ? `<div class="s">Your question: ${esc(w.note)}</div>` : ''}
-    ${sent && hasExplanation(w) ? `<details class="pvw drill" data-long="drill"${byAns ? ' data-byans' : ''}><summary>Explanation${byAns ? ' <span class="muted" data-em></span>' : ''}</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${sent && hasExplanation(w) ? `<details class="pvw drill" data-long="drill"${byAns ? ' data-byans' : ''}><summary>Explanation${byAns ? ' <span class="muted" data-em></span>' : ''}</summary><div class="md"></div><div class="tools">${markBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${sent && !hasExplanation(w) ? '<div class="s">No explanation yet.</div>' : ''}
     ${sent && hasLong(w, 'drill') && w.drillStale ? '<div class="s">You added a part or a question after the explanation was saved.</div>' : ''}
     ${sent && hasLong(w, 'answers') ? `<details class="pvw ans" data-long="answers"${byAns ? ' hidden' : ''}><summary>Other answers</summary><div class="md"></div></details>` : ''}
-    ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${toolBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
+    ${hasLong(w, 'memo') ? `<details class="pvw memo" data-long="memo"><summary>Note</summary><div class="md"></div><div class="tools">${markBtn('edit', 'Edit', 'data-act="edit"')}</div></details>` : ''}
     ${found}
     <div class="wf">${place}${stat}<div class="acts">${acts}</div></div></li>`;
 };
