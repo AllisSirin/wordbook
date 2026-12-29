@@ -277,7 +277,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .sheet-body .sent.sx { display: flex; align-items: center; gap: 8px; }
 .sheet-body .sent.sx > span { flex: 1; min-width: 0; }
 .sheet-body .sent.sx b { background: var(--known); }
-.sheet-body .sent.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.sheet-body .word.stx { font-size: calc(15px * var(--uz)); font-weight: 600; cursor: pointer; }
+.sheet-body .word.stx.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sheet-body input.meaning { width: 100%; margin: 4px 0; }
 .sheet-body .cands { margin: 6px 0 2px; gap: 4px; }
 .sheet-body .cand { padding: 4px 8px; }

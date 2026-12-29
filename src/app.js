@@ -26,6 +26,14 @@ import { VOWELS, CONSONANTS, PAIRS, tipLines, missNote, soundIndex, markIpa, isW
 
 const $ = (id) => document.getElementById(id);
 const SAY = () => canSpeak() ? iconBtn('speaker', 'Listen', 'data-say', 'sm') + `<button class="chip" data-accent title="Switch US / UK accent">${state.settings.accent === 'UK' ? 'UK' : 'US'}</button>` : '';
+// A sentence sheet heads with the sentence and its Listen, as a word sheet heads with the word.
+const sentTop = (html, hbtns) => `<div class="row between"><div><span class="word stx clamp" id="sh-text">${html}</span>${SAY()}</div><span class="hbtns">${hbtns}</span></div>`;
+function wireSentTop(text) {
+  state.sayText = text;
+  $('sh-text').onclick = () => $('sh-text').classList.toggle('clamp');
+  const sw = $('sheet-body').querySelector('[data-say]');
+  if (sw) sw.onclick = () => say(text, 'en');
+}
 unlockSpeech();
 // Voices differ from device to device, so the one picked is kept on this device only, per accent.
 const voiceKey = (lang) => 'wb-voice:' + speechLang(lang, state.settings.accent);
@@ -1028,8 +1036,9 @@ async function openInText(w) {
   openLookup({ phrase: at.exact ? state.text.body.slice(at.index, at.index + at.length).replace(/\s+/g, ' ') : w.surface || w.word, index: at.index, todo: true });
 }
 function openSentSheet(w) {
-  openSheet(`<div class="sh-top"><div class="row between"><b>Saved sentence</b><span class="hbtns">${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div></div>
-    <div class="sent">${markParts(w.surface, w.focus, esc)}</div>${w.note ? `<p class="muted">Your question: ${esc(w.note)}</p>` : ''}<div id="ss-one"></div><div id="ss-ans"></div>${noteBox('ss-note', true)}`);
+  openSheet(`<div class="sh-top">${sentTop(markParts(w.surface, w.focus, esc), iconBtn('down', 'Collapse', 'data-fold', 'sm') + iconBtn('x', 'Close', 'data-close', 'sm'))}</div>
+    ${w.note ? `<p class="muted">Your question: ${esc(w.note)}</p>` : ''}<div id="ss-one"></div><div id="ss-ans"></div>${noteBox('ss-note', true)}`);
+  wireSentTop(w.surface.slice(0, 600));
   drillInto($('ss-one'), w);
   paintAnswers($('ss-ans'), w);
   wireNote($('ss-note'), (m) => keepMemo(w.id, m));
@@ -1061,7 +1070,7 @@ function switchAccent() {
   $('set-accent').value = state.settings.accent;
   fillVoices();
   document.querySelectorAll('[data-accent]').forEach((b) => (b.textContent = state.settings.accent));
-  const w = $('lk-word') ? $('lk-word').textContent : '';
+  const w = $('lk-word') ? $('lk-word').textContent : $('sh-text') ? state.sayText : '';
   if (w) say(w, 'en');
 }
 $('sheet-body').addEventListener('click', (e) => {
@@ -1272,7 +1281,7 @@ function offerSave(out, save, discard) {
   box.querySelector('[data-kd]').onclick = () => { box.remove(); discard(); };
 }
 
-const modeLabel = (m) => (m === 'drill' ? 'Break it down' : (ASK_MODES[m] && ASK_MODES[m].label) || 'Answer');
+const modeLabel = (m) => (m === 'drill' ? 'Break down' : (ASK_MODES[m] && ASK_MODES[m].label) || 'Answer');
 const answersHtml = (list, del = false) => (list || []).map((a) => {
   const about = a.q || a.part || '';
   return `<details class="pvw ans1" data-at="${a.at}"><summary>${esc(modeLabel(a.mode))}${about ? ': ' + esc(about.length > 80 ? about.slice(0, 80) + '…' : about) : ''}</summary><div class="md">${renderMd(a.text)}</div>${del ? `<div class="tools">${toolBtn('trash', 'Delete', 'data-ans-del')}</div>` : ''}</details>`;
@@ -1401,17 +1410,16 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   const sentence = body.slice(s0, s1).replace(/\s+/g, ' ').trim().slice(0, 1500);
   const around = contextAround(body, s0, s1);
   const shown = text.length > 300 ? text.slice(0, 300) + '…' : text;
-  openSheet(`<div class="sh-top"><div class="row between"><b>Ask AI</b><span class="hbtns">${iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm')}${iconBtn('down', 'Collapse', 'data-fold', 'sm')}${iconBtn('x', 'Close', 'data-close', 'sm')}</span></div>
+  openSheet(`<div class="sh-top">${sentTop(esc(shown), iconBtn('copy', 'Copy the selected text', 'data-copytext', 'sm') + iconBtn('down', 'Collapse', 'data-fold', 'sm') + iconBtn('x', 'Close', 'data-close', 'sm'))}
     ${btnRow('sent', { phrase: canBePhrase(text) ? toolBtn('swap', 'Phrase', 'id="ask-phrase"') : '', para: toolBtn('list', 'Paragraph', 'id="ask-ctx"'), ai: toolBtn('sparkle', 'Ask AI', 'id="ask-go"'), copyq: toolBtn('qcopy', 'Copy question', 'id="ask-copy"', hasKey(state.settings) ? '' : 'primary') })}</div>
-    <div class="sent clamp" id="ask-sel">${esc(shown)} ${canSpeak() ? iconBtn('speaker', 'Listen', 'id="ask-say"', 'sm') : ''}</div>
     <div id="ask-sent" hidden></div>
-    <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break it down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
+    <div class="modes"><button data-mode="drill" class="${mode === 'drill' ? 'primary' : ''}">Break down</button>${Object.entries(ASK_MODES).map(([k, m]) => `<button data-mode="${k}" class="${k === mode ? 'primary' : ''}">${m.label}</button>`).join('')}</div>
     <input class="meaning" id="ask-q" placeholder="Your question (optional)" autocomplete="off">
     <details class="pvw"><summary>Preview prompt</summary><pre id="ask-pre"></pre></details>
     <div id="ask-out" class="sent" hidden></div>
     <div id="ask-paste" hidden><textarea id="ask-pt" rows="4" placeholder="Paste the AI's answer here to keep it with the sentence"></textarea><div class="row"><button id="ask-keep">${ic('check')}<span>Save answer</span></button></div></div>
     ${noteBox('ask-note', true)}
-    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${canBePhrase(text) ? `<button id="ask-pend" title="Save only the words and look them up later">${ic('clock')}<span>Later</span></button>` : ''}<button id="ask-later" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button></div>`);
+    <div class="actions">${hasKey(state.settings) ? `<button id="ask-run" class="primary">${ic('sparkle')}<span>Answer here</span></button>` : ''}${canBePhrase(text) ? `<button id="ask-pend" title="Save only the words and look them up later">${ic('clock')}<span>Later</span></button>` : ''}<button id="ask-later" title="Save the sentence">${ic('bookmark')}<span>Mark</span></button></div>`);
   let cur = mode;
   let sel = text;
   // The paste box is for an answer from another AI app, which may have been asked before this window opened.
@@ -1421,8 +1429,8 @@ function openAsk({ text, index, mode = btnLayout.first }) {
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : around })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
   const toCopy = () => forPaste(build());
-  // A Break it down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it,
-  // and the first of them stands as the explanation until there is a Break it down one.
+  // A Break down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it,
+  // and the first of them stands as the explanation until there is a Break down one.
   const keepAnswer = async (t, mode, q) => {
     const k = await keepSentence(sentence, part().join(' '), mode === 'drill' ? q : '');
     if (!k) return toast('No sentence found here.');
@@ -1459,8 +1467,7 @@ function openAsk({ text, index, mode = btnLayout.first }) {
     closeKeepingPlace(a);
   };
   $('ask-ctx').onclick = () => { sel = context; $('ask-ctx').disabled = true; refresh(); toast('Paragraph added to the prompt.'); };
-  if ($('ask-say')) $('ask-say').onclick = (e) => { e.stopPropagation(); say(text.slice(0, 600), 'en'); };
-  $('ask-sel').onclick = () => $('ask-sel').classList.toggle('clamp');
+  wireSentTop(text.slice(0, 600));
   $('ask-copy').onclick = async () => {
     wantPaste = true;
     refresh();
@@ -1706,7 +1713,7 @@ function buildLookupSheet(ctx, data) {
     <div class="actions">
       <button class="primary" id="btn-save">${ic('check')}<span>Save</span></button>
       <button id="btn-later" title="Save only the word and look it up later">${ic('clock')}<span>Later</span></button>
-      ${sentence ? `<button id="btn-sent" title="Mark this sentence to read later">${ic('bookmark')}<span>Sentence</span></button>` : ''}
+      ${sentence ? `<button id="btn-sent" title="Save the sentence">${ic('bookmark')}<span>Mark</span></button>` : ''}
     </div>`;
   // Typed in the Look up tab: the panel sits under the box like a Korean result, not over the screen.
   // Only one panel may hold the lk- ids at a time, or the lookup paints into the hidden one.

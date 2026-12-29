@@ -5,7 +5,7 @@ import { hasLong } from './store.js';
 
 export const isSent = (w) => w.kind === 'sent' && !!w.surface;
 
-// A sentence's explanation is its Break it down answer; without one, the first other answer kept with it, shown with its kind.
+// A sentence's explanation is its Break down answer; without one, the first other answer kept with it, shown with its kind.
 // The light record says whether there is one; the text needs the whole record.
 export const hasExplanation = (w) => hasLong(w, 'drill') || hasLong(w, 'answers');
 export function explanationOf(w) {

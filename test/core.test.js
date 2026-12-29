@@ -491,7 +491,7 @@ describe('구문별 해석 질문', () => {
   test('끊어서 해석, 짚을 점, 전체 번역을 요구한다', () => {
     const p = aiPrompt({ mode: 'grammar', text: 'He ended up giving in to her.', context: 'Ctx.' });
     for (const k of ['구(phrase)와 절(clause)', '한국어 번역', '관용표현·구동사', '전치사', '전체', '서론이나 인사말 없이']) expect(p).toContain(k);
-    expect(ASK_MODES.grammar.label).toBe('Phrase by phrase');
+    expect(ASK_MODES.grammar.label).toBe('Chunks');
   });
 });
 

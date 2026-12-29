@@ -28,7 +28,7 @@ test('the drill question names the stuck parts and the note, not only a translat
   expect(q).toContain('의미 단위');
 });
 
-test('without a Break it down answer, the first other answer is the explanation, with its kind', () => {
+test('without a Break down answer, the first other answer is the explanation, with its kind', () => {
   const a1 = { mode: 'phrase', text: 'P', at: 1 }, a2 = { mode: 'translate', text: 'T', at: 2 };
   const w = { id: 's', kind: 'sent', surface: 's', answers: [a1, a2] };
   expect(hasExplanation(w)).toBe(true);

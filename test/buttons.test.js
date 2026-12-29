@@ -3,7 +3,7 @@ import { BUTTONS, readLayout, moveButton } from '../src/buttons.js';
 
 const MODES = ['drill', 'grammar', 'explain'];
 
-test('nothing saved: every button shows in its own order, Phrase by phrase first', () => {
+test('nothing saved: every button shows in its own order, Chunks first', () => {
   const l = readLayout(null, MODES);
   expect(l.word).toEqual({ shown: BUTTONS.word, more: [] });
   expect(l.sent).toEqual({ shown: BUTTONS.sent, more: [] });

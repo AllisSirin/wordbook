@@ -13,7 +13,7 @@ export function naverUrl(word, lang) {
 
 export const ASK_MODES = {
   grammar: {
-    label: 'Phrase by phrase',
+    label: 'Chunks',
     intro: '구(phrase)와 절(clause) 단위로 끊어서 하나씩 해석하고, 한국인 학습자가 헷갈릴 만한 점을 짚어 주세요.',
     ask: [
       '1. 문장을 의미 단위(구·절)로 끊어서 번호를 붙이고, 각 단위마다 아래를 써 주세요.',
@@ -27,7 +27,7 @@ export const ASK_MODES = {
   },
   explain: { label: 'Explain', intro: '글의 흐름 속에서 무슨 뜻인지 한국어로 설명해 주세요.', ask: ['1. 글 전체 흐름에서 이 부분이 말하려는 것', '2. 어려운 표현이나 숨은 뜻, 뉘앙스', '3. 쉬운 말로 다시 쓰기'] },
   translate: { label: 'Translate', intro: '자연스러운 한국어로 번역해 주세요.', ask: ['1. 자연스러운 한국어 번역', '2. 직역하면 어색해지는 부분과 이유'] },
-  free: { label: 'Ask freely', ask: [] },
+  free: { label: 'Free', ask: [] },
 };
 
 export function aiPrompt({ word, sentence, context, text, mode = 'word', question = '' }) {

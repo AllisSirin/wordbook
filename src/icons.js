@@ -50,6 +50,7 @@ export function toolBtn(name, label, attrs = '', cls = '') {
   return `<button class="tl ${cls}" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></button>`;
 }
 
+// Links are only Naver, Web and Images, whose marks say what they are, so they go without the name.
 export function toolLink(name, label, href, attrs = '') {
-  return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} title="${label}">${ic(name, 18)}<span>${label}</span></a>`;
+  return `<a class="tl" href="${href}" target="_blank" rel="noopener" ${attrs} aria-label="${label}" title="${label}">${ic(name, 18)}</a>`;
 }
