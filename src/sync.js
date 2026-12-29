@@ -130,7 +130,7 @@ async function gh(token, path, init = {}, fetchFn = fetch) {
   try {
     res = await fetchFn(API + path, {
       ...init,
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
     });
   } catch {
     throw new SyncError('network', 'Could not reach GitHub. Check your internet.');

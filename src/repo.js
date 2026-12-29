@@ -132,7 +132,7 @@ async function send(token, path, init, fetchFn) {
     return await fetchFn(API + path, {
       cache: 'no-store',
       ...init,
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(init && init.body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', ...(init && init.body ? { 'Content-Type': 'application/json' } : {}) },
     });
   } catch {
     throw new SyncError('network', 'Could not reach GitHub. Check your internet.');
