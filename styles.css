@@ -241,7 +241,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .w.sent, .g.sent, .gp.sent, .w.foc, .g.foc, .gp.foc, .w.ins, .g.ins { box-shadow: inset 0 -2px 0 var(--sentl); }
 .g.hq.sent, .g.hq.foc, .g.hq.ins { box-shadow: none; }
 .g.hq.sent > :not(.q), .g.hq.foc > :not(.q), .g.hq.ins > :not(.q) { box-shadow: inset 0 -2px 0 var(--sentl); }
-.w.sent, .w.pend.sent { border-radius: 0; }
+/* Rounded corners would bend the line at both ends of every word. */
+.w.sent, .w.foc, .w.ins { border-radius: 0; }
 .w.topic, .g.topic, .gp.topic { background: var(--topc); }
 .w.foc, .g.foc, .gp.foc { background: var(--focc); }
 
@@ -352,14 +353,17 @@ mark { padding: 0 2px; color: inherit; background: var(--focc); border-radius: 4
 .picf .imgres .more { grid-column: 1 / -1; }
 
 /* ---------- words tab ---------- */
-/* search on its own line, then the filters share the next line at their natural width */
+/* the title, search and Similar words share a line, then the filters share the next at their natural width */
 #w-main > .row { flex-wrap: wrap; margin-bottom: 8px; }
-#w-main > .row input { flex: 1 1 100%; }
+.wtop h1 { flex: none; }
+.wtop input { flex: 1; min-width: 0; }
 #w-main > .row select { flex: 1 1 auto; min-width: 0; }
 .wtop, #sets-view .stop { margin: 8px 0 12px; }
 #sets-view .list [data-sopen] { cursor: pointer; }
 #sets-view .fld textarea { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
-#sets-view .fld + .fld, #sets-view .tools + .fld, #st-paste + .fld { margin-top: 12px; }
+.st-row { margin-top: 4px; }
+#st-paste { margin-top: 8px; }
+#st-paste + .fld { margin-top: 12px; }
 #st-read { margin: 6px 0 0; }
 .sgrp { margin: 14px 0 6px; font-size: calc(14px * var(--uz)); font-weight: 600; }
 .srow { display: flex; flex-wrap: wrap; gap: 6px; }

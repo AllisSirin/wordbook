@@ -1981,8 +1981,8 @@ function paintSetEdit(box, set) {
   const ko = lang === 'ko';
   const relay = ko ? cleanRelayUrl(state.settings.relay) : '';
   box.innerHTML = `<div class="bar stop">${iconBtn('back', 'Back', 'data-sback')}<h1>${set ? 'Edit set' : ko ? 'New Korean set' : 'New set'}</h1>${set ? iconBtn('trash', 'Delete', 'data-sdel', 'danger') : ''}</div>
-    <label class="fld">Name<input id="st-name" autocomplete="off" placeholder="${ko ? 'e.g. 비웃다' : 'e.g. 비웃다 or scoff'}"></label>
-    <div class="tools">${hasKey(state.settings) ? markBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${markBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) || relay ? '' : 'primary')}${relay ? toolBtn('book', 'From dictionary', 'id="st-dict"') : ''}</div>
+    <label class="fld" for="st-name">Name</label>
+    <div class="row st-row"><input id="st-name" autocomplete="off" placeholder="${ko ? 'e.g. 비웃다' : 'e.g. 비웃다 or scoff'}">${hasKey(state.settings) ? iconBtn('sparkle', 'Ask AI', 'id="st-ask"') : ''}${iconBtn('qcopy', 'Copy question', 'id="st-copy"', hasKey(state.settings) || relay ? '' : 'primary')}${relay ? iconBtn('dict', 'From dictionary', 'id="st-dict"') : ''}</div>
     <div id="st-out" class="sent" hidden></div>
     <div id="st-paste" hidden><textarea id="st-pt" rows="5" placeholder="Paste the answer here"></textarea><div class="row"><button type="button" id="st-use">${ic('check')}<span>Use answer</span></button></div></div>
     <label class="fld">List<textarea id="st-text" rows="14" spellcheck="false" placeholder="${ko ? '비웃다, 조소하다, 코웃음 치다' : 'word: meaning'}"></textarea></label>
