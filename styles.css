@@ -227,6 +227,7 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .chmid { display: flex; align-items: center; gap: 4px; }
 .chp { width: 100%; min-width: 0; min-height: calc(44px * var(--uz)); padding: 4px 8px; gap: 4px; justify-content: flex-start; text-align: left; }
 .chp[data-ch=next] { justify-content: flex-end; text-align: right; }
+.chp[data-ch=add] { justify-content: center; text-align: center; }
 .chp > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .chp small { font-size: calc(11px * var(--uz)); color: var(--muted); }
 .chp.primary small { color: inherit; opacity: .85; }

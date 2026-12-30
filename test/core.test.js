@@ -5,7 +5,7 @@ import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
-import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters } from '../src/text.js';
+import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes, savedOther, hintOf, hintMore, inflect, formTag } from '../src/quiz.js';
 import { ASK_MODES, parseGoogle, koMeaning, translateGoogle, parseEnglish, parseKoWiktionary, parseKoExtract, lookupEnglish, lookupKorean, aiPrompt, naverUrl, guessRefType, REF_TYPES } from '../src/dict.js';
 import { pickVoice, speechLang, hasVoice, voiceChoices, voiceLabel, shortName, voiceName } from '../src/speech.js';
@@ -2285,6 +2285,27 @@ describe('read chapters in the list', () => {
   });
   test('nothing read leaves the order alone', () => {
     expect(readLast({}, t.slice().reverse()).map((x) => x.title)).toEqual(['E', 'D', 'C', 'B', 'A']);
+  });
+});
+
+describe('the title of a new chapter', () => {
+  test('a heading on the first line is taken off the text', () => {
+    expect(splitTitle('Chapter 13\n\nThe night was cold.')).toEqual({ title: 'Chapter 13', body: 'The night was cold.' });
+    expect(splitTitle('\n4th December\r\nThe ice held.\n\nMore.')).toEqual({ title: '4th December', body: 'The ice held.\n\nMore.' });
+    expect(splitTitle('The Rise of Quiet Cities\nBy noon they were empty.').title).toBe('The Rise of Quiet Cities');
+  });
+  test('a first line of the text itself stays', () => {
+    for (const s of ['“Run,” she said\nHe ran.', 'The road was empty.\nHe ran.', 'She stopped—\nHe ran.', 'and then, at last,\nHe ran.',
+      'The keeper walked along the narrow\nshingle path.', `${'x'.repeat(61)}\nHe ran.`, 'Chapter 13', 'Chapter 13\n\n']) expect(splitTitle(s)).toBeNull();
+  });
+  test('the number after the last chapter', () => {
+    const book = (...titles) => titles.map((title, i) => ({ id: (1.7e12 + i).toString(36), title, book: 'X' }));
+    expect(nextTitle(book('CHAPTER 2', 'CHAPTER 10', 'CHAPTER 9'), 'X')).toBe('CHAPTER 11');
+    expect(nextTitle(book('Prologue', 'Chapter 1'), 'X')).toBe('Chapter 2');
+    expect(nextTitle(book('7'), 'X')).toBe('8');
+    for (const t of ['4th December', 'Chapter 2: After', '2026', 'Epilogue']) expect(nextTitle(book(t), 'X')).toBe('');
+    expect(nextTitle(book('Chapter 1'), 'Y')).toBe('');
+    expect(nextTitle(book('Chapter 1'), '')).toBe('');
   });
 });
 

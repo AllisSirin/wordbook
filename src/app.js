@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -570,6 +570,9 @@ async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   $('text-body').value = text ? text.body : '';
   $('text-title').value = text ? text.title : '';
   await renderBookChips(text ? text.book || '' : book);
+  state.autoTitle = '';
+  state.lineTitle = false;
+  if (!text) await putNextTitle();
   $('compose-title').textContent = text ? 'Edit text' : 'New text';
   $('btn-saveread').hidden = !!text;
   closeSheet();
@@ -577,10 +580,38 @@ async function openCompose({ text = null, book = '', from = 'lib' } = {}) {
   $('read-input').hidden = false;
   showCompose(true);
 }
-$('btn-new').addEventListener('click', async () => {
-  const rd = await readingMeta();
-  const last = (await store.texts()).find((t) => t.id === rd.open);
-  openCompose({ book: last ? last.book || '' : '' });
+$('btn-new').addEventListener('click', () => openCompose());
+
+// The title box is filled for you until you type in it.
+const titleFree = () => !$('text-title').value.trim() || $('text-title').value === state.autoTitle;
+function putTitle(v) { $('text-title').value = state.autoTitle = v; }
+async function putNextTitle() {
+  const v = nextTitle(await store.texts(), $('text-book').value);
+  if (titleFree()) putTitle(v);
+}
+let pastedOver = false;
+$('text-body').addEventListener('beforeinput', (e) => {
+  const t = e.target;
+  pastedOver = !t.value.trim() || (t.selectionStart === 0 && t.selectionEnd === t.value.length);
+});
+$('text-body').addEventListener('input', (e) => {
+  const t = e.target;
+  if (!pastedOver || state.editing || !titleFree() || t.value.trim().length < 2) return;
+  const cut = splitTitle(t.value);
+  if (cut) {
+    // One insertion can report itself more than once; the line under the one taken off is not another title.
+    pastedOver = false;
+    t.value = cut.body;
+    putTitle(cut.title);
+    state.lineTitle = true;
+  } else if (state.lineTitle) {
+    state.lineTitle = false;
+    putNextTitle();
+  }
+});
+// A title taken off the first line stays when the book changes: that line is no longer in the text.
+$('text-book').addEventListener('change', () => {
+  if (!state.editing && !state.lineTitle && $('text-book').value !== MANAGE_OPT) putNextTitle();
 });
 
 $('text-list').addEventListener('click', async (e) => {
@@ -616,6 +647,7 @@ async function saveCompose(readNow) {
   clearForm();
   if (back) return openReader(t, { at: state.editPeekAt });
   if (readNow) return openReader(t);
+  if (state.editFrom === 'reader' && history.state && history.state.reader) history.back();
   showCompose(false);
   await renderTextList();
   toast(`Saved “${t.title}”.`);
@@ -627,13 +659,17 @@ function clearForm() {
   $('text-title').value = '';
   $('text-book').value = '';
   $('text-book').dataset.prev = '';
+  state.autoTitle = '';
+  state.lineTitle = false;
 }
 $('btn-cancel').addEventListener('click', () => {
-  const back = state.editing && state.editFrom === 'reader';
+  const editing = state.editing;
   state.editing = false;
   clearForm();
-  if (back) { $('read-input').hidden = true; $('read-view').hidden = false; }
-  else showCompose(false);
+  if (state.editFrom !== 'reader') return showCompose(false);
+  if (!editing) return openReader(state.text, { at: state.editPeekAt });
+  $('read-input').hidden = true;
+  $('read-view').hidden = false;
 });
 
 async function readingMeta() {
@@ -969,14 +1005,15 @@ function closeKeepingPlace(anchor) {
   requestAnimationFrame(tick);
 }
 
-// The same row starts and ends a text: previous chapter, library, next chapter; at the end also back to the top.
-function chapterNav(prev, next, end) {
+// The same row starts and ends a text: previous chapter, library, next chapter; at the end also back to the top, and
+// after the last chapter of a book the way to add the one that follows.
+function chapterNav(prev, next, end, book) {
   const side = (t, dir) => {
     if (!t) return '<span></span>';
     const label = dir === 'next' ? 'Next' : 'Previous';
     return `<button class="chp${dir === 'next' ? ' primary' : ''}" data-ch="${dir}" title="${label}: ${esc(t.title)}">${dir === 'prev' ? ic('back') : ''}<span><small>${label}</small><b>${esc(t.title)}</b></span>${dir === 'next' ? ic('fwd') : ''}</button>`;
   };
-  return `${side(prev, 'prev')}<span class="chmid">${iconBtn('book', 'Back to library', 'data-ch="lib"')}${end ? iconBtn('up', 'Back to top', 'data-ch="top"') : ''}</span>${side(next, 'next')}`;
+  return `${side(prev, 'prev')}<span class="chmid">${iconBtn('book', 'Back to library', 'data-ch="lib"')}${end ? iconBtn('up', 'Back to top', 'data-ch="top"') : ''}</span>${end && !next && book ? `<button class="chp primary" data-ch="add">${ic('plus')}<span><b>Add next chapter</b></span></button>` : side(next, 'next')}`;
 }
 async function renderEnd() {
   const t = state.text;
@@ -990,7 +1027,7 @@ async function renderEnd() {
   const end = box('read-end', (b) => $('reader').after(b));
   head.hidden = !prev && !next;
   head.innerHTML = chapterNav(prev, next, false);
-  end.innerHTML = chapterNav(prev, next, true);
+  end.innerHTML = chapterNav(prev, next, true, t.book);
   const onClick = async (e) => {
     const b = e.target.closest('[data-ch]');
     if (!b) return;
@@ -998,6 +1035,7 @@ async function renderEnd() {
     if (k === 'lib') return leaveReader();
     if (k === 'top') return window.scrollTo({ top: 0, behavior: 'smooth' });
     await savePos();
+    if (k === 'add') return openCompose({ book: t.book, from: 'reader' });
     openReader(k === 'next' ? next : prev);
   };
   head.onclick = onClick;

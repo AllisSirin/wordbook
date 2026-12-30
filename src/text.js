@@ -210,6 +210,24 @@ export function chapterOrder(texts) {
     : texts.slice().sort((x, y) => addedAt(x) - addedAt(y));
 }
 
+// The first line of a paste is a title only when it reads like a heading: short, no closing punctuation or opening quote,
+// with text after it. A next line starting in lower case is the same sentence wrapped, so that first line is not one.
+export function splitTitle(raw) {
+  const m = String(raw).match(/^\s*([^\r\n]+)\r?\n\s*(\S[\s\S]*)$/);
+  if (!m) return null;
+  const title = m[1].trim();
+  if (title.length > 60 || /^["'“‘«]/.test(title) || /[.,!?;:…—–]["'”’»)\]]*$/.test(title) || /^\p{Ll}/u.test(m[2])) return null;
+  return { title, body: m[2] };
+}
+
+// "Chapter 12" is followed by "Chapter 13"; other titles say nothing about the next one. Three digits keep years out.
+export function nextTitle(texts, book) {
+  if (!book) return '';
+  const last = chapterOrder(texts.filter((x) => x.book === book)).pop();
+  const m = last && last.title.trim().match(/^((?:chapter|ch\.?|part)\s*|)(\d{1,3})$/i);
+  return m ? m[1] + (Number(m[2]) + 1) : '';
+}
+
 // A text outside a book has no chapters either side.
 export function nearChapters(texts, t) {
   if (!t.book) return { prev: null, next: null };
