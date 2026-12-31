@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, sentenceMark, sentenceMarks, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, sentenceMark, sentenceMarks, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, sameWords, EDGE_A, EDGE_B, escapeHtml as esc } from './text.js';
 import { candidates, formOf } from './lemma.js';
 import { sameWordIn, savedFor, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -54,6 +54,7 @@ function speakIt(text, lang) { if (!speak(text, { lang, accent: state.settings.a
 // the voice reads everything else, and the word too when the recording does not come or will not play.
 const recMem = new Map();
 const recKey = (w) => String(w || '').trim().toLowerCase().replace(/’/g, "'");
+const isNumber = (w) => /^[$£€¥]?\d/.test(w) && !/\s/.test(w);
 const isOneWord = (w) => /^[A-Za-z][A-Za-z'’-]*$/.test(String(w || '').trim());
 let oggOk = null;
 const canOgg = () => { if (oggOk === null) { try { oggOk = !!new Audio().canPlayType('audio/ogg; codecs="vorbis"'); } catch { oggOk = false; } } return oggOk; };
@@ -260,7 +261,7 @@ async function saveSentence(sentence, focus, note = '') {
   const k = await keepSentence(sentence, focus, note);
   if (!k) return toast('No sentence found here.');
   const { r, newPart, newQ } = k;
-  toast(r.created ? 'Sentence saved. Find it in Words under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
+  toast(r.created ? 'Saved in Words, under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
   await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
 }
 async function keepSentence(sentence, focus, note = '') {
@@ -271,8 +272,9 @@ async function keepSentence(sentence, focus, note = '') {
   const w = r.word;
   const q = String(note || '').trim();
   let dirty = false;
-  if (f && f !== clean && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); dirty = true; }
-  const newPart = f && f !== clean && dirty;
+  const isPart = f && !sameWords(f, clean);
+  if (isPart && !(w.focus || []).includes(f)) { w.focus = [...(w.focus || []), f].slice(-6); dirty = true; }
+  const newPart = isPart && dirty;
   const newQ = q && !(w.note || '').split('\n').includes(q);
   if (newQ) { w.note = w.note ? `${w.note}\n${q}` : q; dirty = true; }
   // The saved explanation does not cover a new part or question: it is kept, and asked again when the AI is next reachable.
@@ -941,7 +943,7 @@ async function todoList() {
     if (!w.pending || w.meaning || w.kind === 'sent' || w.lang !== 'en') continue;
     const t = (w.surface || w.word).trim();
     if (!t) continue;
-    const re = new RegExp('(^|[^A-Za-z])(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + ')(?![A-Za-z])', 'i');
+    const re = new RegExp(EDGE_A + '(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + ')' + EDGE_B, 'i');
     const m = re.exec(body);
     if (m) out.push({ index: m.index + m[1].length, text: m[2].replace(/\s+/g, ' ') });
   }
@@ -1196,7 +1198,8 @@ $('reader').addEventListener('click', (e) => {
     document.querySelectorAll('.w').forEach((n) => { const k = Number(n.dataset.start); if (k >= nm.start && k < nm.start + nm.text.length) n.classList.add('on'); });
     return openLookup({ phrase: nm.text, index: nm.start });
   }
-  openLookup({ phrase: span.textContent, index: st });
+  // The AI is a paid request, and a number seldom needs it: it waits for its button.
+  openLookup({ phrase: span.textContent, index: st, noAi: isNumber(span.textContent) });
 });
 
 // free: a word typed in the Look up tab, with no text around it ({ book(), done, typing }).
@@ -1462,7 +1465,7 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   let sel = text;
   // The paste box is for an answer from another AI app, which may have been asked before this window opened.
   let wantPaste = true;
-  const part = () => (text.replace(/\s+/g, ' ').trim() === sentence ? [] : [text.replace(/\s+/g, ' ').trim()]);
+  const part = () => (sameWords(text.replace(/\s+/g, ' ').trim(), sentence) ? [] : [text.replace(/\s+/g, ' ').trim()]);
   const build = () => cur === 'drill'
     ? drillPrompt({ sentence, focus: part(), note: $('ask-q').value, context: sel === context ? context : around })
     : aiPrompt({ text: sel, sentence: sel === text ? sentence : '', context, mode: cur, question: $('ask-q').value });
@@ -1593,7 +1596,7 @@ async function paintSentStrip(el, sentence) {
 // as "run" offers "running", and "polish" picked out of "polished" offers "polished". Only spellings the dictionary has are offered.
 async function paintForms(ctx, data) {
   const el = $('lk-forms');
-  if (!el || ctx.multi || ctx.free) return;
+  if (!el || ctx.multi || ctx.free || isNumber(ctx.phrase)) return;
   const bare = (w) => recKey(w).replace(/^[^a-z]+|[^a-z]+$/g, '');
   const surf = bare(ctx.phrase);
   const from = ctx.whole ? bare(ctx.whole) : surf;
@@ -2232,10 +2235,10 @@ function paintLookup(ctx, data) {
   if (!data.dictDone) wait.push('Looking up');
   if (!data.aiDone) wait.push('Writing the meaning in context');
   let st = wait.length ? wait.join(' · ') + '…' : '';
-  if (!wait.length && !data.cands.length) st = !navigator.onLine ? NOTE.offline : NOTE[data.error] || NOTE.notfound;
+  if (!wait.length && !data.cands.length) st = !navigator.onLine ? NOTE.offline : (!isNumber(ctx.phrase) && NOTE[data.error]) || NOTE.notfound;
   if (data.aiError) st += ` AI: ${data.aiError}`;
   if (data.ai?.note) st += ` ${data.ai.note}`;
-  const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en';
+  const koMissing = data.dictDone && !ctx.multi && !data.ko && !data.ai && ctx.lang === 'en' && !isNumber(ctx.phrase);
   if (koMissing && navigator.onLine) st = 'Korean meaning did not load. ' + st;
   if (data.dictDone && !data.ko && !data.ai && !navigator.onLine && data.cands.length) st = 'No Korean meaning offline. Read the English meaning, then write your own or tap Later. ' + st;
   $('lk-retry').hidden = !koMissing || !navigator.onLine;

@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
-import { candidates, formOf } from '../src/lemma.js';
+import { candidates, formOf, phraseForms } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, savedFor, similarSaved } from '../src/dupes.js';
@@ -92,6 +92,25 @@ describe('text', () => {
     expect(candidates('fiancé')[0]).toBe('fiancé');
     expect(candidates('Cafés')).toContain('café');
     expect(candidates('“run”')[0]).toBe('run');
+  });
+  test('a number is a word, with what is written onto it', () => {
+    const w = (t) => { const toks = tokenize(t); expect(toks.map((x) => x.text).join('')).toBe(t); return toks.filter((x) => x.type === 'word').map((x) => x.text); };
+    expect(w('In 1984, at 5:30, 1,000 of 3.14.')).toEqual(['In', '1984', 'at', '5:30', '1,000', 'of', '3.14']);
+    expect(w('$5 or 50% on the 21st in the 1980s at 5pm.')).toEqual(['$5', 'or', '50%', 'on', 'the', '21st', 'in', 'the', '1980s', 'at', '5pm']);
+    expect(w('The house12 of 1990’s kind')).toEqual(['The', 'house', '12', 'of', '1990', 'kind']);
+    expect(unitsOf('born in 1984')).toEqual(['born', 'in', '1984']);
+    expect(normKey('$5')).not.toBe(normKey('5'));
+  });
+  test('a number has no other forms and is not dropped from a phrase', () => {
+    expect(candidates('21st')).toEqual(['21st']);
+    expect(formOf('5pm', 'pm')).toBe(false);
+    expect(formOf('1984', '1984')).toBe(true);
+    expect(phraseForms('born in 1984')).toEqual([]);
+  });
+  test('a number is not found inside a longer one', () => {
+    expect(locate('In 1985 he was 5.', 'In 1985 he was 5.', '5')).toEqual({ index: 15, length: 1, exact: true });
+    expect(makeCloze('In 1985 he was 5.', ['5']).text).toBe('In 1985 he was _____.');
+    expect(makeCloze('The house12 fell.', ['house']).text).toBe('The _____12 fell.');
   });
   test('sentenceAt: p.m. 다음 소문자, 따옴표 안 물음표 다음 소문자는 한 문장', () => {
     const t = 'Mr. Smith arrived at 5 p.m. with a U.S. flag. “Why?” she asked. Then he left.';

@@ -17,6 +17,9 @@ const IRREGULAR = {
 const EDGE = /^[^a-z\u00df-\u00f6\u00f8-\u024f\u1e00-\u1eff\u0300-\u036f]+|[^a-z\u00df-\u00f6\u00f8-\u024f\u1e00-\u1eff\u0300-\u036f]+$/g;
 
 export function candidates(raw) {
+  // A number has no other forms, and its letters are not a word: "21st" is not "st".
+  const num = String(raw).toLowerCase().trim();
+  if (/^[$£€¥]?\d/.test(num)) return [num];
   const w = raw.toLowerCase().replace(/[’]/g, "'").replace(EDGE, '');
   if (!w) return [];
   const out = [w];
@@ -109,6 +112,8 @@ export function formOf(raw, saved) {
 
 // Spellings to look up for a phrase, the likeliest dictionary forms first. The phrase as read is among them.
 export function phraseForms(raw, max = 50) {
+  // phraseWords leaves numbers out, so "born in 1984" would become "born in".
+  if (/\d/.test(raw)) return [];
   let ws = phraseWords(raw);
   if (ws.length < 2) return [];
   while (AUX.has(ws[0]) && ws.length > 2 && !SMALL.has(ws[1])) ws = ws.slice(1);

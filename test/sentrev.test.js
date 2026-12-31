@@ -62,6 +62,13 @@ test('a stuck part is marked only inside its own sentence', () => {
   expect(marks('He looked up to her.', ['It was up to him.', ['up to']])).toEqual([]);
 });
 
+test('a whole sentence picked without its period is not a stuck part', () => {
+  expect(marks('She left in 1984. He left in 1985.', ['She left in 1984.', ['She left in 1984', 'in 1984']])).toEqual(['sent:she left in 1984@0', 'foc:in 1984@2']);
+  expect(marks('He left in 1985.', ['He left in 1984.', []])).toEqual([]);
+  expect(markParts('It’s 5, not 1985.', ['It’s 5, not 1985', '5'], esc)).toBe('It’s <mark>5</mark>, not 1985.');
+  expect(drillPrompt({ sentence: 'x y.', focus: ['x y'] })).not.toContain('[막힌 부분]');
+});
+
 test('a saved sentence is marked only as a whole sentence, in the form it was saved', () => {
   expect(marks('I know him. “I know,” he said. Yes. I know.', ['I know.', []])).toEqual(['sent:i know@8']);
   expect(marks('Why? Ask why it is so.', ['Why?', []])).toEqual(['sent:why@0']);

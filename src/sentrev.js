@@ -2,6 +2,7 @@
 // The front is the sentence with the parts you were stuck on marked; the back is the saved explanation.
 import { isDue } from './srs.js';
 import { hasLong } from './store.js';
+import { sameWords } from './text.js';
 
 export const isSent = (w) => w.kind === 'sent' && !!w.surface;
 
@@ -26,11 +27,11 @@ export function upcomingSentences(words, now = Date.now(), limit = Infinity) {
 // The sentence with each stuck part in <mark>; `esc` escapes the text for HTML.
 export function markParts(sentence, focus, esc) {
   let h = esc(sentence);
-  for (const f of [...(focus || [])].sort((a, b) => b.length - a.length)) {
+  for (const f of (focus || []).filter((x) => !sameWords(x, sentence)).sort((a, b) => b.length - a.length)) {
     const e = esc(f);
     if (!e) continue;
     // As a word of its own first: "he" is not the "he" in "The".
-    const own = new RegExp(`(?<!\\p{L})${e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\p{L})`, 'iu').exec(h);
+    const own = new RegExp(`(?<![\\p{L}\\p{N}&#])${e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').exec(h);
     const i = own ? own.index : h.toLowerCase().indexOf(e.toLowerCase());
     if (i >= 0 && !/<mark>[^<]*$/.test(h.slice(0, i))) h = `${h.slice(0, i)}<mark>${h.slice(i, i + e.length)}</mark>${h.slice(i + e.length)}`;
   }
@@ -39,7 +40,7 @@ export function markParts(sentence, focus, esc) {
 
 // The question for the AI: work through the parts you were stuck on, inside the whole sentence.
 export function drillPrompt({ sentence, focus = [], note = '', context = '' }) {
-  const parts = (focus || []).filter((f) => f && f !== sentence);
+  const parts = (focus || []).filter((f) => f && !sameWords(f, sentence));
   const lines = ['아래 영어 문장을 읽다가 막혔습니다. 번역만 하지 말고, 제가 왜 막혔을지 짚어 가며 풀어 주세요.', '', '[문장]', sentence];
   if (parts.length) lines.push('', '[막힌 부분]', ...parts.map((p) => `- ${p}`));
   if (note.trim()) lines.push('', '[궁금한 점]', note.trim());

@@ -2,6 +2,7 @@ import { inReview } from './srs.js';
 import { shownWord } from './store.js';
 import { irregularOf, phraseWords, candidates, baseForms } from './lemma.js';
 import { normPos } from './pos.js';
+import { EDGE_A, EDGE_B } from './text.js';
 
 export function normalize(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
@@ -11,7 +12,7 @@ export function makeCloze(sentence, forms) {
   if (!sentence) return null;
   for (const f of forms.filter(Boolean).sort((a, b) => b.length - a.length)) {
     const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(^|[^A-Za-z])(${esc})(?![A-Za-z])`, 'i');
+    const re = new RegExp(`${EDGE_A}(${esc})${EDGE_B}`, 'i');
     const m = sentence.match(re);
     if (m) {
       const at = m.index + m[1].length;

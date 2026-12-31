@@ -2,8 +2,14 @@
 // Accented letters and combining marks belong to their word ("fiancé", "oíche").
 const LAT = 'A-Za-z\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u1e00-\\u1eff';
 const MARK = '\\u0300-\\u036f';
-const WORD = new RegExp(`[${LAT}${MARK}]*n['’]t(?![${LAT}])|[${LAT}][${LAT}${MARK}]*`, 'g');
-const TAIL = new RegExp(`[${LAT}${MARK}]['’]$`);
+// A number is a word too, with what is written onto it: "1,000", "5:30", "$5", "50%", "21st", "1980s", "5pm".
+// Digits after letters stay apart: in a pasted book they are often a footnote's ("house12").
+const NUM = `[$£€¥]?\\d+(?:[.,:/]\\d+)*(?:%|(?:[a-z]{1,2}|D)(?![${LAT}]))?`;
+const WORD = new RegExp(`[${LAT}${MARK}]*n['’]t(?![${LAT}])|[${LAT}][${LAT}${MARK}]*|${NUM}`, 'g');
+const TAIL = new RegExp(`[${LAT}${MARK}\\d]['’]$`);
+// Around a word looked for in a text: it is not part of a longer word, nor a number part of a longer number.
+export const EDGE_A = '(^|[^A-Za-z])(?<!\\d(?=\\d))';
+export const EDGE_B = '(?![A-Za-z])(?!(?<=\\d)\\d)';
 
 export function tokenize(text) {
   const out = [];
@@ -98,7 +104,7 @@ export function locate(body, sentence, part = '') {
     s = m.index; len = m[0].length;
   }
   if (!part || !part.trim() || part.trim() === (sentence || '').trim()) return sentence ? { index: s, length: len, exact: true } : null;
-  const m = new RegExp('(^|[^A-Za-z])(' + flex(part) + ')(?![A-Za-z])', 'i').exec(body.slice(s, s + len));
+  const m = new RegExp(EDGE_A + '(' + flex(part) + ')' + EDGE_B, 'i').exec(body.slice(s, s + len));
   if (!m) return sentence ? { index: s, length: len, exact: false } : null;
   return { index: s + m.index + m[1].length, length: m[2].length, exact: true };
 }
@@ -127,6 +133,9 @@ export function unitsOf(s) {
   return tokenize(String(s || '')).filter((t) => t.type === 'word').flatMap((t) => normKey(t.text).split(' ')).filter(Boolean);
 }
 
+// A whole sentence picked by hand comes without its last period; it is still the sentence, not a part of it.
+export const sameWords = (a, b) => a === b || (unitsOf(a).length > 0 && unitsOf(a).join(' ') === unitsOf(b).join(' '));
+
 // Where saved sentences are in a text, as ranges of its units ({ u, i }: a unit and the token it is from), each followed by its
 // stuck parts. A sentence counts only as a whole one: "I know." is not the start of "I know him.". A stuck part counts only
 // inside its own sentence.
@@ -152,11 +161,11 @@ export function sentenceMarks(tokens, units, sents) {
 // A sentence cut short in the editor may start or end anywhere.
 export function sentenceMark(surface, focus) {
   const s = String(surface || '').trim();
-  return { u: unitsOf(s), parts: (focus || []).map(unitsOf), starts: /^[^a-z]*[A-Z]/.test(s), ends: /[.!?…][^A-Za-z]*$/.test(s) };
+  return { u: unitsOf(s), parts: (focus || []).filter((f) => !sameWords(f, s)).map(unitsOf), starts: /^[^a-z]*[A-Z]/.test(s), ends: /[.!?…][^A-Za-z]*$/.test(s) };
 }
 
 export function normKey(s) {
-  return String(s).toLowerCase().replace(/[’]/g, "'").replace(/[\u2010-\u2012-]/g, ' ').replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(s).toLowerCase().replace(/[’]/g, "'").replace(/[\u2010-\u2012-]/g, ' ').replace(/[^a-z0-9$£€¥%' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // An English word or phrase typed in the look-up box: Latin letters and no Korean.

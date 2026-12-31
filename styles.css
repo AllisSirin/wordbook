@@ -124,7 +124,8 @@ nav button.on { color: var(--accent); font-weight: 600; }
 /* On a phone the reader's bar has room for the chapter only, and the chapter is what tells texts apart. */
 @media (max-width: 599px) { .rt-book { display: none; } }
 .toast button { min-height: calc(28px * var(--uz)); margin-left: 8px; padding: 2px 12px; color: #fff; background: transparent; border: 1px solid #fff9; border-radius: 14px; }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px * var(--uz) + env(safe-area-inset-bottom)); z-index: 9; padding: 8px 16px; font-size: calc(14px * var(--uz)); color: #fff; background: #222b; border-radius: 20px; }
+/* Without a width, left: 50% leaves it half the screen, and a sentence took three lines over the text. */
+.toast { position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(calc(100% - 32px), 480px); bottom: calc(76px * var(--uz) + env(safe-area-inset-bottom)); z-index: 9; padding: 8px 16px; font-size: calc(14px * var(--uz)); color: #fff; background: #222b; border-radius: 20px; }
 .offbar { position: sticky; top: 0; z-index: 8; padding: 2px 12px; text-align: center; font-size: calc(13px * var(--uz)); color: var(--muted); background: var(--card); border-bottom: 1px solid var(--line); }
 /* notice rows above a list (rename a category, look up all, fill pronunciations ...) */
 .catman { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
@@ -196,6 +197,9 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .forms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
 .forms .chip { min-height: calc(28px * var(--uz)); padding: 0 10px; }
 .saved { margin: 8px 0; padding: 6px 10px; font-size: calc(14px * var(--uz)); background: var(--known); border-radius: 8px; }
+/* The saved sentence's own row in the word and sentence sheets: as high as its buttons. */
+.saved[data-sid] { margin: 6px 0; padding: 0 10px; }
+.saved[data-sid] > .md:not([hidden]) { padding: 4px 0 8px; }
 
 /* meaning choices */
 .cands { display: grid; gap: 6px; margin: 10px 0 4px; }
