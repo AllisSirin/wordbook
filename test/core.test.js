@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
 import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewIntervals } from '../src/srs.js';
-import { candidates } from '../src/lemma.js';
+import { candidates, formOf } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
 import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
@@ -2574,4 +2574,13 @@ describe('other answers kept with a sentence', () => {
     const m = await s.mergeInto(a.id, c.id);
     expect((await s.withLong(m)).answers.map((x) => x.at)).toEqual([1, 2]);
   });
+});
+
+test('a small word of a saved phrase is matched only as itself; other words in their forms', () => {
+  expect(formOf('It', 'it')).toBe(true);
+  expect(formOf('its', 'it')).toBe(false);
+  expect(formOf('only', 'on')).toBe(false);
+  expect(formOf('outer', 'out')).toBe(false);
+  expect(formOf('looked', 'look')).toBe(true);
+  expect(formOf('necks', 'neck')).toBe(true);
 });

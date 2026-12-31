@@ -237,6 +237,9 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .w:hover, .w.on { background: var(--sel); }
 .w.known, .g.known, .gp.known { background: var(--known); }
 .w.pend, .g.pend, .gp.pend { background: var(--pend); }
+/* A phrase is one block: only its two ends are rounded. */
+.g.known + .w.known, .g.pend + .w.pend, .g.topic + .w.topic { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.w.known:has(+ .g.known), .w.pend:has(+ .g.pend), .w.topic:has(+ .g.topic) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 /* Every word and space holds a whole number of dashes, so the line runs evenly across a phrase; an underline would start over
    at each word and stop at the tails of g, p and y. It sits above the line of a saved sentence. */
 .w.pend, .g.pend { background: linear-gradient(90deg, transparent 18%, var(--pendl) 18% 82%, transparent 82%) 0 calc(100% - 2px) / .28em 2px round no-repeat var(--pend); }

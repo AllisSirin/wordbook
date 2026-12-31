@@ -90,6 +90,9 @@ function slotsFor(w) {
   return out;
 }
 
+// Whether a word of a text is a form of a saved one. Small words have no forms: "its" is not "it", "only" is not "on".
+export const formOf = (raw, saved) => { const c = candidates(raw); return c[0] === saved || (!PARTICLE.has(saved) && c.includes(saved)); };
+
 // Spellings to look up for a phrase, the likeliest dictionary forms first. The phrase as read is among them.
 export function phraseForms(raw, max = 50) {
   let ws = phraseWords(raw);

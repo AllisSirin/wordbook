@@ -1,6 +1,6 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, sentenceMark, sentenceMarks, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
-import { candidates } from './lemma.js';
+import { candidates, formOf } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
@@ -832,7 +832,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 window.addEventListener('pagehide', savePos);
 
 function isKnown(raw) {
-  for (const c of candidates(raw)) { const k = state.kinds && state.kinds.get(c); if (k) return k; }
+  for (const c of candidates(raw)) { const k = state.kinds && state.kinds.get(c); if (k && formOf(raw, c)) return k; }
   return (state.kinds && state.kinds.get(normKey(raw))) || '';
 }
 
@@ -840,7 +840,7 @@ function phraseHits(tokens) {
   const units = [];
   tokens.forEach((tk, i) => { if (tk.type === 'word') for (const u of unitsOf(tk.text)) units.push({ u, i }); });
   const hit = new Map();
-  const same = (a, p) => a === p || candidates(a).includes(p);
+  const same = (a, p) => a === p || formOf(a, p);
   let id = 0;
   const mark = (kind, from, to) => {
     id++;
