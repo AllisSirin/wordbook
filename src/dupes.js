@@ -1,5 +1,6 @@
-import { baseForms } from './lemma.js';
+import { baseForms, formOf } from './lemma.js';
 import { tidyMeaning } from './pos.js';
+import { normKey } from './text.js';
 
 const skip = (w) => w.lang !== 'en' || w.kind === 'sent' || w.kind === 'ref';
 
@@ -25,6 +26,13 @@ export function sameWordIn(word, words) {
   const w = String(word || '').toLowerCase().trim();
   const forms = hasOwnMeaning(w) ? [w] : [w, ...baseSpellings(w)];
   return words.find((x) => !skip(x) && forms.includes(x.word)) || null;
+}
+
+// The saved word a tapped word is shown as: itself, one saved from this very spelling ("grimly" kept as "grim"), or one it is a form of.
+export function savedFor(word, words) {
+  const w = String(word || '').toLowerCase().trim();
+  const en = words.filter((x) => x.lang === 'en');
+  return en.find((x) => x.word === w) || en.find((x) => x.kind !== 'sent' && normKey(x.surface || '') === normKey(w)) || en.find((x) => formOf(w, x.word)) || null;
 }
 
 // The pieces of a meaning, without part-of-speech labels: "n. 유리, 유리잔 / 안경" -> ["유리", "유리잔", "안경"].

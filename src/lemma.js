@@ -90,8 +90,22 @@ function slotsFor(w) {
   return out;
 }
 
-// Whether a word of a text is a form of a saved one. Small words have no forms: "its" is not "it", "only" is not "on".
-export const formOf = (raw, saved) => { const c = candidates(raw); return c[0] === saved || (!PARTICLE.has(saved) && c.includes(saved)); };
+// Spelled like a form of another word, but a word of its own.
+const NOT_FORM = new Set('news>new his>hi yes>ye has>ha does>doe doing>doe being>bee dying>dye singing>singe added>ad adding>ad bed>be wing>we seed>see feed>fee weed>wee weed>we shed>she evening>even morning>morn wedding>wed willing>will wicked>wick rugged>rug ragged>rag ceiling>ceil shilling>shill pudding>pud'.split(' '));
+// A short word doubles its last letter before -ed and -ing, so "hated" is not "hat" and "caring" is not "car".
+const DOUBLES = /^[^aeiou]*[aeiou][^aeiouwxy]$/;
+
+// Whether a word of a text is a form of a saved one: a plural, -ed, -ing, irregular or possessive.
+// -er, -est and -ly make other words too often ("early" is not "ear", "number" is not "numb"). Small words have no forms: "its" is not "it".
+export function formOf(raw, saved) {
+  const c = candidates(raw);
+  if (c[0] === saved) return true;
+  if (PARTICLE.has(saved) || !c.includes(saved)) return false;
+  const w = c[0].replace(/'s$/, '').replace(/s'$/, 's');
+  if (w === saved) return true;
+  if (/(er|est|ly)$/.test(w) || NOT_FORM.has(`${w}>${saved}`)) return false;
+  return !(DOUBLES.test(saved) && (w === saved + 'ed' || w === saved + 'ing'));
+}
 
 // Spellings to look up for a phrase, the likeliest dictionary forms first. The phrase as read is among them.
 export function phraseForms(raw, max = 50) {

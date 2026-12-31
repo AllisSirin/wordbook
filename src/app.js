@@ -1,7 +1,7 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
 import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, sentenceMark, sentenceMarks, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates, formOf } from './lemma.js';
-import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
+import { sameWordIn, savedFor, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
 import { dictMeta, importDict, removeDict, dictSupported, dictLookup } from './kdict.js';
 import { ccount, cclear, ctrim, keepStorage, storageUsage } from './offline.js';
@@ -1219,8 +1219,7 @@ async function openLookup({ phrase, index, todo = false, free = null, noAi = fal
   buildLookupSheet(ctx, data);
   const alive = () => seq === state.lookupSeq;
   (async () => {
-    const forms = exact ? [phrase.toLowerCase()] : candidates(phrase);
-    data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && (w.word === phrase.toLowerCase() || normKey(w.surface || '') === normKey(phrase))) || data.saved : (await store.words()).find((w) => w.lang === 'en' && forms.includes(w.word));
+    data.saved = multi ? (await store.words()).find((w) => w.lang === 'en' && (w.word === phrase.toLowerCase() || normKey(w.surface || '') === normKey(phrase))) || data.saved : exact ? (await store.words()).find((w) => w.lang === 'en' && w.word === phrase.toLowerCase()) : savedFor(phrase, await store.words());
     if (alive()) paintLookup(ctx, data);
   })();
   const dictP = multi ? lookupPhrase(phrase) : lookup(phrase, 'en', undefined, { exact });

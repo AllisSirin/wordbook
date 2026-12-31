@@ -3,7 +3,7 @@ import { review, newCard, dueWords, upcomingWords, streak, dayKey, previewInterv
 import { candidates, formOf } from '../src/lemma.js';
 import { normPos, tidyMeaning } from '../src/pos.js';
 import { parseCommons, parseDatamuse } from '../src/dict.js';
-import { findDupes, sameWordIn, similarSaved } from '../src/dupes.js';
+import { findDupes, sameWordIn, savedFor, similarSaved } from '../src/dupes.js';
 import { sentencePool } from '../src/quiz.js';
 import { tokenize, sentenceAt, wordCounts, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, nameSpan, readProgress, numberedTitles, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle } from '../src/text.js';
 import { makeCloze, buildQuestion, isCorrect, availableTypes, savedOther, hintOf, hintMore, inflect, formTag } from '../src/quiz.js';
@@ -2583,4 +2583,22 @@ test('a small word of a saved phrase is matched only as itself; other words in t
   expect(formOf('outer', 'out')).toBe(false);
   expect(formOf('looked', 'look')).toBe(true);
   expect(formOf('necks', 'neck')).toBe(true);
+});
+
+test('a word that only looks like a form of a saved one is not marked', () => {
+  for (const [raw, saved] of [['early', 'ear'], ['number', 'numb'], ['quicker', 'quick'], ['quickly', 'quick'], ['interest', 'inter'], ["mother's", 'moth'], ['news', 'new'], ['seed', 'see'], ['hated', 'hat'], ['caring', 'car'], ['hoping', 'hop']]) {
+    expect([raw, saved, formOf(raw, saved)]).toEqual([raw, saved, false]);
+  }
+  for (const [raw, saved] of [['Early', 'early'], ['hated', 'hate'], ['hopping', 'hop'], ['used', 'use'], ['died', 'die'], ['went', 'go'], ['agreed', 'agree'], ['boxed', 'box'], ['played', 'play'], ["dog's", 'dog'], ["teacher's", 'teacher'], ['countries', 'country'], ['interested', 'interest']]) {
+    expect([raw, saved, formOf(raw, saved)]).toEqual([raw, saved, true]);
+  }
+});
+
+test('a tapped word opens the saved word it is, not one it only looks like', () => {
+  const w = (word, surface = word) => ({ id: word, lang: 'en', word, surface });
+  expect(savedFor('early', [w('ear')])).toBeNull();
+  expect(savedFor('early', [w('ear'), w('early')])?.id).toBe('early');
+  expect(savedFor('Grimly', [w('grim', 'grimly')])?.id).toBe('grim');
+  expect(savedFor('grimly', [w('grim')])).toBeNull();
+  expect(savedFor('looked', [w('look')])?.id).toBe('look');
 });
