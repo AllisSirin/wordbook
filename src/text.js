@@ -127,6 +127,34 @@ export function unitsOf(s) {
   return tokenize(String(s || '')).filter((t) => t.type === 'word').flatMap((t) => normKey(t.text).split(' ')).filter(Boolean);
 }
 
+// Where saved sentences are in a text, as ranges of its units ({ u, i }: a unit and the token it is from), each followed by its
+// stuck parts. A sentence counts only as a whole one: "I know." is not the start of "I know him.". A stuck part counts only
+// inside its own sentence.
+export function sentenceMarks(tokens, units, sents) {
+  const out = [];
+  const gap = (i) => (tokens[i] && tokens[i].type !== 'word' ? tokens[i].text : '');
+  const at = (u, k) => u.every((x, j) => units[k + j].u === x);
+  for (const s of sents) {
+    const n = s.u.length;
+    if (!n) continue;
+    for (let k = 0; k + n <= units.length; k++) {
+      if (!at(s.u, k)) continue;
+      const a = units[k].i, b = units[k + n - 1].i;
+      if (s.starts && a > 1 && !/[.!?…]|\n\n/.test(gap(a - 1))) continue;
+      if (s.ends && b < tokens.length - 1 && !/[.!?…]/.test(gap(b + 1))) continue;
+      out.push({ kind: 'sent', from: k, to: k + n });
+      for (const p of s.parts) for (let j = k; p.length && j + p.length <= k + n; j++) if (at(p, j)) out.push({ kind: 'foc', from: j, to: j + p.length });
+    }
+  }
+  return out;
+}
+
+// A sentence cut short in the editor may start or end anywhere.
+export function sentenceMark(surface, focus) {
+  const s = String(surface || '').trim();
+  return { u: unitsOf(s), parts: (focus || []).map(unitsOf), starts: /^[^a-z]*[A-Z]/.test(s), ends: /[.!?…][^A-Za-z]*$/.test(s) };
+}
+
 export function normKey(s) {
   return String(s).toLowerCase().replace(/[’]/g, "'").replace(/[\u2010-\u2012-]/g, ' ').replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }

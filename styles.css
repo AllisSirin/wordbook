@@ -237,7 +237,9 @@ nav button.on { color: var(--accent); font-weight: 600; }
 .w:hover, .w.on { background: var(--sel); }
 .w.known, .g.known, .gp.known { background: var(--known); }
 .w.pend, .g.pend, .gp.pend { background: var(--pend); }
-.w.pend { text-decoration: underline dashed var(--pendl); text-underline-offset: 3px; }
+/* Every word and space holds a whole number of dashes, so the line runs evenly across a phrase; an underline would start over
+   at each word and stop at the tails of g, p and y. It sits above the line of a saved sentence. */
+.w.pend, .g.pend { background: linear-gradient(90deg, transparent 18%, var(--pendl) 18% 82%, transparent 82%) 0 calc(100% - 2px) / .28em 2px round no-repeat var(--pend); }
 /* A saved sentence is a line under it, so the saved words inside it keep their own color. */
 .w.sent, .g.sent, .gp.sent, .w.foc, .g.foc, .gp.foc, .w.ins, .g.ins { box-shadow: inset 0 -2px 0 var(--sentl); }
 .g.hq.sent, .g.hq.foc, .g.hq.ins { box-shadow: none; }

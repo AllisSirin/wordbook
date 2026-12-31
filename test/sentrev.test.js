@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { dueSentences, upcomingSentences, markParts, drillPrompt, hasExplanation, explanationOf, otherAnswers } from '../src/sentrev.js';
+import { tokenize, unitsOf, sentenceMark, sentenceMarks } from '../src/text.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const now = 1e12;
@@ -16,6 +17,8 @@ test('stuck parts are marked once, case kept, text escaped', () => {
   expect(markParts('He gave up on <it>.', ['gave up'], esc)).toBe('He <mark>gave up</mark> on &lt;it&gt;.');
   expect(markParts('Up we go', ['up'], esc)).toBe('<mark>Up</mark> we go');
   expect(markParts('a b', [], esc)).toBe('a b');
+  expect(markParts('The man he met', ['he'], esc)).toBe('The man <mark>he</mark> met');
+  expect(markParts('It was unkind', ['un'], esc)).toBe('It was <mark>un</mark>kind');
 });
 
 test('the drill question names the stuck parts and the note, not only a translation', () => {
@@ -46,4 +49,25 @@ test('the light record tells whether a sentence has an explanation', () => {
   expect(hasExplanation({ kind: 'sent', answers: [] })).toBe(false);
   expect(explanationOf({ kind: 'sent', answers: [] })).toBe(null);
   expect(otherAnswers({ kind: 'sent', long: { answers: true } })).toEqual([]);
+});
+
+const marks = (body, ...saved) => {
+  const tokens = tokenize(body);
+  const units = tokens.flatMap((t, i) => (t.type === 'word' ? unitsOf(t.text).map((u) => ({ u, i })) : []));
+  return sentenceMarks(tokens, units, saved.map(([s, f]) => sentenceMark(s, f))).map((m) => `${m.kind}:${units.slice(m.from, m.to).map((x) => x.u).join(' ')}@${m.from}`);
+};
+
+test('a stuck part is marked only inside its own sentence', () => {
+  expect(marks('It was up to him. He looked up. She got up to go.', ['It was up to him.', ['up to']])).toEqual(['sent:it was up to him@0', 'foc:up to@2']);
+  expect(marks('He looked up to her.', ['It was up to him.', ['up to']])).toEqual([]);
+});
+
+test('a saved sentence is marked only as a whole sentence, in the form it was saved', () => {
+  expect(marks('I know him. “I know,” he said. Yes. I know.', ['I know.', []])).toEqual(['sent:i know@8']);
+  expect(marks('Why? Ask why it is so.', ['Why?', []])).toEqual(['sent:why@0']);
+  expect(marks('I knew. She said so', ['I know.', []], ['She said so', []])).toEqual(['sent:she said so@2']);
+});
+
+test('a sentence cut short in the editor is still marked', () => {
+  expect(marks('When he came, she gave up on it at once.', ['gave up on it', ['on it']])).toEqual(['sent:gave up on it@4', 'foc:on it@6']);
 });

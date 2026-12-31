@@ -1,5 +1,5 @@
 import { createStore, idbBackend, hasLong, wordKey, shownWord, toCsv, toAnkiTsv, bookOf as bookIn, chapterOf, bookKey, bookAliases, headOf } from './store.js';
-import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
+import { tokenize, sentenceAt, sentenceBounds, paragraphAt, isPassage, normKey, unitsOf, sentenceMark, sentenceMarks, canBePhrase, isEnglishEntry, nameSpan, readProgress, chapterOrder, readLast, wrongReads, shownBy, nearChapters, splitTitle, nextTitle, addedAt, contextAround, locate, escapeHtml as esc } from './text.js';
 import { candidates } from './lemma.js';
 import { sameWordIn, findDupes, hasOwnMeaning, pairKey, similarSaved } from './dupes.js';
 import { normPos, tidyMeaning } from './pos.js';
@@ -180,21 +180,22 @@ function download(name, text, type) {
 async function refreshSaved() {
   const words = await view('words');
   const en = words.filter((w) => w.lang === 'en');
-  const kindOf = (w) => (w.kind === 'sent' ? 'sent' : w.pending ? 'pend' : w.kind === 'ref' ? 'topic' : 'word');
+  const kindOf = (w) => (w.pending ? 'pend' : w.kind === 'ref' ? 'topic' : 'word');
   state.savedEn = new Set(en.map((w) => w.word));
   state.savedNorm = new Set(en.flatMap((w) => [normKey(w.word), normKey(w.surface || '')]).filter(Boolean));
   state.kinds = new Map();
   const ph = new Map();
   for (const w of en) {
+    if (w.kind === 'sent') continue;
     const k = kindOf(w);
     for (const key of [w.word, normKey(w.word), normKey(w.surface || '')]) {
       if (!key) continue;
-      if (!state.kinds.has(key) || k !== 'sent') state.kinds.set(key, k);
-      if (key.includes(' ')) { const cur = ph.get(key); if (!cur || (cur === 'sent' && k !== 'sent')) ph.set(key, k); }
+      state.kinds.set(key, k);
+      if (key.includes(' ') && !ph.has(key)) ph.set(key, k);
     }
   }
   state.phrases = [...ph].filter(([key]) => key === normKey(key)).map(([key, kind]) => ({ u: unitsOf(key), kind })).filter((p) => p.u.length);
-  for (const w of en) if (w.kind === 'sent') for (const f of w.focus || []) { const u = unitsOf(f); if (u.length) state.phrases.push({ u, kind: 'foc' }); }
+  state.sents = en.filter((w) => w.kind === 'sent').map((w) => sentenceMark(w.surface || w.word, w.focus));
   state.bookByText = Object.fromEntries((await view('texts')).filter((t) => t.book).map((t) => [t.id, t.book]));
   return words;
 }
@@ -841,14 +842,14 @@ function phraseHits(tokens) {
   const hit = new Map();
   const same = (a, p) => a === p || candidates(a).includes(p);
   let id = 0;
+  const mark = (kind, from, to) => {
+    id++;
+    for (let k = from; k < to; k++) { const { i } = units[k]; if (!hit.has(i)) hit.set(i, []); hit.get(i).push({ kind, id }); }
+  };
   for (const { u: ph, kind } of state.phrases) {
-    for (let k = 0; k + ph.length <= units.length; k++) {
-      if (ph.every((p, j) => same(units[k + j].u, p))) {
-        id++;
-        for (let j = 0; j < ph.length; j++) { const i = units[k + j].i; if (!hit.has(i)) hit.set(i, []); hit.get(i).push({ kind, id }); }
-      }
-    }
+    for (let k = 0; k + ph.length <= units.length; k++) if (ph.every((p, j) => same(units[k + j].u, p))) mark(kind, k, k + ph.length);
   }
+  for (const m of sentenceMarks(tokens, units, state.sents)) mark(m.kind, m.from, m.to);
   return hit;
 }
 

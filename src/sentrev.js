@@ -29,7 +29,9 @@ export function markParts(sentence, focus, esc) {
   for (const f of [...(focus || [])].sort((a, b) => b.length - a.length)) {
     const e = esc(f);
     if (!e) continue;
-    const i = h.toLowerCase().indexOf(e.toLowerCase());
+    // As a word of its own first: "he" is not the "he" in "The".
+    const own = new RegExp(`(?<!\\p{L})${e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\p{L})`, 'iu').exec(h);
+    const i = own ? own.index : h.toLowerCase().indexOf(e.toLowerCase());
     if (i >= 0 && !/<mark>[^<]*$/.test(h.slice(0, i))) h = `${h.slice(0, i)}<mark>${h.slice(i, i + e.length)}</mark>${h.slice(i + e.length)}`;
   }
   return h;
