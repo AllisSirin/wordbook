@@ -256,10 +256,11 @@ function syncSheetPad() {
   st.setProperty('--sheet-h', h + 'px');
   st.setProperty('--sheet-sp', (sel && !sel.isCollapsed ? 0 : h) + 'px');
 }
-async function saveSentence(sentence, focus, note = '') {
-  const a = firstVisible();
+async function saveSentence(sentence, focus, note = '', memo = null) {
+  const a = readingPlace();
   const k = await keepSentence(sentence, focus, note);
   if (!k) return toast('No sentence found here.');
+  if (memo !== null) await keepMemo(k.w.id, memo);
   const { r, newPart, newQ } = k;
   toast(r.created ? 'Saved in Words, under Sentences.' : newPart || newQ ? `Sentence already saved. Added this ${newPart ? 'part' : 'question'} too.` : 'This sentence is already saved.');
   await refreshSaved(); refreshKnown(); refreshBadge(); closeKeepingPlace(a);
@@ -286,6 +287,7 @@ function openSheet(html) {
   const dlg = $('edit-dlg');
   if (dlg && $('sheet-body').contains(dlg)) { dlg.hidden = true; document.body.appendChild(dlg); }
   koCardHome();
+  typedFrom = null;
   $('sheet-body').innerHTML = html;
   $('sheet-body').classList.remove('folded', 'tall');
   $('sheet').hidden = false;
@@ -326,8 +328,15 @@ function canScrollIn(el, root, dy) {
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') toggleFold(true); });
+// A phone's keyboard can push the text out of place while you type in the sheet, so the place to go back to is the one
+// from before it opened, unless you moved the text yourself since.
+let typedFrom = null;
+$('sheet').addEventListener('focusin', (e) => { if (!typedFrom && !$('read-view').hidden && e.target.matches('textarea, input')) typedFrom = firstVisible(); });
+['wheel', 'touchmove', 'mousedown'].forEach((n) => document.addEventListener(n, (e) => { if (!$('sheet').contains(e.target)) typedFrom = null; }, { passive: true }));
+const readingPlace = () => typedFrom || firstVisible();
 function closeSheet() {
   koCardHome();
+  typedFrom = null;
   const sel = window.getSelection && window.getSelection();
   if (sel && !sel.isCollapsed && $('reader').contains(sel.anchorNode)) sel.removeAllRanges();
   document.documentElement.classList.remove('selmove');
@@ -1262,13 +1271,12 @@ async function sendToAi(prompt) {
   window.open(state.settings.ai, '_blank', 'noopener');
 }
 
-// The answer lands below the question tools, often under the sheet's lower edge: the sheet grows and keeps
-// the answer's first line under its top row while it comes in, until you scroll or tap in the sheet.
+// The answer lands below the question tools, often under the sheet's lower edge: the sheet keeps the answer's first line
+// under its top row while it comes in, until you scroll or tap in the sheet. It stays its usual height, so the text you
+// asked about is still in view above it.
 function showAnswer(out) {
   const sb = $('sheet-body');
-  if (!sb.contains(out)) return;
-  sb.classList.add('tall');
-  if (out.pin) return;
+  if (!sb.contains(out) || out.pin) return;
   const pin = () => {
     if (!out.isConnected || out.hidden || !sb.contains(out)) return stop();
     const top = sb.querySelector('.sh-top') || sb.firstElementChild;
@@ -1412,7 +1420,7 @@ async function askDrill(out, w) {
     pasteDrill(out, w, part ? 'The answer stopped partway and was not saved. What arrived is in the box as it came; save it or ask again.' : `${out.textContent} You can ask an AI yourself and paste the answer here.`, { draft: part });
     return false;
   }
-  offerSave(out, async () => { await keepDrill(w, t); toast('Saved. It opens here and in review from now on.'); }, () => drillInto(out, w));
+  offerSave(out, async () => { await keepDrill(w, t); await drillSaved(out, w); }, () => drillInto(out, w));
   return true;
 }
 
@@ -1421,6 +1429,15 @@ async function keepDrill(w, t) {
   if (cur) { cur.drill = t; delete cur.drillStale; await store.updateWord(cur); }
   w.drill = t;
   delete w.drillStale;
+}
+
+// The sheet of a saved sentence closes with its answer kept, as it does after Save, Later and Mark.
+async function drillSaved(out, w) {
+  toast('Saved. It opens here and in review from now on.');
+  if (out.id !== 'ss-one') return;
+  const a = readingPlace();
+  if (noteTouched($('ss-note'))) await keepMemo(w.id, noteText($('ss-note')));
+  closeKeepingPlace(a);
 }
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
@@ -1438,7 +1455,7 @@ function pasteDrill(out, w, msg, { tools = true, showQ = false, draft = '', q = 
     if (!t) return toast('Paste the answer first.');
     await keepDrill(w, t);
     out.innerHTML = renderMd(t);
-    toast('Saved. It opens here and in review from now on.');
+    await drillSaved(out, w);
   };
 }
 
@@ -1473,16 +1490,18 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   // A Break down answer is the sentence's explanation and comes up in review; the others are kept with the sentence beside it,
   // and the first of them stands as the explanation until there is a Break down one.
   const keepAnswer = async (t, mode, q) => {
+    const a = readingPlace();
     const k = await keepSentence(sentence, part().join(' '), mode === 'drill' ? q : '');
     if (!k) return toast('No sentence found here.');
     const first = !hasExplanation(k.w);
     if (mode === 'drill') await keepDrill(k.w, t);
     else await keepOther(k.w, { mode, q: String(q || '').trim(), part: part().join(' '), text: t });
+    if (noteTouched($('ask-note'))) await keepMemo(k.w.id, noteText($('ask-note')));
     await refreshSaved(); refreshKnown(); refreshBadge();
-    paintSentStrip($('ask-sent'), sentence);
+    closeKeepingPlace(a);
     toast(mode === 'drill' || first ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
   };
-  const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; $('sheet-body').classList.remove('tall'); wantPaste = true; refresh(); };
+  const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; wantPaste = true; refresh(); };
   const refresh = () => {
     $('ask-pre').textContent = toCopy();
     $('ask-paste').hidden = !wantPaste;
@@ -1493,16 +1512,17 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   { const mb = $('sheet-body').querySelector('.modes .primary'), row = mb && mb.parentElement; if (mb && mb.getBoundingClientRect().right > row.getBoundingClientRect().right) row.scrollLeft += mb.getBoundingClientRect().left - row.getBoundingClientRect().left - 8; }
   $('ask-q').oninput = refresh;
   if ($('ask-phrase')) $('ask-phrase').onclick = () => openLookup({ phrase: text.replace(/\s+/g, ' ').trim(), index });
-  $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value);
+  $('ask-later').onclick = () => saveSentence(sentence, text, $('ask-q').value, noteTouched($('ask-note')) ? noteText($('ask-note')) : null);
   // As Later in the word sheet: the words are kept under their dictionary form and looked up when you get to them.
   if ($('ask-pend')) $('ask-pend').onclick = async () => {
     const p = text.replace(/\s+/g, ' ').trim();
-    const a = firstVisible();
+    const a = readingPlace();
     $('ask-pend').disabled = true;
     const same = sameWordIn(p, await store.words());
     const pb = same ? null : await phraseBase(p).catch(() => null);
     const base = same ? same.word : pb && pb.sure ? pb.base : p.toLowerCase();
     const r = await store.saveWord({ lang: 'en', word: base, surface: p, meaning: '', sentence: sentenceAt(body, at), textId: state.text.id, textTitle: state.text.title, book: state.text.book || '', ref: { pending: true, plain: true } });
+    if (noteTouched($('ask-note'))) await saveNote(noteText($('ask-note')));
     toast(r.created ? 'Saved to look up later.' : 'Already saved. Added the sentence.');
     await refreshSaved(); refreshKnown(); refreshBadge();
     closeKeepingPlace(a);
@@ -1532,21 +1552,16 @@ function openAsk({ text, index, mode = btnLayout.first }) {
     const t = unfence($('ask-pt').value);
     if (!t) return toast('Paste the answer first.');
     await keepAnswer(t, cur, $('ask-q').value);
-    const out = $('ask-out');
-    out.hidden = false;
-    out.classList.add('md');
-    out.innerHTML = renderMd(t);
-    $('ask-paste').hidden = true;
-    showAnswer(out);
   };
-  wireNote($('ask-note'), async (m) => {
+  const saveNote = async (m) => {
     const k = await keepSentence(sentence, part().join(' '), '');
     if (!k) { toast('No sentence found here.'); return false; }
     await keepMemo(k.w.id, m);
     await refreshSaved(); refreshKnown(); refreshBadge();
     paintSentStrip($('ask-sent'), sentence);
     return true;
-  });
+  };
+  wireNote($('ask-note'), saveNote);
   store.words().then((ws) => fillNote($('ask-note'), ws.find((w) => w.kind === 'sent' && w.lang === 'en' && w.surface === sentence)));
   refresh();
   paintSentStrip($('ask-sent'), sentence);
@@ -1791,7 +1806,7 @@ function buildLookupSheet(ctx, data) {
   // A topic written with a capital is a name or an abbreviation, and its dictionary base form is another word (Hons is not hon).
   const nameAsTyped = (p) => lkRef() && /\p{Lu}/u.test(p);
   const closeAfterSave = (anchor) => { if (ctx.free) ctx.free.done(); else closeKeepingPlace(anchor); };
-  const afterSave = async (msg) => { const a = firstVisible(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
+  const afterSave = async (msg) => { const a = readingPlace(); toast(msg); await refreshSaved(); refreshKnown(); refreshBadge(); closeAfterSave(a); if (ctx.todo) setTimeout(() => gotoNextTodo(ctx.index), 350); };
   // Written before the word is saved, the note goes with Save or Later; on a saved word it can be saved by itself.
   const savedW = () => (data.saved && data.saved.kind !== 'sent' ? data.saved : null);
   wireNote($('lk-note'), (m) => (savedW() ? keepMemo(savedW().id, m) : false));
@@ -1812,7 +1827,7 @@ function buildLookupSheet(ctx, data) {
     const lemma = data.saved && data.saved.kind !== 'sent' ? data.saved.word : ctx.multi && !lkRef() && data.lemma ? data.lemma.toLowerCase() : ctx.multi || ctx.exact || hasOwnMeaning(phrase) || /[-\u2010-\u2012]/.test(phrase) || nameAsTyped(phrase) ? phrase.toLowerCase() : (data.ai?.lemma) || data.lemma || phrase.toLowerCase();
     const pos = data.ai?.pos || data.senses?.[0]?.pos || data.ko?.groups?.[0]?.pos || '';
     const phonetic = data.prons ? pronForPos(data, pos) : data.phonetic;
-    const anchor = firstVisible();
+    const anchor = readingPlace();
     const asRef = lkRef();
     const picU = asRef && data.pic === undefined ? (data.cands || []).find((x) => x.img && chosen.includes(x.text)) : null;
     let img = asRef && data.pic ? data.pic : '';
