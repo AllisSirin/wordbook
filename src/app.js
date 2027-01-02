@@ -994,12 +994,14 @@ function refreshKnown() {
 }
 
 let keepRun = 0;
-function closeKeepingPlace(anchor) {
+const closeKeepingPlace = (anchor) => holdPlace(anchor, true);
+function holdPlace(anchor, close = false) {
   const run = ++keepRun;
   state.restoring = true;
   const ae = document.activeElement;
   if (ae && ae !== document.body && ae.blur && $('sheet').contains(ae)) ae.blur();
-  closeSheet();
+  typedFrom = null;
+  if (close) closeSheet();
   const back = () => scrollToPos(anchor.pos, anchor.off);
   back();
   const t0 = performance.now();
@@ -1359,6 +1361,9 @@ function wireNote(box, save) {
   ta.oninput = () => { ta.dataset.touched = '1'; };
   box.querySelector('[data-note-save]').onclick = async () => { if (await save(noteText(box))) { ta.dataset.touched = ''; toast('Note saved.'); } };
 }
+async function keepTypedNote(box, id) {
+  if (noteTouched(box) && await keepMemo(id, noteText(box))) box.querySelector('textarea').dataset.touched = '';
+}
 async function fillNote(box, w) {
   if (!box || !w || !hasLong(w, 'memo')) return;
   const memo = typeof w.memo === 'string' ? w.memo : (await store.withLong(w)).memo || '';
@@ -1431,13 +1436,13 @@ async function keepDrill(w, t) {
   delete w.drillStale;
 }
 
-// The sheet of a saved sentence closes with its answer kept, as it does after Save, Later and Mark.
+// A saved answer stays open to be read; only the text behind goes back to its place.
 async function drillSaved(out, w) {
   toast('Saved. It opens here and in review from now on.');
   if (out.id !== 'ss-one') return;
   const a = readingPlace();
-  if (noteTouched($('ss-note'))) await keepMemo(w.id, noteText($('ss-note')));
-  closeKeepingPlace(a);
+  await keepTypedNote($('ss-note'), w.id);
+  holdPlace(a);
 }
 
 // Ask the AI here, or copy the same question to any AI and paste its answer to keep it.
@@ -1491,15 +1496,22 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   // and the first of them stands as the explanation until there is a Break down one.
   const keepAnswer = async (t, mode, q) => {
     const a = readingPlace();
+    const out = $('ask-out');
     const k = await keepSentence(sentence, part().join(' '), mode === 'drill' ? q : '');
-    if (!k) return toast('No sentence found here.');
+    if (!k) { toast('No sentence found here.'); return false; }
     const first = !hasExplanation(k.w);
     if (mode === 'drill') await keepDrill(k.w, t);
     else await keepOther(k.w, { mode, q: String(q || '').trim(), part: part().join(' '), text: t });
-    if (noteTouched($('ask-note'))) await keepMemo(k.w.id, noteText($('ask-note')));
+    await keepTypedNote($('ask-note'), k.w.id);
     await refreshSaved(); refreshKnown(); refreshBadge();
-    closeKeepingPlace(a);
     toast(mode === 'drill' || first ? 'Saved with the sentence. It comes up in review.' : 'Saved with the sentence.');
+    if (!out.isConnected) return false;
+    // The Saved sentence row comes in above the answer: the line being read stays where it is.
+    const top = out.getBoundingClientRect().top;
+    await paintSentStrip($('ask-sent'), sentence);
+    if (!out.hidden) $('sheet-body').scrollTop += out.getBoundingClientRect().top - top;
+    holdPlace(a);
+    return true;
   };
   const hideOut = () => { const out = $('ask-out'); out.hidden = true; out.innerHTML = ''; wantPaste = true; refresh(); };
   const refresh = () => {
@@ -1551,7 +1563,15 @@ function openAsk({ text, index, mode = btnLayout.first }) {
   $('ask-keep').onclick = async () => {
     const t = unfence($('ask-pt').value);
     if (!t) return toast('Paste the answer first.');
-    await keepAnswer(t, cur, $('ask-q').value);
+    if (!await keepAnswer(t, cur, $('ask-q').value)) return;
+    const out = $('ask-out');
+    $('ask-pt').value = '';
+    wantPaste = false;
+    refresh();
+    out.hidden = false;
+    out.classList.add('md');
+    out.innerHTML = renderMd(t);
+    showAnswer(out);
   };
   const saveNote = async (m) => {
     const k = await keepSentence(sentence, part().join(' '), '');
